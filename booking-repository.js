@@ -385,7 +385,7 @@ async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bo
     if (!found.rowCount) fail("BOOKING_NOT_FOUND", "The booking was not found for this hotel.", 404);
     const row = found.rows[0];
     if (row.state !== "booking_pending" || row.pms_provider !== provider ||
-        (row.pms_booking_id && row.pms_booking_id.trim()) ||
+        row.pms_booking_id !== null ||
         row.idempotency_key !== idempotencyKey) {
       fail("PMS_RECONCILIATION_MISMATCH", "The idempotency-key lookup does not match this pending booking.", 409);
     }

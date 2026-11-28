@@ -150,3 +150,26 @@ test("worker can reclaim an expired processing lease after a crashed worker", as
   assert.equal(delivered[0].attempts, 2);
   assert.match(calls[1].sql, /status='delivered'/);
 });
+
+test("worker reports lease_lost when another worker has reclaimed the job", async () => {
+  let claimed = false;
+  const db = { async query(sql) {
+    if (sql.startsWith("WITH candidate")) {
+      if (claimed) return { rows: [] };
+      claimed = true;
+      return { rows: [{
+        id: "outbox-stale",
+        organization_id: "hotel-a",
+        booking_id: "booking-stale",
+        attempts: 1,
+        lease_token: "old-lease-token"
+      }] };
+    }
+    return { rowCount: 0, rows: [] };
+  } };
+  const result = await processBookingNotificationOutbox({
+    db,
+    deliver: async () => ({ delivered: true, status: "delivered" })
+  });
+  assert.equal(result.results[0].status, "lease_lost");
+});

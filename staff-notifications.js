@@ -39,6 +39,7 @@ async function deliverStaffEscalation({
 async function deliverStaffBookingNotification({
   organization,
   bookingId,
+  notificationId,
   state,
   webhookConfig,
   postImpl = postSignedWebhook,
@@ -55,6 +56,7 @@ async function deliverStaffBookingNotification({
   // Keep guest contact and payment details out of third-party notification payloads.
   const event = {
     event: "veyra.booking.requested",
+    eventId: notificationId || `${organization.id}:booking_requested:${bookingId}`,
     organizationId: organization.id,
     organizationSlug: organization.slug,
     organization: organization.name || null,

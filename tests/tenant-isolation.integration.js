@@ -5,6 +5,7 @@ import pg from "pg";
 import knowledgeLoader from "../hotel-knowledge.js";
 const { loadApprovedKnowledge } = knowledgeLoader;
 import pmsIntegration from "../pms-integration.js";
+import bookingRepository from "../booking-repository.js";
 const { recordWebhookEvent } = pmsIntegration;
 const { Pool } = pg;
 
@@ -377,6 +378,54 @@ try {
   }
   const bookingAId = await seedBooking(orgA, "A", "awaiting_payment");
   const bookingBId = await seedBooking(orgB, "B", "booking_pending");
+
+  // Exercise payment idempotency and tenant scoping against real PostgreSQL
+  // transactions, not the in-memory fake database used by unit tests.
+  const paymentEvent = {
+    signatureVerified: true,
+    eventId: "deposit-event-" + tag,
+    bookingId: bookingAId,
+    paymentId: "deposit-payment-" + tag,
+    amountMinor: 125000,
+    currency: "THB",
+    status: "succeeded",
+  };
+  const acceptedDeposit = await bookingRepository.recordVerifiedDeposit(
+    pool, orgA, "integrationpay", paymentEvent,
+  );
+  assert.deepEqual(acceptedDeposit, {
+    accepted: true, duplicate: false, state: "payment_verified",
+  }, "an exact verified deposit must advance the booking in PostgreSQL");
+  const duplicateDeposit = await bookingRepository.recordVerifiedDeposit(
+    pool, orgA, "integrationpay", paymentEvent,
+  );
+  assert.deepEqual(duplicateDeposit, {
+    accepted: false, duplicate: true, state: "already_processed",
+  }, "a repeated payment event must be idempotent in PostgreSQL");
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgA, "integrationpay", {
+      ...paymentEvent, amountMinor: 125001,
+    }),
+    error => error.code === "PAYMENT_EVENT_ID_COLLISION",
+    "reusing an event ID with altered payment details must be rejected",
+  );
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgB, "integrationpay", paymentEvent),
+    error => error.code === "BOOKING_NOT_FOUND",
+    "a different hotel must not apply a payment to another hotel's booking",
+  );
+  const persistedPayment = await pool.query(
+    "SELECT state,payment_provider,payment_provider_payment_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingAId, orgA],
+  );
+  assert.equal(persistedPayment.rows[0].state, "payment_verified");
+  assert.equal(persistedPayment.rows[0].payment_provider, "integrationpay");
+  assert.equal(persistedPayment.rows[0].payment_provider_payment_id, paymentEvent.paymentId);
+  const paymentEventCount = await pool.query(
+    "SELECT count(*)::int AS count FROM payment_webhook_events WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
+    [orgA, "integrationpay", paymentEvent.eventId],
+  );
+  assert.equal(paymentEventCount.rows[0].count, 1, "PostgreSQL must persist only one row for a repeated payment event");
   const bookingsAResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieA } });
   const bookingsBResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieB } });
   assert.equal(bookingsAResponse.status, 200, "tenant A staff can read its booking queue");

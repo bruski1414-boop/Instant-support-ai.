@@ -18,9 +18,28 @@ concurrency:
 
 jobs:
   test:
-    name: Node.js 20 unit and syntax tests
+    name: Node.js 20 and PostgreSQL 16 tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: veyra_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d veyra_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: "true"
+      VEYRA_TENANT_TEST_DATABASE: "true"
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/veyra_test
+      DATABASE_SSL: "false"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -32,3 +51,5 @@ jobs:
         run: npm install --no-package-lock --ignore-scripts
       - name: Run syntax checks and unit tests
         run: npm test
+      - name: Run two-hotel PostgreSQL tenant-isolation integration test
+        run: npm run test:integration

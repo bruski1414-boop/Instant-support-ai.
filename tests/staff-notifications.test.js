@@ -56,6 +56,7 @@ test("new booking notification sends a signed event without guest contact or pay
   const result = await deliverStaffBookingNotification({
     organization: { id: "org-1", slug: "aster-house", name: "Aster House" },
     bookingId: "booking-123",
+    notificationId: "outbox-event-123",
     state: "awaiting_payment",
     webhookConfig: input.webhookConfig,
     postImpl: async (url, secret, event, options) => {
@@ -65,6 +66,7 @@ test("new booking notification sends a signed event without guest contact or pay
   });
   assert.deepEqual(result, { configured: true, delivered: true, status: "delivered" });
   assert.equal(request.event.event, "veyra.booking.requested");
+  assert.equal(request.event.eventId, "outbox-event-123");
   assert.equal(request.event.bookingId, "booking-123");
   assert.equal(request.event.organizationId, "org-1");
   assert.equal(request.event.state, "awaiting_payment");
@@ -97,4 +99,23 @@ test("booking notification delivery failures are contained", async () => {
     postImpl: async () => { throw new Error("private endpoint detail"); }
   });
   assert.deepEqual(result, { configured: true, delivered: false, status: "failed" });
+});
+
+
+test("booking notification event id remains stable when an outbox job is retried", async () => {
+  const eventIds = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await deliverStaffBookingNotification({
+      organization: { id: "org-1", slug: "aster-house", name: "Aster House" },
+      bookingId: "booking-123",
+      notificationId: "outbox-stable-123",
+      state: "awaiting_payment",
+      webhookConfig: input.webhookConfig,
+      postImpl: async (_url, _secret, event) => {
+        eventIds.push(event.eventId);
+        return { ok: true, statusCode: 200 };
+      }
+    });
+  }
+  assert.deepEqual(eventIds, ["outbox-stable-123", "outbox-stable-123"]);
 });

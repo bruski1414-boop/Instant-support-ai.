@@ -6,7 +6,8 @@ const {
   MAX_ATTEMPTS,
   enqueueBookingNotification,
   processBookingNotificationOutbox,
-  getBookingNotificationHealth
+  getBookingNotificationHealth,
+  retryDeadLetterBookingNotification
 } = require("../booking-notification-outbox");
 
 test("enqueue is idempotent per hotel and booking", async () => {
@@ -187,4 +188,85 @@ test("worker reports lease_lost when another worker has reclaimed the job", asyn
     deliver: async () => ({ delivered: true, status: "delivered" })
   });
   assert.equal(result.results[0].status, "lease_lost");
+});
+
+
+test("manual dead-letter retry is tenant-scoped, audited and preserves the notification identity", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.startsWith("UPDATE staff_booking_notification_outbox")) {
+        return {
+          rowCount: 1,
+          rows: [{ id: "notification-9", booking_id: "booking-9", status: "pending", attempts: 0 }]
+        };
+      }
+      return { rowCount: 1, rows: [] };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const db = { async connect() { return client; } };
+  const result = await retryDeadLetterBookingNotification(db, {
+    organizationId: "hotel-a",
+    notificationId: "notification-9",
+    actorUserId: "owner-a"
+  });
+  assert.deepEqual(result, {
+    id: "notification-9", booking_id: "booking-9", status: "pending", attempts: 0
+  });
+  assert.equal(calls[0].sql, "BEGIN");
+  assert.match(calls[1].sql, /WHERE id=\$1 AND organization_id=\$2 AND status='dead_letter'/);
+  assert.match(calls[1].sql, /attempts=0/);
+  assert.match(calls[1].sql, /lease_expires_at=NULL,lease_token=NULL/);
+  assert.equal(calls[1].params[0], "notification-9");
+  assert.equal(calls[1].params[1], "hotel-a");
+  assert.match(calls[2].sql, /booking\.notification_retry_requested/);
+  assert.deepEqual(calls[2].params, ["hotel-a", "owner-a", "notification-9"]);
+  assert.equal(calls[3].sql, "COMMIT");
+  assert.equal(calls[4].sql, "RELEASE");
+});
+
+test("manual retry does not reveal or modify a notification outside the hotel or outside dead letter", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.startsWith("UPDATE staff_booking_notification_outbox")) return { rowCount: 0, rows: [] };
+      return { rowCount: 0, rows: [] };
+    },
+    release() {}
+  };
+  const result = await retryDeadLetterBookingNotification(
+    { connect: async () => client },
+    { organizationId: "hotel-b", notificationId: "hotel-a-notification", actorUserId: "owner-b" }
+  );
+  assert.equal(result, null);
+  assert.equal(calls[0].sql, "BEGIN");
+  assert.match(calls[1].sql, /organization_id=\$2 AND status='dead_letter'/);
+  assert.equal(calls[2].sql, "ROLLBACK");
+  assert.equal(calls.length, 3, "no audit row is written when no tenant-owned dead-letter row is changed");
+});
+
+test("manual retry rolls back the queue update if its audit record cannot be written", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("UPDATE staff_booking_notification_outbox")) {
+        return { rowCount: 1, rows: [{ id: "notification-10" }] };
+      }
+      if (sql.startsWith("INSERT INTO audit_logs")) throw new Error("audit unavailable");
+      return { rowCount: 1, rows: [] };
+    },
+    release() {}
+  };
+  await assert.rejects(
+    () => retryDeadLetterBookingNotification(
+      { connect: async () => client },
+      { organizationId: "hotel-a", notificationId: "notification-10", actorUserId: "owner-a" }
+    ),
+    /audit unavailable/
+  );
+  assert.equal(calls.at(-1), "ROLLBACK");
 });

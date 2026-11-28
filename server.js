@@ -405,7 +405,8 @@ app.get("/api/admin/bookings",requireDb,auth,role("owner","admin","staff"),async
    organizationId:q.actor.organization_id,
    ...pagination
   });
-  r.json(result);
+  const keyLookupProviders=new Set(pmsRegistry.list().filter(item=>item.capabilities.bookingLookupByIdempotencyKey).map(item=>item.id));
+  r.json({...result,bookings:result.bookings.map(item=>({...item,pms_idempotency_lookup_available:keyLookupProviders.has(item.pms_provider)}))});
  }catch(e){
   if(e&&["INVALID_BOOKING_STATE_FILTER","INVALID_BOOKING_PAGINATION"].includes(e.code))return r.status(400).json({error:e.message});
   n(e);

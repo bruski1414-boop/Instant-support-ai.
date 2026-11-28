@@ -603,6 +603,77 @@ try {
   assert.equal(timeoutPmsCalls, 1,
     "an ambiguous PMS timeout must not trigger a second automatic reservation submission");
 
+  // Staff reconciliation must use authoritative provider lookups. A pending
+  // lookup stays pending; only an explicit confirmed result advances state.
+  const bookingFId = await seedBooking(orgA, "F", "booking_pending");
+  const storedReference = "ci-mews-existing-" + tag;
+  await pool.query(
+    "UPDATE hotel_bookings SET pms_provider='mews',pms_booking_id=$3 WHERE id=$1 AND organization_id=$2",
+    [bookingFId, orgA, storedReference],
+  );
+  await pool.query(
+    "INSERT INTO hotel_pms_booking_attempts(organization_id,booking_id,provider,status,pms_booking_id) VALUES($1,$2,'mews','pending',$3)",
+    [orgA, bookingFId, storedReference],
+  );
+  const reconciledF = await bookingRepository.recordReconciledPmsOutcome(
+    pool, orgA, bookingFId, "mews",
+    { status: "confirmed", bookingId: storedReference },
+  );
+  assert.deepEqual(reconciledF, { state: "confirmed", duplicate: false });
+  const confirmedF = await pool.query(
+    "SELECT state,pms_provider,pms_booking_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingFId, orgA],
+  );
+  assert.equal(confirmedF.rows[0].state, "confirmed");
+  assert.equal(confirmedF.rows[0].pms_booking_id, storedReference);
+
+  const bookingGId = await seedBooking(orgA, "G", "booking_pending");
+  const originalRequestKey = "tenant-booking-" + tag + "-G";
+  await pool.query(
+    "UPDATE hotel_bookings SET pms_provider='mews' WHERE id=$1 AND organization_id=$2",
+    [bookingGId, orgA],
+  );
+  await pool.query(
+    "INSERT INTO hotel_pms_booking_attempts(organization_id,booking_id,provider,status,pms_booking_id) VALUES($1,$2,'mews','pending',NULL)",
+    [orgA, bookingGId],
+  );
+  const discoveredReference = "ci-mews-discovered-" + tag;
+  const discoveredPending = await bookingRepository.recordReconciledPmsOutcomeByIdempotencyKey(
+    pool, orgA, bookingGId, "mews",
+    { status: "pending", bookingId: discoveredReference, idempotencyKey: originalRequestKey },
+  );
+  assert.deepEqual(discoveredPending, {
+    state: "booking_pending", duplicate: false, lookupStatus: "pending", referenceStored: true,
+  });
+  const stillPendingG = await pool.query(
+    "SELECT state,pms_booking_id,last_error_code FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingGId, orgA],
+  );
+  assert.equal(stillPendingG.rows[0].state, "booking_pending");
+  assert.equal(stillPendingG.rows[0].pms_booking_id, discoveredReference);
+  const confirmedG = await bookingRepository.recordReconciledPmsOutcome(
+    pool, orgA, bookingGId, "mews",
+    { status: "confirmed", bookingId: discoveredReference },
+  );
+  assert.deepEqual(confirmedG, { state: "confirmed", duplicate: false });
+  const durableG = await pool.query(
+    "SELECT b.state,a.status AS attempt_status,a.pms_booking_id FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
+    [bookingGId, orgA],
+  );
+  assert.equal(durableG.rows[0].state, "confirmed");
+  assert.equal(durableG.rows[0].attempt_status, "confirmed");
+  assert.equal(durableG.rows[0].pms_booking_id, discoveredReference);
+
+  await assert.rejects(
+    () => bookingRepository.recordReconciledPmsOutcome(
+      pool, orgB, bookingFId, "mews",
+      { status: "confirmed", bookingId: storedReference },
+    ),
+    error => error.code === "BOOKING_NOT_FOUND",
+    "a different hotel must not reconcile another hotel's PMS reservation",
+  );
+
+
 
   const bookingsAResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieA } });
   const bookingsBResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieB } });

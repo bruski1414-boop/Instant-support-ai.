@@ -8,6 +8,7 @@ import pmsIntegration from "../pms-integration.js";
 import bookingRepository from "../booking-repository.js";
 import paymentWebhook from "../payment-webhook.js";
 import bookingService from "../booking-service.js";
+import bookingNotificationOutbox from "../booking-notification-outbox.js";
 const { recordWebhookEvent } = pmsIntegration;
 const { Pool } = pg;
 
@@ -381,6 +382,36 @@ try {
   const bookingAId = await seedBooking(orgA, "A", "awaiting_payment");
   const bookingBId = await seedBooking(orgB, "B", "booking_pending");
   const bookingCId = await seedBooking(orgA, "C", "awaiting_payment");
+
+  // The PostgreSQL notification outbox must deduplicate booking requests and
+  // process only the requesting hotel's queue when a tenant scope is supplied.
+  const queuedA = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgA, bookingAId);
+  const duplicateQueuedA = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgA, bookingAId);
+  const queuedB = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgB, bookingBId);
+  assert.equal(queuedA.enqueued, true);
+  assert.equal(duplicateQueuedA.enqueued, false, "a repeated booking request must not create a second notification");
+  assert.equal(queuedB.enqueued, true);
+  const deliveredForA = [];
+  const processedA = await bookingNotificationOutbox.processBookingNotificationOutbox({
+    db: pool,
+    organizationId: orgA,
+    batchSize: 5,
+    async deliver(job) {
+      deliveredForA.push(job);
+      return { delivered: true, status: "delivered" };
+    },
+  });
+  assert.equal(processedA.processed, 1);
+  assert.equal(deliveredForA.length, 1);
+  assert.equal(deliveredForA[0].organization_id, orgA);
+  assert.equal(deliveredForA[0].booking_id, bookingAId);
+  const notificationHealthA = await bookingNotificationOutbox.getBookingNotificationHealth(pool, orgA);
+  const notificationHealthB = await bookingNotificationOutbox.getBookingNotificationHealth(pool, orgB);
+  assert.equal(notificationHealthA.delivered, 1);
+  assert.equal(notificationHealthA.pending, 0);
+  assert.equal(notificationHealthB.pending, 1);
+  assert.equal(notificationHealthB.delivered, 0,
+    "processing tenant A's outbox must leave tenant B's notification untouched");
 
   // Exercise payment idempotency and tenant scoping against real PostgreSQL
   // transactions, not the in-memory fake database used by unit tests.

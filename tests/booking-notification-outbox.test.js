@@ -45,6 +45,7 @@ test("worker claims a tenant-scoped job and marks successful delivery", async ()
   assert.match(calls[0].sql, /FOR UPDATE SKIP LOCKED/);
   assert.equal(calls[0].params[2], "hotel-a");
   assert.match(calls[1].sql, /status='delivered'/);
+  assert.match(calls[1].sql, /lease_token=\$2/);
 });
 
 test("failed delivery is rescheduled with backoff instead of discarded", async () => {
@@ -118,6 +119,7 @@ test("worker can reclaim an expired processing lease after a crashed worker", as
         "expired processing leases must be eligible for recovery");
       assert.match(sql, /status='processing',attempts=o\.attempts\+1/,
         "reclaiming a lease must atomically increment the attempt count");
+      assert.match(sql, /lease_token=gen_random_uuid\(\)/, "each claim receives a new fencing token");
       assert.match(sql, /lease_expires_at=now\(\)/,
         "the recovered job must receive a fresh lease");
       if (reclaimed) return { rows: [] };

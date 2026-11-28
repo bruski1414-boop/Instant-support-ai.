@@ -548,3 +548,26 @@ test("rejects a succeeded payment in a different currency even when its numeric 
   );
   assert.equal(db.bookings.get("hotel-a:" + "booking_req_12345").state, "awaiting_payment");
 });
+
+
+test("rejects reuse of a payment event ID with altered payment details", async () => {
+  const db = fakeDb();
+  const booking = await createBookingRecord(db, "hotel-a", validInput());
+  const event = {
+    signatureVerified: true,
+    eventId: "evt_collision_123",
+    bookingId: booking.bookingId,
+    paymentId: "pay_collision_123",
+    amountMinor: 125001,
+    currency: "THB",
+    status: "succeeded",
+  };
+  await recordVerifiedDeposit(db, "hotel-a", "testpay", event);
+  await assert.rejects(
+    () => recordVerifiedDeposit(db, "hotel-a", "testpay", {
+      ...event,
+      amountMinor: 250002,
+    }),
+    error => error.code === "PAYMENT_EVENT_ID_COLLISION" && error.status === 409,
+  );
+});

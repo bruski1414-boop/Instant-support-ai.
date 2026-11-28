@@ -106,3 +106,45 @@ test("worker rejects oversized batches", async () => {
     RangeError
   );
 });
+
+
+test("worker can reclaim an expired processing lease after a crashed worker", async () => {
+  const calls = [];
+  let reclaimed = false;
+  const db = { async query(sql, params) {
+    calls.push({ sql, params });
+    if (sql.startsWith("WITH candidate")) {
+      assert.match(sql, /status='processing' AND lease_expires_at<now\(\)/,
+        "expired processing leases must be eligible for recovery");
+      assert.match(sql, /status='processing',attempts=o\.attempts\+1/,
+        "reclaiming a lease must atomically increment the attempt count");
+      assert.match(sql, /lease_expires_at=now\(\)/,
+        "the recovered job must receive a fresh lease");
+      if (reclaimed) return { rows: [] };
+      reclaimed = true;
+      return { rows: [{
+        id: "outbox-expired-lease",
+        organization_id: "hotel-a",
+        booking_id: "booking-after-worker-crash",
+        attempts: 2
+      }] };
+    }
+    return { rowCount: 1, rows: [] };
+  } };
+
+  const delivered = [];
+  const result = await processBookingNotificationOutbox({
+    db,
+    organizationId: "hotel-a",
+    deliver: async job => {
+      delivered.push(job);
+      return { delivered: true, status: "delivered" };
+    }
+  });
+
+  assert.equal(result.processed, 1);
+  assert.equal(result.results[0].status, "delivered");
+  assert.equal(delivered[0].id, "outbox-expired-lease");
+  assert.equal(delivered[0].attempts, 2);
+  assert.match(calls[1].sql, /status='delivered'/);
+});

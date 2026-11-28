@@ -477,7 +477,7 @@ try {
   const filteredBookingsABody = await filteredBookingsA.json();
   assert.equal(filteredBookingsA.status, 200, "tenant A can filter its own booking queue");
   assert.equal(filteredBookingsABody.bookings.length, 1);
-  assert.equal(filteredBookingsABody.bookings[0].id, bookingAId);
+  assert.equal(filteredBookingsABody.bookings[0].id, bookingCId, "the still-unpaid booking should remain in the awaiting-payment queue");
   assert.equal(filteredBookingsABody.limit, 1);
   assert.equal(filteredBookingsABody.offset, 0);
   const filteredBookingsB = await fetch(baseUrl + "/api/admin/bookings?state=booking_pending", { headers: { cookie: cookieB } });

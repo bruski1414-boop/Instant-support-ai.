@@ -17,7 +17,7 @@ async function enqueueBookingNotification(db, organizationId, bookingId) {
 
 async function claimNext(db, organizationId) {
   const result = await db.query(
-    "WITH candidate AS (SELECT id FROM staff_booking_notification_outbox WHERE attempts < $1 AND ($3::uuid IS NULL OR organization_id=$3) AND ((status='pending' AND next_attempt_at<=now()) OR (status='processing' AND lease_expires_at<now())) ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE staff_booking_notification_outbox o SET status='processing',attempts=o.attempts+1,last_attempt_at=now(),lease_expires_at=now()+($2 * interval '1 second'),updated_at=now() FROM candidate c WHERE o.id=c.id RETURNING o.id,o.organization_id,o.booking_id,o.attempts",
+    "WITH candidate AS (SELECT id FROM staff_booking_notification_outbox WHERE attempts < $1 AND ($3::uuid IS NULL OR organization_id=$3) AND ((status='pending' AND next_attempt_at<=now()) OR (status='processing' AND lease_expires_at<now())) ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE staff_booking_notification_outbox o SET status='processing',attempts=o.attempts+1,last_attempt_at=now(),lease_expires_at=now()+($2 * interval '1 second'),lease_token=gen_random_uuid(),updated_at=now() FROM candidate c WHERE o.id=c.id RETURNING o.id,o.organization_id,o.booking_id,o.attempts,o.lease_token",
     [MAX_ATTEMPTS, LEASE_SECONDS, organizationId || null]
   );
   return result.rows[0] || null;
@@ -44,8 +44,8 @@ async function processBookingNotificationOutbox({ db, deliver, batchSize = 5, or
 
     if (delivery?.delivered === true) {
       await db.query(
-        "UPDATE staff_booking_notification_outbox SET status='delivered',delivered_at=now(),lease_expires_at=NULL,last_error_code='',updated_at=now() WHERE id=$1 AND status='processing'",
-        [job.id]
+        "UPDATE staff_booking_notification_outbox SET status='delivered',delivered_at=now(),lease_expires_at=NULL,last_error_code='',updated_at=now() WHERE id=$1 AND status='processing' AND lease_token=$2",
+        [job.id, job.lease_token]
       );
       results.push({ id: job.id, status: "delivered", attempts: job.attempts });
       continue;
@@ -55,8 +55,8 @@ async function processBookingNotificationOutbox({ db, deliver, batchSize = 5, or
     const delaySeconds = Math.min(21600, 60 * (2 ** Math.min(job.attempts - 1, 9)));
     const errorCode = delivery?.status === "not_configured" ? "webhook_not_configured" : "webhook_delivery_failed";
     await db.query(
-      "UPDATE staff_booking_notification_outbox SET status=$2,next_attempt_at=now()+($3 * interval '1 second'),lease_expires_at=NULL,last_error_code=$4,updated_at=now() WHERE id=$1 AND status='processing'",
-      [job.id, exhausted ? "dead_letter" : "pending", delaySeconds, errorCode]
+      "UPDATE staff_booking_notification_outbox SET status=$2,next_attempt_at=now()+($3 * interval '1 second'),lease_expires_at=NULL,last_error_code=$4,updated_at=now() WHERE id=$1 AND status='processing' AND lease_token=$5",
+      [job.id, exhausted ? "dead_letter" : "pending", delaySeconds, errorCode, job.lease_token]
     );
     results.push({ id: job.id, status: exhausted ? "dead_letter" : "pending", attempts: job.attempts, retryInSeconds: exhausted ? null : delaySeconds });
   }
@@ -71,4 +71,4 @@ async function getBookingNotificationHealth(db, organizationId) {
   return result.rows[0] || { pending: 0, processing: 0, delivered: 0, failed: 0, last_attempt_at: null };
 }
 
-module.exports = { MAX_ATTEMPTS, enqueueBookingNotification, processBookingNotificationOutbox, getBookingNotificationHealth };
+module.exports = { MAX_ATTEMPTS, enqueueBookingNotification, claimNext, processBookingNotificationOutbox, getBookingNotificationHealth };

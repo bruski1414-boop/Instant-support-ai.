@@ -86,4 +86,34 @@ async function getBookingNotificationHealth(db, organizationId) {
   };
 }
 
-module.exports = { MAX_ATTEMPTS, enqueueBookingNotification, claimNext, processBookingNotificationOutbox, getBookingNotificationHealth };
+
+async function retryDeadLetterBookingNotification(db, { organizationId, notificationId, actorUserId }) {
+  if (!db || typeof db.connect !== "function" || !organizationId || !notificationId || !actorUserId) {
+    throw new TypeError("Manual notification retry requires a database, hotel, notification and actor.");
+  }
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(
+      "UPDATE staff_booking_notification_outbox SET status='pending',attempts=0,next_attempt_at=now(),lease_expires_at=NULL,lease_token=NULL,last_error_code='manual_retry_requested',updated_at=now() WHERE id=$1 AND organization_id=$2 AND status='dead_letter' RETURNING id,booking_id,status,attempts",
+      [notificationId, organizationId]
+    );
+    if (result.rowCount !== 1) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    await client.query(
+      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,'booking.notification_retry_requested','booking_notification',$3)",
+      [organizationId, actorUserId, notificationId]
+    );
+    await client.query("COMMIT");
+    return result.rows[0];
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { MAX_ATTEMPTS, enqueueBookingNotification, claimNext, processBookingNotificationOutbox, getBookingNotificationHealth, retryDeadLetterBookingNotification };

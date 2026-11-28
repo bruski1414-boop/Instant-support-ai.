@@ -20,7 +20,7 @@ const {createPmsCredentialVault}=require("./pms-credential-vault");
 const {createPaymentWebhookSecretVault,savePaymentWebhookSecret,disablePaymentWebhookConnection}=require("./payment-credential-vault");
 const {createPaymentWebhookRequestHandler}=require("./payment-webhook");
 const {PAYMENT_PROVIDER_ADAPTERS,listPaymentProviderCapabilities,hasPaymentProviderAdapter}=require("./payment-provider-registry");
-const {BOOKING_SCHEMA,createBookingRecordFromQuote,recordReconciledPmsOutcome}=require("./booking-repository");
+const {BOOKING_SCHEMA,createBookingRecordFromQuote,recordReconciledPmsOutcome,recordReconciledPmsOutcomeByIdempotencyKey}=require("./booking-repository");
 const {listHotelBookings,parseBookingListQuery}=require("./booking-admin");
 const {createVerifiedDepositPmsOrchestrator}=require("./booking-service");
 const {AVAILABILITY_QUOTE_SCHEMA,createAvailabilityQuotes}=require("./availability-quotes");
@@ -371,6 +371,30 @@ app.post("/api/admin/bookings/:id/reconcile-pms",requireDb,auth,role("owner","ad
   if(e&&e.code&&["BOOKING_NOT_FOUND","PMS_RECONCILIATION_MISMATCH","PMS_ATTEMPT_NOT_RECONCILABLE","INVALID_PMS_RECONCILIATION","INVALID_PMS_REFERENCE"].includes(e.code))return r.status(e.status||409).json({error:e.message,code:e.code});
   console.error("PMS reservation reconciliation failed.");
   r.status(502).json({error:"The PMS reservation could not be safely reconciled. The booking remains unchanged unless the reconciliation transaction completed."});
+ }
+});
+
+app.post("/api/admin/bookings/:id/reconcile-pms-by-key",requireDb,auth,role("owner","admin"),integrationTestLimiter,async(q,r,n)=>{
+ try{
+  const booking=await db.query("SELECT state,pms_provider,pms_booking_id,idempotency_key FROM hotel_bookings WHERE id=$1 AND organization_id=$2",[q.params.id,q.actor.organization_id]);
+  if(!booking.rowCount)return r.status(404).json({error:"Booking not found."});
+  const row=booking.rows[0];
+  if(row.state!=="booking_pending"||!row.pms_provider||row.pms_booking_id||! /^[A-Za-z0-9_-]{12,100}$/.test(row.idempotency_key||""))return r.status(409).json({error:"Only a pending booking with its original request key and no PMS reference can use this recovery check."});
+  const connection=await db.query("SELECT mode,status,encrypted_credentials,scopes FROM pms_connections WHERE organization_id=$1 AND provider=$2",[q.actor.organization_id,row.pms_provider]);
+  if(!connection.rowCount||connection.rows[0].mode!=="production"||connection.rows[0].status!=="connected")return r.status(409).json({error:"A connected production PMS account is required for reconciliation."});
+  if(!Array.isArray(connection.rows[0].scopes)||!connection.rows[0].scopes.includes("booking:read"))return r.status(403).json({error:"The hotel's PMS connection is missing booking:read permission."});
+  if(!pmsCredentialVault.configured)return r.status(503).json({error:"PMS credential encryption is not configured on the server."});
+  const credentials=pmsCredentialVault.decrypt(connection.rows[0].encrypted_credentials);
+  const lookup=await pmsRegistry.getBookingByIdempotencyKey(row.pms_provider,{idempotencyKey:row.idempotency_key},{credentials,organizationId:q.actor.organization_id});
+  const result=await recordReconciledPmsOutcomeByIdempotencyKey(db,q.actor.organization_id,q.params.id,row.pms_provider,{...lookup,idempotencyKey:row.idempotency_key});
+  let auditRecorded=true;
+  try{await audit(q.actor,"booking.pms_reconciled_by_key","booking",q.params.id);}catch(auditError){auditRecorded=false;console.error("PMS idempotency-key reconciliation audit write failed.");}
+  r.json({bookingId:q.params.id,state:result.state,duplicate:result.duplicate===true,providerStatus:lookup.status,auditRecorded,notice:result.state==="confirmed"?"The PMS explicitly confirmed the reservation associated with the original request key.":lookup.status==="not_found"?"The PMS did not find a reservation for the original request key. The booking remains pending for staff investigation; Veyra will not submit another reservation.": "The PMS reports a matching reservation as pending. Its reference has been stored for a later status check; Veyra has not confirmed the stay."});
+ }catch(e){
+  if(e instanceof PmsIntegrationError)return r.status(e.status).json({error:e.message,code:e.code});
+  if(e&&e.code&&["BOOKING_NOT_FOUND","PMS_RECONCILIATION_MISMATCH","PMS_ATTEMPT_NOT_RECONCILABLE","INVALID_PMS_RECONCILIATION","INVALID_PMS_REFERENCE"].includes(e.code))return r.status(e.status||409).json({error:e.message,code:e.code});
+  console.error("PMS idempotency-key reconciliation failed.");
+  r.status(502).json({error:"The PMS lookup could not be safely reconciled. The booking remains unchanged unless the reconciliation transaction completed."});
  }
 });
 app.get("/api/admin/bookings",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{

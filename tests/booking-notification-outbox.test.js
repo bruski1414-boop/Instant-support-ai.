@@ -89,16 +89,30 @@ test("exhausted jobs move to dead letter for staff investigation", async () => {
   assert.equal(calls[1].params[1], "dead_letter");
 });
 
-test("health query is scoped to one hotel", async () => {
+test("health query is scoped to one hotel and returns only safe retry diagnostics", async () => {
   let captured;
+  const safeIssue = {
+    id: "notification-1",
+    booking_id: "booking-1",
+    status: "dead_letter",
+    attempts: 8,
+    last_error_code: "webhook_delivery_failed"
+  };
   const db = { async query(sql, params) {
     captured = { sql, params };
-    return { rows: [{ pending: 1, processing: 0, delivered: 3, failed: 0 }] };
+    return { rows: [{
+      pending: 1, processing: 0, delivered: 3, failed: 1,
+      recent_issues: [safeIssue]
+    }] };
   } };
   const result = await getBookingNotificationHealth(db, "hotel-a");
   assert.equal(result.pending, 1);
+  assert.equal(result.recent_issues[0].last_error_code, "webhook_delivery_failed");
   assert.deepEqual(captured.params, ["hotel-a"]);
   assert.match(captured.sql, /WHERE organization_id=\$1/);
+  assert.match(captured.sql, /status='dead_letter'/);
+  assert.match(captured.sql, /LIMIT 10/);
+  assert.doesNotMatch(captured.sql, /guest_name|guest_phone|payment_provider_payment_id/);
 });
 
 test("worker rejects oversized batches", async () => {

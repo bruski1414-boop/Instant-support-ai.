@@ -269,7 +269,7 @@ test("keeps a matching PMS reservation pending when lookup is still pending", as
   const result = await recordReconciledPmsOutcome(db, "hotel-a", "booking-reconcile-1", "hotelpms", {
     bookingId: "reservation-123", status: "pending",
   });
-  assert.deepEqual(result, { state: "booking_pending", duplicate: false });
+  assert.deepEqual(result, { state: "booking_pending", duplicate: false, lookupStatus: "pending" });
   assert.equal(db.booking.state, "booking_pending");
   assert.deepEqual(db.updates, []);
 });
@@ -307,7 +307,7 @@ test("does not reconcile unverified statuses or malformed PMS references", async
   );
   await assert.rejects(
     () => recordReconciledPmsOutcome(db, "hotel-a", "booking-reconcile-1", "hotelpms", {
-      bookingId: "bad\\nreference", status: "confirmed",
+      bookingId: "bad\nreference", status: "confirmed",
     }),
     error => error.code === "INVALID_PMS_REFERENCE"
   );

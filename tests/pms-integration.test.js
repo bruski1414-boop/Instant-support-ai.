@@ -38,7 +38,7 @@ test("booking requests require an idempotency key and bounded guest count", () =
   assert.deepEqual(normalizeBookingRequest({
     checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2, guest: { name: "Alex Guest", phone: "+66812345678" }, idempotencyKey: "booking_req_12345",
   }), {
-    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2, guest: { name: "Alex Guest", phone: "+66812345678" }, idempotencyKey: "booking_req_12345",
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2, guest: { name: "Alex Guest", phone: "+66812345678", email: "" }, idempotencyKey: "booking_req_12345",
   });
   assert.throws(() => normalizeBookingRequest({
     checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2,
@@ -65,7 +65,7 @@ test("registry advertises sandbox mode without claiming production readiness", a
     id: "sandbox",
     name: "Veyra PMS adapter sandbox",
     mode: "sandbox",
-    capabilities: { availability: false, booking: false, webhooks: false },
+    capabilities: { availability: false, booking: false, bookingLookup: false, bookingLookupByIdempotencyKey: false, webhooks: false },
   }]);
   assert.deepEqual(await registry.testConnection("sandbox"), {
     provider: "sandbox", providerName: "Veyra PMS adapter sandbox", mode: "sandbox", ok: true, productionReady: false,
@@ -427,7 +427,7 @@ test("production provider operations require validated server-side hotel credent
   };
   const registry = createPmsRegistry([adapter]);
   const input = { checkIn: "2027-01-10", checkOut: "2027-01-11" };
-  const booking = { ...input, roomTypeId: "suite", guestCount: 2, idempotencyKey: "booking_req_12345" };
+  const booking = { ...input, roomTypeId: "suite", guestCount: 2, guest: { name: "Alex Guest", phone: "+66812345678" }, idempotencyKey: "booking_req_12345" };
 
   await assert.rejects(() => registry.testConnection("securedprovider"), error =>
     error.code === "PROVIDER_CREDENTIALS_REQUIRED" && error.status === 401);

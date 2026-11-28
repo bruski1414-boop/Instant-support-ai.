@@ -607,7 +607,7 @@ test("PMS idempotency-key recovery is owner/admin-only, tenant-scoped and lookup
 });
 
 test("idempotency-key recovery is only offered when the booking has no stored PMS reference", () => {
-  const dashboard = fs.readFileSync("public/dashboard.html", "utf8");
+  const dashboard = fs.readFileSync("dashboard.html", "utf8");
   assert.match(dashboard, /pms_idempotency_lookup_available/);
   assert.match(dashboard, /pms_booking_id===null/);
   assert.match(dashboard, /reconcile-pms-by-key/);

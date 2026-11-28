@@ -25,7 +25,7 @@ const {listHotelBookings,parseBookingListQuery}=require("./booking-admin");
 const {createVerifiedDepositPmsOrchestrator}=require("./booking-service");
 const {AVAILABILITY_QUOTE_SCHEMA,createAvailabilityQuotes}=require("./availability-quotes");
 const {deliverStaffEscalation,deliverStaffBookingNotification}=require("./staff-notifications");
-const {enqueueBookingNotification,processBookingNotificationOutbox,getBookingNotificationHealth}=require("./booking-notification-outbox");
+const {enqueueBookingNotification,processBookingNotificationOutbox,getBookingNotificationHealth,retryDeadLetterBookingNotification}=require("./booking-notification-outbox");
 const {encryptWebhookConfig,decryptWebhookConfig,resolvePublicWebhook,postSignedWebhook}=require("./staff-webhook-security");
 function isValidReviewDueDate(value){
  if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -415,6 +415,19 @@ app.get("/api/admin/bookings",requireDb,auth,role("owner","admin","staff"),async
 app.get("/api/admin/booking-notifications",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{
  try{const health=await getBookingNotificationHealth(db,q.actor.organization_id);r.json({notifications:health});}
  catch(e){n(e);}
+});
+
+app.post("/api/admin/booking-notifications/:notificationId/retry",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(q.params.notificationId))return r.status(404).json({error:"Notification not found or not retryable."});
+  const notification=await retryDeadLetterBookingNotification(db,{
+   organizationId:q.actor.organization_id,
+   notificationId:q.params.notificationId,
+   actorUserId:q.actor.user_id
+  });
+  if(!notification)return r.status(404).json({error:"Notification not found or not retryable."});
+  r.json({notification});
+ }catch(e){n(e);}
 });
 app.post("/api/admin/booking-notifications/process",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{
  try{const result=await processBookingNotifications(q.actor.organization_id);r.json(result);}

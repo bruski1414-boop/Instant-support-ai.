@@ -146,7 +146,7 @@ test("verified deposit with no connected PMS stays unconfirmed for staff review"
   const result = await orchestrate({ organizationId: "hotel-a", bookingId: "booking-1" });
   assert.equal(result.state, "payment_verified");
   assert.equal(result.confirmed, false);
-  assert.equal(result.reason, "pms_connection_missing");
+  assert.equal(result.reason, "pms_production_connection_missing");
   assert.equal(reservationCalls, 0);
   assert.equal(db.calls[0].params[1], "hotel-a");
 });
@@ -226,7 +226,7 @@ test("only a confirmed reservation result from the reservation service can be su
 });
 
 test("PMS timeout remains pending and is never surfaced as a guest confirmation", async () => {
-  const db = orchestratorDb({ connection: { provider: "mews", encrypted_credentials: "ciphertext" } });
+  const db = orchestratorDb({ connection: { provider: "mews", mode: "production", scopes: ["booking:write"], encrypted_credentials: "ciphertext" } });
   const orchestrate = createVerifiedDepositPmsOrchestrator({
     db,
     vault: { configured: true, decrypt: () => ({ token: "hotel-token" }) },

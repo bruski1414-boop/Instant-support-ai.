@@ -389,6 +389,22 @@ try {
   assert.ok(!bookingsBBody.bookings.some(row => row.id === bookingAId), "tenant B must not see tenant A's booking");
   assert.equal(JSON.stringify(bookingsABody).includes("Guest B"), false, "tenant A response must not expose tenant B guest details");
   assert.equal(JSON.stringify(bookingsBBody).includes("Guest A"), false, "tenant B response must not expose tenant A guest details");
+  const filteredBookingsA = await fetch(baseUrl + "/api/admin/bookings?state=awaiting_payment&limit=1&offset=0", { headers: { cookie: cookieA } });
+  const filteredBookingsABody = await filteredBookingsA.json();
+  assert.equal(filteredBookingsA.status, 200, "tenant A can filter its own booking queue");
+  assert.equal(filteredBookingsABody.bookings.length, 1);
+  assert.equal(filteredBookingsABody.bookings[0].id, bookingAId);
+  assert.equal(filteredBookingsABody.limit, 1);
+  assert.equal(filteredBookingsABody.offset, 0);
+  const filteredBookingsB = await fetch(baseUrl + "/api/admin/bookings?state=booking_pending", { headers: { cookie: cookieB } });
+  const filteredBookingsBBody = await filteredBookingsB.json();
+  assert.equal(filteredBookingsB.status, 200, "tenant B can filter its own booking queue");
+  assert.equal(filteredBookingsBBody.bookings.length, 1);
+  assert.equal(filteredBookingsBBody.bookings[0].id, bookingBId);
+  const invalidBookingState = await fetch(baseUrl + "/api/admin/bookings?state=not-a-real-state", { headers: { cookie: cookieA } });
+  assert.equal(invalidBookingState.status, 400, "invalid booking state filters must be rejected");
+  const invalidBookingLimit = await fetch(baseUrl + "/api/admin/bookings?limit=101", { headers: { cookie: cookieA } });
+  assert.equal(invalidBookingLimit.status, 400, "oversized booking page requests must be rejected");
   const webhookReceivedAt = new Date();
   const webhookEvent = {
     eventId: "tenant-isolation-event-" + tag,

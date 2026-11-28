@@ -476,7 +476,7 @@ test("reservation lookup distinguishes not-found from pending without weakening 
     bookingId: "reservation-123", status: "pending",
   });
   assert.throws(
-    () => normalizeBookingLookup({ bookingId: "bad\\nreference", status: "confirmed" }),
+    () => normalizeBookingLookup({ bookingId: "bad\nreference", status: "confirmed" }),
     error => error instanceof PmsIntegrationError && error.code === "INVALID_PROVIDER_RESPONSE"
   );
   assert.throws(

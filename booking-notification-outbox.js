@@ -43,22 +43,31 @@ async function processBookingNotificationOutbox({ db, deliver, batchSize = 5, or
     }
 
     if (delivery?.delivered === true) {
-      await db.query(
+      const completion = await db.query(
         "UPDATE staff_booking_notification_outbox SET status='delivered',delivered_at=now(),lease_expires_at=NULL,last_error_code='',updated_at=now() WHERE id=$1 AND status='processing' AND lease_token=$2",
         [job.id, job.lease_token]
       );
-      results.push({ id: job.id, status: "delivered", attempts: job.attempts });
+      results.push({
+        id: job.id,
+        status: completion.rowCount === 1 ? "delivered" : "lease_lost",
+        attempts: job.attempts
+      });
       continue;
     }
 
     const exhausted = job.attempts >= MAX_ATTEMPTS;
     const delaySeconds = Math.min(21600, 60 * (2 ** Math.min(job.attempts - 1, 9)));
     const errorCode = delivery?.status === "not_configured" ? "webhook_not_configured" : "webhook_delivery_failed";
-    await db.query(
+    const rescheduled = await db.query(
       "UPDATE staff_booking_notification_outbox SET status=$2,next_attempt_at=now()+($3 * interval '1 second'),lease_expires_at=NULL,last_error_code=$4,updated_at=now() WHERE id=$1 AND status='processing' AND lease_token=$5",
       [job.id, exhausted ? "dead_letter" : "pending", delaySeconds, errorCode, job.lease_token]
     );
-    results.push({ id: job.id, status: exhausted ? "dead_letter" : "pending", attempts: job.attempts, retryInSeconds: exhausted ? null : delaySeconds });
+    results.push({
+      id: job.id,
+      status: rescheduled.rowCount === 1 ? (exhausted ? "dead_letter" : "pending") : "lease_lost",
+      attempts: job.attempts,
+      retryInSeconds: rescheduled.rowCount === 1 && !exhausted ? delaySeconds : null
+    });
   }
   return { processed: results.length, results };
 }

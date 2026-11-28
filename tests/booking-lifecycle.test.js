@@ -156,3 +156,73 @@ for (const scenario of [
     assert.equal(createCalls, 1, "a duplicate webhook/retry must not submit another PMS reservation");
   });
 }
+
+
+function guardedOrchestratorDb({ state = "payment_verified", connection = null } = {}) {
+  return {
+    async query(sql, params = []) {
+      if (sql.startsWith("SELECT state FROM hotel_bookings")) {
+        return { rowCount: 1, rows: [{ state }] };
+      }
+      if (sql.startsWith("SELECT provider,mode,scopes,encrypted_credentials FROM pms_connections")) {
+        return { rowCount: connection ? 1 : 0, rows: connection ? [connection] : [] };
+      }
+      throw new Error("Unexpected guard-test SQL: " + sql);
+    },
+  };
+}
+
+for (const scenario of [
+  {
+    name: "unverified payment",
+    db: guardedOrchestratorDb({ state: "awaiting_payment" }),
+    expectedState: "awaiting_payment",
+    expectedReason: "payment_not_verified",
+  },
+  {
+    name: "missing production connection",
+    db: guardedOrchestratorDb(),
+    expectedState: "payment_verified",
+    expectedReason: "pms_production_connection_missing",
+  },
+  {
+    name: "missing booking write permission",
+    db: guardedOrchestratorDb({
+      connection: {
+        provider: "mews",
+        mode: "production",
+        scopes: ["booking:read"],
+        encrypted_credentials: "hotel-pms-ciphertext",
+      },
+    }),
+    expectedState: "payment_verified",
+    expectedReason: "pms_booking_write_scope_missing",
+  },
+]) {
+  test("PMS safety gate blocks reservation creation for " + scenario.name, async () => {
+    let createCalls = 0;
+    const orchestrate = createVerifiedDepositPmsOrchestrator({
+      db: scenario.db,
+      vault: {
+        configured: true,
+        decrypt() { return { accessToken: "must-not-be-used" }; },
+      },
+      pmsRegistry: {
+        async createBooking() {
+          createCalls += 1;
+          throw new Error("PMS create must not be called by a blocked scenario");
+        },
+      },
+      createReservation: async () => {
+        throw new Error("Reservation service must not be called by a blocked scenario");
+      },
+    });
+
+    const result = await orchestrate({ organizationId: "hotel-a", bookingId: "booking-guard-1" });
+    assert.equal(result.state, scenario.expectedState);
+    assert.equal(result.confirmed, false);
+    assert.equal(result.requiresStaffReview, true);
+    assert.equal(result.reason, scenario.expectedReason);
+    assert.equal(createCalls, 0, "blocked payment/connection/scope must never call the PMS");
+  });
+}

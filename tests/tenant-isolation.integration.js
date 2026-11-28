@@ -413,6 +413,48 @@ try {
   assert.equal(notificationHealthB.delivered, 0,
     "processing tenant A's outbox must leave tenant B's notification untouched");
 
+
+  // Manual dead-letter recovery is tenant-scoped and audited in the same
+  // PostgreSQL transaction. It reuses the same outbox row/event identity.
+  const retryQueued = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgA, bookingCId);
+  assert.equal(retryQueued.enqueued, true);
+  await pool.query(
+    "UPDATE staff_booking_notification_outbox SET status='dead_letter',attempts=8,last_error_code='webhook_delivery_failed' WHERE id=$1 AND organization_id=$2",
+    [retryQueued.notification.id, orgA],
+  );
+  const ownerA = await pool.query(
+    "SELECT id FROM users WHERE organization_id=$1 AND email=$2",
+    [orgA, tenants[0].email],
+  );
+  assert.equal(ownerA.rowCount, 1);
+  const crossTenantRetry = await bookingNotificationOutbox.retryDeadLetterBookingNotification(pool, {
+    organizationId: orgB,
+    notificationId: retryQueued.notification.id,
+    actorUserId: ownerA.rows[0].id,
+  });
+  assert.equal(crossTenantRetry, null, "another hotel cannot retry this notification");
+  const retriedNotification = await bookingNotificationOutbox.retryDeadLetterBookingNotification(pool, {
+    organizationId: orgA,
+    notificationId: retryQueued.notification.id,
+    actorUserId: ownerA.rows[0].id,
+  });
+  assert.equal(retriedNotification.id, retryQueued.notification.id);
+  assert.equal(retriedNotification.status, "pending");
+  assert.equal(retriedNotification.attempts, 0);
+  const retryAudit = await pool.query(
+    "SELECT action,target_type,target_id FROM audit_logs WHERE organization_id=$1 AND actor_user_id=$2 AND target_id=$3",
+    [orgA, ownerA.rows[0].id, retryQueued.notification.id],
+  );
+  assert.equal(retryAudit.rowCount, 1, "successful manual retry must have one audit record");
+  assert.equal(retryAudit.rows[0].action, "booking.notification_retry_requested");
+  assert.equal(retryAudit.rows[0].target_type, "booking_notification");
+  const secondManualRetry = await bookingNotificationOutbox.retryDeadLetterBookingNotification(pool, {
+    organizationId: orgA,
+    notificationId: retryQueued.notification.id,
+    actorUserId: ownerA.rows[0].id,
+  });
+  assert.equal(secondManualRetry, null, "a duplicate retry request cannot requeue an already pending notification");
+
   // Reclaimed leases fence off the original worker using real CI PostgreSQL.
   const firstLease = await bookingNotificationOutbox.claimNext(pool, orgB);
   assert.ok(firstLease, "tenant B's pending notification should be claimable");

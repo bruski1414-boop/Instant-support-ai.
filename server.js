@@ -379,7 +379,7 @@ app.post("/api/admin/bookings/:id/reconcile-pms-by-key",requireDb,auth,role("own
   const booking=await db.query("SELECT state,pms_provider,pms_booking_id,idempotency_key FROM hotel_bookings WHERE id=$1 AND organization_id=$2",[q.params.id,q.actor.organization_id]);
   if(!booking.rowCount)return r.status(404).json({error:"Booking not found."});
   const row=booking.rows[0];
-  if(row.state!=="booking_pending"||!row.pms_provider||row.pms_booking_id||! /^[A-Za-z0-9_-]{12,100}$/.test(row.idempotency_key||""))return r.status(409).json({error:"Only a pending booking with its original request key and no PMS reference can use this recovery check."});
+  if(row.state!=="booking_pending"||!row.pms_provider||row.pms_booking_id!==null||! /^[A-Za-z0-9_-]{12,100}$/.test(row.idempotency_key||""))return r.status(409).json({error:"Only a pending booking with its original request key and no PMS reference can use this recovery check."});
   const connection=await db.query("SELECT mode,status,encrypted_credentials,scopes FROM pms_connections WHERE organization_id=$1 AND provider=$2",[q.actor.organization_id,row.pms_provider]);
   if(!connection.rowCount||connection.rows[0].mode!=="production"||connection.rows[0].status!=="connected")return r.status(409).json({error:"A connected production PMS account is required for reconciliation."});
   if(!Array.isArray(connection.rows[0].scopes)||!connection.rows[0].scopes.includes("booking:read"))return r.status(403).json({error:"The hotel's PMS connection is missing booking:read permission."});

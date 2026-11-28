@@ -540,6 +540,70 @@ try {
   assert.equal(duplicateLifecycle.state, "confirmed");
   assert.equal(pmsCreateCalls, 1, "a repeated orchestration call must not create a second PMS reservation");
 
+  // A PMS timeout is ambiguous: persist booking_pending and never blindly
+  // submit a second reservation on webhook redelivery.
+  const bookingEId = await seedBooking(orgA, "E", "awaiting_payment");
+  const timeoutWebhook = await paymentWebhook.processPaymentWebhook({
+    db: pool,
+    organizationId: orgA,
+    provider: "integrationpay",
+    headers: {},
+    rawBody: Buffer.from('{"event":"synthetic-ci-timeout-payment"}'),
+    secret: "ci-only-secret",
+    verify() {
+      return {
+        signatureVerified: true,
+        eventId: "timeout-lifecycle-event-" + tag,
+        bookingId: bookingEId,
+        paymentId: "timeout-lifecycle-payment-" + tag,
+        amountMinor: 125000,
+        currency: "THB",
+        status: "succeeded",
+      };
+    },
+  });
+  assert.equal(timeoutWebhook.state, "payment_verified");
+  let timeoutPmsCalls = 0;
+  const orchestrateTimeout = bookingService.createVerifiedDepositPmsOrchestrator({
+    db: pool,
+    vault: {
+      configured: true,
+      decrypt: () => ({ accessToken: "ci-only-pms-token" }),
+    },
+    pmsRegistry: {
+      async createBooking() {
+        timeoutPmsCalls += 1;
+        throw Object.assign(new Error("synthetic provider timeout"), { code: "PROVIDER_TIMEOUT" });
+      },
+    },
+  });
+  const timeoutOutcome = await orchestrateTimeout({
+    organizationId: orgA,
+    bookingId: bookingEId,
+  });
+  assert.equal(timeoutOutcome.state, "booking_pending");
+  assert.equal(timeoutOutcome.confirmed, false);
+  assert.equal(timeoutOutcome.requiresStaffReview, true);
+  assert.equal(timeoutOutcome.reason, "pms_result_unknown");
+  assert.equal(timeoutPmsCalls, 1);
+  const pendingAfterTimeout = await pool.query(
+    "SELECT b.state,b.pms_booking_id,a.status AS attempt_status FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
+    [bookingEId, orgA],
+  );
+  assert.equal(pendingAfterTimeout.rowCount, 1);
+  assert.equal(pendingAfterTimeout.rows[0].state, "booking_pending");
+  assert.equal(pendingAfterTimeout.rows[0].pms_booking_id, null);
+  assert.equal(pendingAfterTimeout.rows[0].attempt_status, "pending");
+  const timeoutRedeliveryOutcome = await orchestrateTimeout({
+    organizationId: orgA,
+    bookingId: bookingEId,
+  });
+  assert.equal(timeoutRedeliveryOutcome.state, "booking_pending");
+  assert.equal(timeoutRedeliveryOutcome.confirmed, false);
+  assert.equal(timeoutPmsCalls, 1,
+    "an ambiguous PMS timeout must not trigger a second automatic reservation submission");
+
+
   const bookingsAResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieA } });
   const bookingsBResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieB } });
   assert.equal(bookingsAResponse.status, 200, "tenant A staff can read its booking queue");

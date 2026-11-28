@@ -111,6 +111,7 @@ test("health query is scoped to one hotel and returns only safe retry diagnostic
   assert.deepEqual(captured.params, ["hotel-a"]);
   assert.match(captured.sql, /WHERE organization_id=\$1/);
   assert.match(captured.sql, /status='dead_letter'/);
+  assert.match(captured.sql, /lease_expires_at<now\(\)/, "expired processing leases should be visible for staff investigation");
   assert.match(captured.sql, /LIMIT 10/);
   assert.doesNotMatch(captured.sql, /guest_name|guest_phone|payment_provider_payment_id/);
 });

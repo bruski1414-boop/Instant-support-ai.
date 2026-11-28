@@ -35,11 +35,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
-    env:
-      CI: "true"
-      VEYRA_TENANT_TEST_DATABASE: "true"
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/veyra_test
-      DATABASE_SSL: "false"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -53,3 +48,7 @@ jobs:
         run: npm test
       - name: Run two-hotel PostgreSQL tenant-isolation integration test
         run: npm run test:integration
+        env:
+          VEYRA_TENANT_TEST_DATABASE: "true"
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/veyra_test
+          DATABASE_SSL: "false"

@@ -511,3 +511,40 @@ test("rejects malformed idempotency keys and untrusted PMS statuses", async () =
   );
   assert.deepEqual(db.updates, []);
 });
+
+
+test("rejects a succeeded payment with an amount different from the exact deposit", async () => {
+  const db = fakeDb();
+  const booking = await createBookingRecord(db, "hotel-a", validInput());
+  await assert.rejects(
+    () => recordVerifiedDeposit(db, "hotel-a", "testpay", {
+      signatureVerified: true,
+      eventId: "evt_wrong_amount_123",
+      bookingId: booking.bookingId,
+      paymentId: "pay_wrong_amount",
+      amountMinor: 125000,
+      currency: "THB",
+      status: "succeeded",
+    }),
+    error => error.code === "PAYMENT_AMOUNT_MISMATCH" && error.status === 409,
+  );
+  assert.equal(db.bookings.get("hotel-a:" + "booking_req_12345").state, "awaiting_payment");
+});
+
+test("rejects a succeeded payment in a different currency even when its numeric amount matches", async () => {
+  const db = fakeDb();
+  const booking = await createBookingRecord(db, "hotel-a", validInput());
+  await assert.rejects(
+    () => recordVerifiedDeposit(db, "hotel-a", "testpay", {
+      signatureVerified: true,
+      eventId: "evt_wrong_currency_123",
+      bookingId: booking.bookingId,
+      paymentId: "pay_wrong_currency",
+      amountMinor: 125001,
+      currency: "USD",
+      status: "succeeded",
+    }),
+    error => error.code === "PAYMENT_AMOUNT_MISMATCH" && error.status === 409,
+  );
+  assert.equal(db.bookings.get("hotel-a:" + "booking_req_12345").state, "awaiting_payment");
+});

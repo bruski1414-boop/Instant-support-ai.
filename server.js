@@ -207,7 +207,7 @@ async function processBookingNotifications(organizationId){
   if(!saved.rowCount||!process.env.STAFF_WEBHOOK_ENCRYPTION_KEY)return {configured:false,delivered:false,status:"not_configured"};
   try{
    const webhookConfig=decryptWebhookConfig(saved.rows[0].encrypted_config,process.env.STAFF_WEBHOOK_ENCRYPTION_KEY);
-   return deliverStaffBookingNotification({organization:org.rows[0],bookingId:job.booking_id,state:booking.rows[0].state,webhookConfig});
+   return deliverStaffBookingNotification({organization:org.rows[0],bookingId:job.booking_id,notificationId:job.id,state:booking.rows[0].state,webhookConfig});
   }catch{return {configured:false,delivered:false,status:"not_configured"};}
  }});
 }

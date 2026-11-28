@@ -395,35 +395,40 @@ async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bo
     );
     if (!attempt.rowCount || attempt.rows[0].provider !== provider ||
         attempt.rows[0].status !== "pending" ||
-        (attempt.rows[0].pms_booking_id && attempt.rows[0].pms_booking_id.trim())) {
+        attempt.rows[0].pms_booking_id !== null) {
       fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The matching reference-free PMS attempt could not be verified.", 409);
     }
     if (status === "confirmed") {
-      await client.query(
+      const updatedBooking = await client.query(
         "UPDATE hotel_bookings SET state='confirmed',pms_booking_id=$4,last_error_code='',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$5",
         [bookingId, organizationId, provider, reference, idempotencyKey]
       );
-      await client.query(
+      if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before its PMS confirmation could be stored.", 409);
+      const updatedAttempt = await client.query(
         "UPDATE hotel_pms_booking_attempts SET status='confirmed',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status='pending' AND pms_booking_id IS NULL",
         [organizationId, bookingId, reference, provider]
       );
+      if (!updatedAttempt.rowCount) fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The PMS attempt changed before confirmation could be stored.", 409);
       return { state: "confirmed", duplicate: false, lookupStatus: status };
     }
     if (status === "pending") {
-      await client.query(
+      const updatedBooking = await client.query(
         "UPDATE hotel_bookings SET pms_booking_id=$4,last_error_code='pms_lookup_pending_by_key',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$5",
         [bookingId, organizationId, provider, reference, idempotencyKey]
       );
-      await client.query(
+      if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before its PMS reference could be stored.", 409);
+      const updatedAttempt = await client.query(
         "UPDATE hotel_pms_booking_attempts SET pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status='pending' AND pms_booking_id IS NULL",
         [organizationId, bookingId, reference, provider]
       );
+      if (!updatedAttempt.rowCount) fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The PMS attempt changed before its reference could be stored.", 409);
       return { state: "booking_pending", duplicate: false, lookupStatus: status, referenceStored: true };
     }
-    await client.query(
+    const updatedBooking = await client.query(
       "UPDATE hotel_bookings SET last_error_code='pms_lookup_not_found_by_key',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$4",
       [bookingId, organizationId, provider, idempotencyKey]
     );
+    if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before the not-found result could be stored.", 409);
     return { state: "booking_pending", duplicate: false, lookupStatus: status, referenceStored: false };
   });
 }

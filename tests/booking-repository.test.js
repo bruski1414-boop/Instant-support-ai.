@@ -8,6 +8,7 @@ const {
   recordVerifiedDeposit,
   loadVerifiedBookingForPms,
   recordReconciledPmsOutcome,
+  recordReconciledPmsOutcomeByIdempotencyKey,
 } = require("../booking-repository");
 
 function validInput(overrides = {}) {
@@ -324,4 +325,151 @@ test("PMS not-found lookup stays pending and records manual-review reason withou
   assert.equal(db.booking.last_error_code, "pms_lookup_not_found");
   assert.deepEqual(db.updates, ["not_found"]);
   assert.equal(db.attempt.status, "pending");
+});
+
+
+function keyReconciliationDb(overrides = {}) {
+  const booking = {
+    id: "booking-key-1",
+    state: "booking_pending",
+    pms_provider: "hotelpms",
+    pms_booking_id: null,
+    idempotency_key: "booking_req_12345",
+    ...overrides.booking,
+  };
+  const attempt = {
+    provider: "hotelpms",
+    status: "pending",
+    pms_booking_id: null,
+    ...overrides.attempt,
+  };
+  const updates = [];
+  const client = {
+    async query(sql, params = []) {
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rowCount: 0, rows: [] };
+      if (sql.startsWith("SELECT id,state,pms_provider,pms_booking_id,idempotency_key")) {
+        const match = params[0] === booking.id && params[1] === "hotel-a";
+        return { rowCount: match ? 1 : 0, rows: match ? [booking] : [] };
+      }
+      if (sql.startsWith("SELECT provider,status,pms_booking_id")) {
+        return { rowCount: 1, rows: [attempt] };
+      }
+      if (sql.startsWith("UPDATE hotel_bookings SET state='confirmed'")) {
+        updates.push("booking_confirmed");
+        booking.state = "confirmed";
+        booking.pms_booking_id = params[3];
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.startsWith("UPDATE hotel_pms_booking_attempts SET status='confirmed'")) {
+        updates.push("attempt_confirmed");
+        attempt.status = "confirmed";
+        attempt.pms_booking_id = params[2];
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.startsWith("UPDATE hotel_bookings SET pms_booking_id=")) {
+        updates.push("booking_reference_stored");
+        booking.pms_booking_id = params[3];
+        booking.last_error_code = "pms_lookup_pending_by_key";
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.startsWith("UPDATE hotel_pms_booking_attempts SET pms_booking_id=")) {
+        updates.push("attempt_reference_stored");
+        attempt.pms_booking_id = params[2];
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.startsWith("UPDATE hotel_bookings SET last_error_code='pms_lookup_not_found_by_key'")) {
+        updates.push("not_found");
+        booking.last_error_code = "pms_lookup_not_found_by_key";
+        return { rowCount: 1, rows: [] };
+      }
+      throw new Error("Unexpected idempotency-key reconciliation SQL: " + sql);
+    },
+    release() {},
+  };
+  return { booking, attempt, updates, async connect() { return client; } };
+}
+
+test("reconciles a reference-free PMS attempt by its exact original key", async () => {
+  const db = keyReconciliationDb();
+  const result = await recordReconciledPmsOutcomeByIdempotencyKey(
+    db, "hotel-a", "booking-key-1", "hotelpms",
+    { idempotencyKey: "booking_req_12345", bookingId: "reservation-key-1", status: "confirmed" }
+  );
+  assert.deepEqual(result, { state: "confirmed", duplicate: false, lookupStatus: "confirmed" });
+  assert.equal(db.booking.state, "confirmed");
+  assert.equal(db.booking.pms_booking_id, "reservation-key-1");
+  assert.equal(db.attempt.status, "confirmed");
+  assert.deepEqual(db.updates, ["booking_confirmed", "attempt_confirmed"]);
+});
+
+test("stores a recovered pending PMS reference without confirming the booking", async () => {
+  const db = keyReconciliationDb();
+  const result = await recordReconciledPmsOutcomeByIdempotencyKey(
+    db, "hotel-a", "booking-key-1", "hotelpms",
+    { idempotencyKey: "booking_req_12345", bookingId: "reservation-key-2", status: "pending" }
+  );
+  assert.deepEqual(result, { state: "booking_pending", duplicate: false, lookupStatus: "pending", referenceStored: true });
+  assert.equal(db.booking.state, "booking_pending");
+  assert.equal(db.booking.pms_booking_id, "reservation-key-2");
+  assert.equal(db.attempt.pms_booking_id, "reservation-key-2");
+  assert.deepEqual(db.updates, ["booking_reference_stored", "attempt_reference_stored"]);
+});
+
+test("a not-found key lookup stays pending and never invokes reservation creation", async () => {
+  const db = keyReconciliationDb();
+  const result = await recordReconciledPmsOutcomeByIdempotencyKey(
+    db, "hotel-a", "booking-key-1", "hotelpms",
+    { idempotencyKey: "booking_req_12345", bookingId: "", status: "not_found" }
+  );
+  assert.deepEqual(result, { state: "booking_pending", duplicate: false, lookupStatus: "not_found", referenceStored: false });
+  assert.equal(db.booking.state, "booking_pending");
+  assert.equal(db.booking.pms_booking_id, null);
+  assert.equal(db.booking.last_error_code, "pms_lookup_not_found_by_key");
+  assert.deepEqual(db.updates, ["not_found"]);
+});
+
+test("refuses cross-tenant, wrong-key, wrong-provider and pre-existing-reference recovery", async () => {
+  const db = keyReconciliationDb();
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(db, "hotel-b", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "BOOKING_NOT_FOUND"
+  );
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(db, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_DIFFERENT", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "PMS_RECONCILIATION_MISMATCH"
+  );
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(db, "hotel-a", "booking-key-1", "otherpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "PMS_RECONCILIATION_MISMATCH"
+  );
+  const withReference = keyReconciliationDb({ booking: { pms_booking_id: "existing-reference" } });
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(withReference, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "PMS_RECONCILIATION_MISMATCH"
+  );
+});
+
+test("rejects malformed idempotency keys and untrusted PMS statuses", async () => {
+  const db = keyReconciliationDb();
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(db, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "bad key", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "INVALID_PMS_RECONCILIATION"
+  );
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(db, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "cancelled",
+    }),
+    error => error.code === "INVALID_PMS_RECONCILIATION"
+  );
+  assert.deepEqual(db.updates, []);
 });

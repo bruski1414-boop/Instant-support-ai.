@@ -228,3 +228,78 @@ test("retries PMS recovery orchestration when a duplicate payment event is alrea
   assert.equal(result.body.state, "already_processed");
   assert.equal(orchestrationCalls, 1);
 });
+
+
+test("returns a safe conflict code when a provider reuses an event ID with altered data", async () => {
+  const handler = createPaymentWebhookRequestHandler({
+    db: { async query() {
+      return { rowCount: 1, rows: [{
+        organization_id: "tenant-a", provider: "testpay",
+        encrypted_webhook_secret: "ciphertext",
+      }] };
+    }},
+    vault: { configured: true, decrypt: () => "secret-long-enough-for-test" },
+    providerVerifiers: { testpay: () => ({
+      signatureVerified: true, eventId: "evt-collision-1",
+      bookingId: "booking-1", paymentId: "pay-1",
+      amountMinor: 125000, currency: "THB", status: "succeeded",
+    }) },
+    async recordDeposit() {
+      throw Object.assign(new Error("internal collision detail"), {
+        status: 409, code: "PAYMENT_EVENT_ID_COLLISION",
+      });
+    },
+  });
+  const result = await handler({
+    endpointToken: "G".repeat(43), headers: {}, rawBody: Buffer.from("{}"),
+  });
+  assert.equal(result.status, 409);
+  assert.deepEqual(result.body, {
+    error: "Payment webhook was rejected.",
+    code: "PAYMENT_EVENT_ID_COLLISION",
+  });
+  assert.equal(JSON.stringify(result.body).includes("internal collision detail"), false);
+});
+
+test("returns retryable failure when post-payment orchestration fails so provider delivery can recover", async () => {
+  let orchestrationCalls = 0;
+  const handler = createPaymentWebhookRequestHandler({
+    db: { async query() {
+      return { rowCount: 1, rows: [{
+        organization_id: "tenant-a", provider: "testpay",
+        encrypted_webhook_secret: "ciphertext",
+      }] };
+    }},
+    vault: { configured: true, decrypt: () => "secret-long-enough-for-test" },
+    providerVerifiers: { testpay: () => ({
+      signatureVerified: true, eventId: "evt-orchestration-retry",
+      bookingId: "booking-retry", paymentId: "pay-retry",
+      amountMinor: 125000, currency: "THB", status: "succeeded",
+    }) },
+    async recordDeposit() {
+      return orchestrationCalls === 0
+        ? { accepted: true, duplicate: false, state: "payment_verified" }
+        : { accepted: false, duplicate: true, state: "already_processed" };
+    },
+    async onVerifiedDeposit() {
+      orchestrationCalls += 1;
+      if (orchestrationCalls === 1) throw new Error("temporary orchestration outage");
+      return { state: "booking_pending", requiresStaffReview: true };
+    },
+  });
+  const input = {
+    endpointToken: "H".repeat(43), headers: {}, rawBody: Buffer.from("{}"),
+  };
+  const first = await handler(input);
+  assert.equal(first.status, 500);
+  assert.deepEqual(first.body, {
+    error: "Payment webhook could not be processed.",
+    code: "PAYMENT_WEBHOOK_REJECTED",
+  });
+  const retry = await handler(input);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.state, "already_processed");
+  assert.equal(retry.body.orchestration.state, "booking_pending");
+  assert.equal(orchestrationCalls, 2,
+    "a duplicate verified event must retry recovery after a transient orchestration failure");
+});

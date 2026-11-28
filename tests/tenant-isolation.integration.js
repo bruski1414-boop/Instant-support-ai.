@@ -413,6 +413,18 @@ try {
   assert.equal(notificationHealthB.delivered, 0,
     "processing tenant A's outbox must leave tenant B's notification untouched");
 
+  // Reclaimed leases fence off the original worker using real CI PostgreSQL.
+  const firstLease = await bookingNotificationOutbox.claimNext(pool, orgB);
+  assert.ok(firstLease, "tenant B's pending notification should be claimable");
+  assert.ok(firstLease.lease_token, "each claim must receive a lease token");
+  await pool.query("UPDATE staff_booking_notification_outbox SET lease_expires_at=now()-interval '1 second' WHERE id=$1 AND lease_token=$2", [firstLease.id, firstLease.lease_token]);
+  const reclaimedLease = await bookingNotificationOutbox.claimNext(pool, orgB);
+  assert.ok(reclaimedLease, "an expired processing lease should be reclaimable");
+  assert.notEqual(reclaimedLease.lease_token, firstLease.lease_token);
+  const staleCompletion = await pool.query("UPDATE staff_booking_notification_outbox SET status='delivered',delivered_at=now(),lease_expires_at=NULL WHERE id=$1 AND status='processing' AND lease_token=$2", [firstLease.id, firstLease.lease_token]);
+  assert.equal(staleCompletion.rowCount, 0, "the old worker must not complete a reclaimed job");
+  const currentCompletion = await pool.query("UPDATE staff_booking_notification_outbox SET status='delivered',delivered_at=now(),lease_expires_at=NULL WHERE id=$1 AND status='processing' AND lease_token=$2", [reclaimedLease.id, reclaimedLease.lease_token]);
+  assert.equal(currentCompletion.rowCount, 1, "the current lease owner can complete the job");
   // Exercise payment idempotency and tenant scoping against real PostgreSQL
   // transactions, not the in-memory fake database used by unit tests.
   const paymentEvent = {

@@ -13,6 +13,7 @@ function listPaymentProviderCapabilities(adapters = PAYMENT_PROVIDER_ADAPTERS) {
 
 function hasPaymentProviderAdapter(provider, adapters = PAYMENT_PROVIDER_ADAPTERS) {
   return typeof provider === "string" &&
+    /^[a-z][a-z0-9_-]{1,39}$/.test(provider) &&
     Object.prototype.hasOwnProperty.call(adapters, provider) &&
     typeof adapters[provider] === "function";
 }

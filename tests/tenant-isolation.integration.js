@@ -453,7 +453,7 @@ try {
   const preservedB = await pool.query("SELECT id FROM knowledge_documents WHERE id=$1 AND organization_id=$2", [tenants[1].knowledgeId, orgB]);
   assert.equal(deletedA.rowCount, 0, "tenant A's selected document must be deleted");
   assert.equal(preservedB.rowCount, 1, "tenant A deletion must not affect tenant B's document");
-  console.log("PASS: tenant-scoped transcripts, knowledge, storage connections, revenue offers and sale attribution verified for two hotel workspaces.");
+  console.log("PASS: tenant-scoped transcripts, knowledge, storage connections, PMS connections, guest booking queues, revenue offers, sale attribution and webhook inbox verified for two hotel workspaces.");
 } finally {
   if (serverReady) {
     for (const tenant of tenants) {

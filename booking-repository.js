@@ -359,6 +359,75 @@ async function recordReconciledPmsOutcome(db, organizationId, bookingId, provide
   });
 }
 
+
+/**
+ * Reconcile a PMS submission when Veyra timed out before receiving a
+ * reservation reference. The original booking idempotency key is the only
+ * lookup key; this function never retries reservation creation.
+ */
+async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bookingId, provider, lookup) {
+  const idempotencyKey = lookup && typeof lookup.idempotencyKey === "string" ? lookup.idempotencyKey.trim() : "";
+  const reference = lookup && typeof lookup.bookingId === "string" ? lookup.bookingId.trim() : "";
+  const status = lookup && lookup.status;
+  if (typeof organizationId !== "string" || !organizationId ||
+      typeof bookingId !== "string" || !bookingId ||
+      !/^[a-z][a-z0-9_-]{1,39}$/.test(provider || "") ||
+      !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey) ||
+      !lookup || !["confirmed", "pending", "not_found"].includes(status) ||
+      (status !== "not_found" && (!reference || reference.length > 160 || /[\x00-\x1f\x7f]/.test(reference)))) {
+    fail("INVALID_PMS_RECONCILIATION", "A valid idempotency-key PMS lookup result is required.");
+  }
+  return inTransaction(db, async client => {
+    const found = await client.query(
+      "SELECT id,state,pms_provider,pms_booking_id,idempotency_key FROM hotel_bookings WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      [bookingId, organizationId]
+    );
+    if (!found.rowCount) fail("BOOKING_NOT_FOUND", "The booking was not found for this hotel.", 404);
+    const row = found.rows[0];
+    if (row.state !== "booking_pending" || row.pms_provider !== provider ||
+        (row.pms_booking_id && row.pms_booking_id.trim()) ||
+        row.idempotency_key !== idempotencyKey) {
+      fail("PMS_RECONCILIATION_MISMATCH", "The idempotency-key lookup does not match this pending booking.", 409);
+    }
+    const attempt = await client.query(
+      "SELECT provider,status,pms_booking_id FROM hotel_pms_booking_attempts WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId]
+    );
+    if (!attempt.rowCount || attempt.rows[0].provider !== provider ||
+        attempt.rows[0].status !== "pending" ||
+        (attempt.rows[0].pms_booking_id && attempt.rows[0].pms_booking_id.trim())) {
+      fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The matching reference-free PMS attempt could not be verified.", 409);
+    }
+    if (status === "confirmed") {
+      await client.query(
+        "UPDATE hotel_bookings SET state='confirmed',pms_booking_id=$4,last_error_code='',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$5",
+        [bookingId, organizationId, provider, reference, idempotencyKey]
+      );
+      await client.query(
+        "UPDATE hotel_pms_booking_attempts SET status='confirmed',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status='pending' AND pms_booking_id IS NULL",
+        [organizationId, bookingId, reference, provider]
+      );
+      return { state: "confirmed", duplicate: false, lookupStatus: status };
+    }
+    if (status === "pending") {
+      await client.query(
+        "UPDATE hotel_bookings SET pms_booking_id=$4,last_error_code='pms_lookup_pending_by_key',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$5",
+        [bookingId, organizationId, provider, reference, idempotencyKey]
+      );
+      await client.query(
+        "UPDATE hotel_pms_booking_attempts SET pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status='pending' AND pms_booking_id IS NULL",
+        [organizationId, bookingId, reference, provider]
+      );
+      return { state: "booking_pending", duplicate: false, lookupStatus: status, referenceStored: true };
+    }
+    await client.query(
+      "UPDATE hotel_bookings SET last_error_code='pms_lookup_not_found_by_key',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$4",
+      [bookingId, organizationId, provider, idempotencyKey]
+    );
+    return { state: "booking_pending", duplicate: false, lookupStatus: status, referenceStored: false };
+  });
+}
+
 /**
  * Call only after the provider-specific webhook signature and event schema
  * have been verified. This function independently checks tenant, amount,
@@ -448,4 +517,5 @@ module.exports = {
   recordVerifiedDeposit,
   recordPmsOutcome,
   recordReconciledPmsOutcome,
+  recordReconciledPmsOutcomeByIdempotencyKey,
 };

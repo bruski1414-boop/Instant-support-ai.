@@ -378,6 +378,7 @@ try {
   }
   const bookingAId = await seedBooking(orgA, "A", "awaiting_payment");
   const bookingBId = await seedBooking(orgB, "B", "booking_pending");
+  const bookingCId = await seedBooking(orgA, "C", "awaiting_payment");
 
   // Exercise payment idempotency and tenant scoping against real PostgreSQL
   // transactions, not the in-memory fake database used by unit tests.
@@ -414,6 +415,40 @@ try {
     error => error.code === "BOOKING_NOT_FOUND",
     "a different hotel must not apply a payment to another hotel's booking",
   );
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgA, "integrationpay", {
+      ...paymentEvent,
+      eventId: "wrong-amount-" + tag,
+      bookingId: bookingCId,
+      paymentId: "wrong-amount-payment-" + tag,
+      amountMinor: 124999,
+    }),
+    error => error.code === "PAYMENT_AMOUNT_MISMATCH",
+    "a payment below the exact deposit must be rejected by PostgreSQL",
+  );
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgA, "integrationpay", {
+      ...paymentEvent,
+      eventId: "wrong-currency-" + tag,
+      bookingId: bookingCId,
+      paymentId: "wrong-currency-payment-" + tag,
+      currency: "USD",
+    }),
+    error => error.code === "PAYMENT_AMOUNT_MISMATCH",
+    "a numerically matching payment in the wrong currency must be rejected by PostgreSQL",
+  );
+  const rejectedPaymentBooking = await pool.query(
+    "SELECT state FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingCId, orgA],
+  );
+  assert.equal(rejectedPaymentBooking.rows[0].state, "awaiting_payment",
+    "rejected amount/currency events must not advance the booking");
+  const rejectedPaymentEvents = await pool.query(
+    "SELECT count(*)::int AS count FROM payment_webhook_events WHERE organization_id=$1 AND provider=$2 AND external_event_id = ANY($3::text[])",
+    [orgA, "integrationpay", ["wrong-amount-" + tag, "wrong-currency-" + tag]],
+  );
+  assert.equal(rejectedPaymentEvents.rows[0].count, 0,
+    "failed payment validation must roll back the webhook event rows too");
   const persistedPayment = await pool.query(
     "SELECT state,payment_provider,payment_provider_payment_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
     [bookingAId, orgA],

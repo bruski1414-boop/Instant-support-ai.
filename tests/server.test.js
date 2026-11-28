@@ -585,3 +585,30 @@ test("PMS reconciliation reports committed booking outcome even if its follow-up
   assert.ok(response > auditTry, "API returns the committed outcome and audit status");
   assert.match(route, /catch\(auditError\)\{auditRecorded=false;console\.error\("PMS reconciliation audit write failed\."\);\}/);
 });
+
+
+test("PMS idempotency-key recovery is owner/admin-only, tenant-scoped and lookup-only", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  const start = server.indexOf('app.post("/api/admin/bookings/:id/reconcile-pms-by-key"');
+  const end = server.indexOf('app.get("/api/admin/bookings"', start);
+  assert.ok(start >= 0 && end > start, "idempotency-key recovery route exists");
+  const route = server.slice(start, end);
+
+  assert.match(route, /requireDb,auth,role\("owner","admin"\)/);
+  assert.match(route, /WHERE id=\$1 AND organization_id=\$2/);
+  assert.match(route, /row\.pms_booking_id!==null/);
+  assert.match(route, /row\.state!=="booking_pending"/);
+  assert.match(route, /includes\("booking:read"\)/);
+  assert.match(route, /pmsCredentialVault\.decrypt\(connection\.rows\[0\]\.encrypted_credentials\)/);
+  assert.match(route, /pmsRegistry\.getBookingByIdempotencyKey/);
+  assert.match(route, /recordReconciledPmsOutcomeByIdempotencyKey/);
+  assert.doesNotMatch(route, /pmsRegistry\.createBooking|createReservationFromStoredBooking|createAndPersistReservation/);
+  assert.match(route, /booking\.pms_reconciled_by_key/);
+});
+
+test("idempotency-key recovery is only offered when the booking has no stored PMS reference", () => {
+  const dashboard = fs.readFileSync("public/dashboard.html", "utf8");
+  assert.match(dashboard, /pms_idempotency_lookup_available/);
+  assert.match(dashboard, /pms_booking_id===null/);
+  assert.match(dashboard, /reconcile-pms-by-key/);
+});

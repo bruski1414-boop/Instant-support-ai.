@@ -6,6 +6,8 @@ import knowledgeLoader from "../hotel-knowledge.js";
 const { loadApprovedKnowledge } = knowledgeLoader;
 import pmsIntegration from "../pms-integration.js";
 import bookingRepository from "../booking-repository.js";
+import paymentWebhook from "../payment-webhook.js";
+import bookingService from "../booking-service.js";
 const { recordWebhookEvent } = pmsIntegration;
 const { Pool } = pg;
 
@@ -461,6 +463,83 @@ try {
     [orgA, "integrationpay", paymentEvent.eventId],
   );
   assert.equal(paymentEventCount.rows[0].count, 1, "PostgreSQL must persist only one row for a repeated payment event");
+
+  // Exercise the complete verified-deposit -> PostgreSQL -> PMS -> PostgreSQL
+  // lifecycle with a simulated provider adapter and CI-only credentials.
+  // This never contacts a real payment processor or hotel reservation system.
+  const bookingDId = await seedBooking(orgA, "D", "awaiting_payment");
+  await pool.query(
+    "INSERT INTO pms_connections(organization_id,provider,mode,status,encrypted_credentials,scopes,connected_at) VALUES($1,'mews','production','connected','ci-only-encrypted-credentials',ARRAY['booking:write'],now()) ON CONFLICT(organization_id,provider) DO UPDATE SET mode='production',status='connected',encrypted_credentials='ci-only-encrypted-credentials',scopes=ARRAY['booking:write'],connected_at=now()",
+    [orgA],
+  );
+  const verifiedWebhook = await paymentWebhook.processPaymentWebhook({
+    db: pool,
+    organizationId: orgA,
+    provider: "integrationpay",
+    headers: {},
+    rawBody: Buffer.from('{"event":"synthetic-ci-payment"}'),
+    secret: "ci-only-secret",
+    verify({ rawBody, secret }) {
+      assert.equal(secret, "ci-only-secret");
+      assert.equal(rawBody.toString(), '{"event":"synthetic-ci-payment"}');
+      return {
+        signatureVerified: true,
+        eventId: "full-lifecycle-event-" + tag,
+        bookingId: bookingDId,
+        paymentId: "full-lifecycle-payment-" + tag,
+        amountMinor: 125000,
+        currency: "THB",
+        status: "succeeded",
+      };
+    },
+  });
+  assert.equal(verifiedWebhook.state, "payment_verified");
+  let pmsCreateCalls = 0;
+  const orchestrateVerifiedDeposit = bookingService.createVerifiedDepositPmsOrchestrator({
+    db: pool,
+    vault: {
+      configured: true,
+      decrypt(value) {
+        assert.equal(value, "ci-only-encrypted-credentials");
+        return { accessToken: "ci-only-pms-token" };
+      },
+    },
+    pmsRegistry: {
+      async createBooking(provider, request, context) {
+        pmsCreateCalls += 1;
+        assert.equal(provider, "mews");
+        assert.equal(context.credentials.accessToken, "ci-only-pms-token");
+        assert.equal(request.idempotencyKey, "tenant-booking-" + tag + "-D");
+        return { bookingId: "ci-mews-reservation-" + tag, status: "confirmed" };
+      },
+    },
+  });
+  const lifecycleOutcome = await orchestrateVerifiedDeposit({
+    organizationId: orgA,
+    bookingId: bookingDId,
+  });
+  assert.equal(lifecycleOutcome.state, "confirmed");
+  assert.equal(lifecycleOutcome.confirmed, true);
+  assert.equal(pmsCreateCalls, 1);
+  const durableLifecycle = await pool.query(
+    "SELECT b.state,b.payment_provider,b.payment_provider_payment_id,b.pms_provider,b.pms_booking_id,a.status AS attempt_status,a.pms_booking_id AS attempt_booking_id FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
+    [bookingDId, orgA],
+  );
+  assert.equal(durableLifecycle.rowCount, 1);
+  assert.equal(durableLifecycle.rows[0].state, "confirmed");
+  assert.equal(durableLifecycle.rows[0].payment_provider, "integrationpay");
+  assert.equal(durableLifecycle.rows[0].payment_provider_payment_id, "full-lifecycle-payment-" + tag);
+  assert.equal(durableLifecycle.rows[0].pms_provider, "mews");
+  assert.equal(durableLifecycle.rows[0].pms_booking_id, "ci-mews-reservation-" + tag);
+  assert.equal(durableLifecycle.rows[0].attempt_status, "confirmed");
+  assert.equal(durableLifecycle.rows[0].attempt_booking_id, "ci-mews-reservation-" + tag);
+  const duplicateLifecycle = await orchestrateVerifiedDeposit({
+    organizationId: orgA,
+    bookingId: bookingDId,
+  });
+  assert.equal(duplicateLifecycle.state, "confirmed");
+  assert.equal(pmsCreateCalls, 1, "a repeated orchestration call must not create a second PMS reservation");
+
   const bookingsAResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieA } });
   const bookingsBResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieB } });
   assert.equal(bookingsAResponse.status, 200, "tenant A staff can read its booking queue");

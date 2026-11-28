@@ -79,7 +79,7 @@ function postSignedWebhook(urlValue, secret, event, options = {}) {
       protocol:"https:",hostname:url.hostname,port:443,path:url.pathname+url.search,method:"POST",
       servername:url.hostname,agent:false,
       lookup:(_host,_opts,callback)=>callback(null,address.address,address.family),
-      headers:{"content-type":"application/json","content-length":Buffer.byteLength(body),"x-veyra-signature":signature}
+      headers:{"content-type":"application/json","content-length":Buffer.byteLength(body),"x-veyra-signature":signature,...(event && event.eventId ? {"x-veyra-event-id":String(event.eventId)} : {})}
     },response=>{
       response.resume();
       resolve({ok:response.statusCode>=200&&response.statusCode<300,statusCode:response.statusCode});

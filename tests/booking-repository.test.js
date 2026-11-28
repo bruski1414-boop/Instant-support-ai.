@@ -457,6 +457,33 @@ test("refuses cross-tenant, wrong-key, wrong-provider and pre-existing-reference
   );
 });
 
+test("refuses key-based recovery unless the matching attempt is pending and reference-free", async () => {
+  const started = keyReconciliationDb({ attempt: { status: "started" } });
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(started, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "PMS_ATTEMPT_NOT_RECONCILABLE"
+  );
+  const otherProvider = keyReconciliationDb({ attempt: { provider: "otherpms" } });
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(otherProvider, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "PMS_ATTEMPT_NOT_RECONCILABLE"
+  );
+  const attemptHasReference = keyReconciliationDb({ attempt: { pms_booking_id: "already-linked" } });
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(attemptHasReference, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "PMS_ATTEMPT_NOT_RECONCILABLE"
+  );
+  assert.deepEqual(started.updates, []);
+  assert.deepEqual(otherProvider.updates, []);
+  assert.deepEqual(attemptHasReference.updates, []);
+});
+
 test("rejects malformed idempotency keys and untrusted PMS statuses", async () => {
   const db = keyReconciliationDb();
   await assert.rejects(

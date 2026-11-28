@@ -454,6 +454,35 @@ try {
     actorUserId: ownerA.rows[0].id,
   });
   assert.equal(secondManualRetry, null, "a duplicate retry request cannot requeue an already pending notification");
+  await pool.query(
+    "UPDATE staff_booking_notification_outbox SET status='dead_letter',attempts=8,last_error_code='webhook_delivery_failed' WHERE id=$1 AND organization_id=$2",
+    [retryQueued.notification.id, orgA],
+  );
+  const retryWithoutCsrf = await fetch(
+    baseUrl + "/api/admin/booking-notifications/" + retryQueued.notification.id + "/retry",
+    { method: "POST", headers: { cookie: cookieA } },
+  );
+  assert.equal(retryWithoutCsrf.status, 403, "manual retry must require the authenticated CSRF token");
+  const retryViaAdminApi = await fetch(
+    baseUrl + "/api/admin/booking-notifications/" + retryQueued.notification.id + "/retry",
+    {
+      method: "POST",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
+    },
+  );
+  assert.equal(retryViaAdminApi.status, 200, "an authenticated hotel owner can retry its own dead-letter notification");
+  const retryViaAdminBody = await retryViaAdminApi.json();
+  assert.equal(retryViaAdminBody.notification.id, retryQueued.notification.id);
+  assert.equal(retryViaAdminBody.notification.status, "pending");
+  const duplicateApiRetry = await fetch(
+    baseUrl + "/api/admin/booking-notifications/" + retryQueued.notification.id + "/retry",
+    {
+      method: "POST",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
+    },
+  );
+  assert.equal(duplicateApiRetry.status, 404, "the API must reject a repeated retry after the notification leaves dead letter");
+
 
   // Reclaimed leases fence off the original worker using real CI PostgreSQL.
   const firstLease = await bookingNotificationOutbox.claimNext(pool, orgB);

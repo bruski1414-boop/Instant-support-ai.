@@ -457,6 +457,17 @@ test("refuses cross-tenant, wrong-key, wrong-provider and pre-existing-reference
   );
 });
 
+test("rejects an empty-string legacy PMS reference instead of treating it as absent", async () => {
+  const db = keyReconciliationDb({ booking: { pms_booking_id: "" } });
+  await assert.rejects(
+    () => recordReconciledPmsOutcomeByIdempotencyKey(db, "hotel-a", "booking-key-1", "hotelpms", {
+      idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
+    }),
+    error => error.code === "PMS_RECONCILIATION_MISMATCH"
+  );
+  assert.deepEqual(db.updates, []);
+});
+
 test("refuses key-based recovery unless the matching attempt is pending and reference-free", async () => {
   const started = keyReconciliationDb({ attempt: { status: "started" } });
   await assert.rejects(

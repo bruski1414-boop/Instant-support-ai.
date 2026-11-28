@@ -365,6 +365,30 @@ try {
 
   const orgA = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[0].slug])).rows[0].id;
   const orgB = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[1].slug])).rows[0].id;
+
+  // Exercise the real PostgreSQL booking table and authenticated admin API:
+  // each hotel must see its own guest booking and never the other tenant's row.
+  async function seedBooking(organizationId, suffix, state) {
+    const result = await pool.query(
+      "INSERT INTO hotel_bookings(organization_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state) VALUES($1,$2,$3,$4,$5,'2027-03-10','2027-03-12','ocean-villa',2,'THB',250000,125000,125000,$6) RETURNING id",
+      [organizationId, "tenant-booking-" + tag + "-" + suffix, "Guest " + suffix, "+66812345678", suffix.toLowerCase() + "@example.test", state],
+    );
+    return result.rows[0].id;
+  }
+  const bookingAId = await seedBooking(orgA, "A", "awaiting_payment");
+  const bookingBId = await seedBooking(orgB, "B", "booking_pending");
+  const bookingsAResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieA } });
+  const bookingsBResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieB } });
+  assert.equal(bookingsAResponse.status, 200, "tenant A staff can read its booking queue");
+  assert.equal(bookingsBResponse.status, 200, "tenant B staff can read its booking queue");
+  const bookingsABody = await bookingsAResponse.json();
+  const bookingsBBody = await bookingsBResponse.json();
+  assert.ok(bookingsABody.bookings.some(row => row.id === bookingAId), "tenant A must see its own booking");
+  assert.ok(!bookingsABody.bookings.some(row => row.id === bookingBId), "tenant A must not see tenant B's booking");
+  assert.ok(bookingsBBody.bookings.some(row => row.id === bookingBId), "tenant B must see its own booking");
+  assert.ok(!bookingsBBody.bookings.some(row => row.id === bookingAId), "tenant B must not see tenant A's booking");
+  assert.equal(JSON.stringify(bookingsABody).includes("Guest B"), false, "tenant A response must not expose tenant B guest details");
+  assert.equal(JSON.stringify(bookingsBBody).includes("Guest A"), false, "tenant B response must not expose tenant A guest details");
   const webhookReceivedAt = new Date();
   const webhookEvent = {
     eventId: "tenant-isolation-event-" + tag,

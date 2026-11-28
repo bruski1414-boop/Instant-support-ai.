@@ -73,11 +73,17 @@ async function processBookingNotificationOutbox({ db, deliver, batchSize = 5, or
 }
 
 async function getBookingNotificationHealth(db, organizationId) {
+  if (!db || typeof db.query !== "function" || !organizationId) {
+    throw new TypeError("Notification health requires a database and hotel.");
+  }
   const result = await db.query(
-    "SELECT count(*) FILTER(WHERE status='pending')::int AS pending,count(*) FILTER(WHERE status='processing')::int AS processing,count(*) FILTER(WHERE status='delivered')::int AS delivered,count(*) FILTER(WHERE status='dead_letter')::int AS failed,max(last_attempt_at) AS last_attempt_at FROM staff_booking_notification_outbox WHERE organization_id=$1",
+    "SELECT count(*) FILTER(WHERE status='pending')::int AS pending,count(*) FILTER(WHERE status='processing')::int AS processing,count(*) FILTER(WHERE status='delivered')::int AS delivered,count(*) FILTER(WHERE status='dead_letter')::int AS failed,max(last_attempt_at) AS last_attempt_at,COALESCE((SELECT json_agg(row_to_json(issue)) FROM (SELECT id,booking_id,status,attempts,last_error_code,created_at,last_attempt_at,next_attempt_at FROM staff_booking_notification_outbox WHERE organization_id=$1 AND (status='dead_letter' OR (status='pending' AND attempts>0)) ORDER BY updated_at DESC LIMIT 10) issue),'[]'::json) AS recent_issues FROM staff_booking_notification_outbox WHERE organization_id=$1",
     [organizationId]
   );
-  return result.rows[0] || { pending: 0, processing: 0, delivered: 0, failed: 0, last_attempt_at: null };
+  return result.rows[0] || {
+    pending: 0, processing: 0, delivered: 0, failed: 0,
+    last_attempt_at: null, recent_issues: []
+  };
 }
 
 module.exports = { MAX_ATTEMPTS, enqueueBookingNotification, claimNext, processBookingNotificationOutbox, getBookingNotificationHealth };

@@ -385,6 +385,13 @@ async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bo
     );
     if (!found.rowCount) fail("BOOKING_NOT_FOUND", "The booking was not found for this hotel.", 404);
     const row = found.rows[0];
+    // A second staff request may finish after the first one has committed.
+    // Treat the exact same confirmed PMS reservation as an idempotent replay.
+    if (row.state === "confirmed" && row.pms_provider === provider &&
+        row.pms_booking_id === reference && row.idempotency_key === idempotencyKey &&
+        status === "confirmed") {
+      return { state: "confirmed", duplicate: true, lookupStatus: status };
+    }
     if (row.state !== "booking_pending" || row.pms_provider !== provider ||
         row.pms_booking_id !== null ||
         row.idempotency_key !== idempotencyKey) {

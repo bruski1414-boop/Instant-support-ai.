@@ -122,6 +122,7 @@ function createMewsDemoAdapter(options = {}) {
         scopes: ["configuration:read"],
       };
     },
+    getServiceCatalog,
     async testConnection(context = {}) {
       const property = await getConfiguration(context.credentials);
       return { ok: true, mode: "sandbox", property };

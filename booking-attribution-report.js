@@ -104,7 +104,7 @@ function reportError(code, status, message) {
 
 function normalizeCount(value, field) {
   const text = String(value ?? "0");
-  if (!/^\\d+$/.test(text)) {
+  if (!/^\d+$/.test(text)) {
     throw reportError("INVALID_BOOKING_ATTRIBUTION_RESULT", 500, `The booking attribution result for ${field} is invalid.`);
   }
   return text;

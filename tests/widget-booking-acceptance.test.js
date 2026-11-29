@@ -43,8 +43,9 @@ test("guest booking widget explains that a request is not a confirmed reservatio
 test("guest booking widget formats ISO currency minor units with the currency's own precision", () => {
   const widget = fs.readFileSync(path.join(__dirname, "..", "widget.js"), "utf8");
 
-  assert.match(widget, /function currencyMinorDigits\\(currency\\).*resolvedOptions\\(\\)\\.maximumFractionDigits/);
-  assert.match(widget, /Number\\(minor\\)\\/Math\\.pow\\(10,digits\\)/);
-  assert.match(widget, /formatQuoteAmount\\(q\\.amountMinor,q\\.currency\\)/);
-  assert.doesNotMatch(widget, /Number\\(q\\.amountMinor\\)\\/100/);
+  assert.ok(widget.includes("function currencyMinorDigits(currency)"));
+  assert.ok(widget.includes("resolvedOptions().maximumFractionDigits"));
+  assert.ok(widget.includes("Number(minor)/Math.pow(10,digits)"));
+  assert.ok(widget.includes("formatQuoteAmount(q.amountMinor,q.currency)"));
+  assert.ok(!widget.includes("Number(q.amountMinor)/100"));
 });

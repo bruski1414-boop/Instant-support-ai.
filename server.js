@@ -22,7 +22,7 @@ const {createPaymentWebhookRequestHandler}=require("./payment-webhook");
 const {PAYMENT_PROVIDER_ADAPTERS,listPaymentProviderCapabilities,hasPaymentProviderAdapter}=require("./payment-provider-registry");
 const {BOOKING_SCHEMA,createBookingRecordFromQuote,recordReconciledPmsOutcome,recordReconciledPmsOutcomeByIdempotencyKey}=require("./booking-repository");
 const {listHotelBookings,parseBookingListQuery}=require("./booking-admin");
-const {createBookingChangeRequest,listBookingChangeRequests}=require("./booking-change-requests");
+const {createBookingChangeRequest,reviewBookingChangeRequest,listBookingChangeRequests}=require("./booking-change-requests");
 const {createVerifiedDepositPmsOrchestrator}=require("./booking-service");
 const {AVAILABILITY_QUOTE_SCHEMA,createAvailabilityQuotes}=require("./availability-quotes");
 const {deliverStaffEscalation,deliverStaffBookingNotification}=require("./staff-notifications");
@@ -410,6 +410,16 @@ app.get("/api/admin/bookings",requireDb,auth,role("owner","admin","staff"),async
   r.json({...result,bookings:result.bookings.map(item=>({...item,pms_idempotency_lookup_available:keyLookupProviders.has(item.pms_provider)}))});
  }catch(e){
   if(e&&["INVALID_BOOKING_STATE_FILTER","INVALID_BOOKING_PAGINATION"].includes(e.code))return r.status(400).json({error:e.message});
+  n(e);
+ }
+});
+app.post("/api/admin/booking-change-requests/:id/review",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const result=await reviewBookingChangeRequest(db,{organizationId:q.actor.organization_id,requestId:q.params.id,status:q.body?.status,staffNote:q.body?.staffNote,reviewedBy:q.actor.user_id});
+  await audit(q.actor,"booking.change_reviewed","booking_change_request",result.id,{status:result.status});
+  r.json({request:result,notice:"Review decision saved. The existing reservation and payment remain unchanged; no PMS cancellation, modification or refund was performed."});
+ }catch(e){
+  if(e&&e.code&&["INVALID_BOOKING_CHANGE_REVIEW","BOOKING_CHANGE_REQUEST_NOT_FOUND","BOOKING_CHANGE_REQUEST_ALREADY_REVIEWED","BOOKING_CHANGE_REVIEW_PERSISTENCE_FAILED"].includes(e.code))return r.status(e.status||400).json({error:e.message,code:e.code});
   n(e);
  }
 });

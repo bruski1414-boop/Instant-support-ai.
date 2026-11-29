@@ -56,3 +56,12 @@ For a planned rotation:
 6. Retain the old key only for the approved rollback window, then revoke and securely destroy it under the operator's key-management policy.
 
 Do not attempt an ad-hoc key replacement. A dedicated, tested rotation utility and recovery procedure are still required before production hotels rely on this vault.
+
+
+## Ambiguous reservation-write recovery
+
+Before Veyra calls a provider's reservation-create endpoint, it atomically creates the tenant-scoped PMS attempt and moves the booking to `booking_pending`. This is intentional: a process crash or database interruption after the provider may have accepted the write must not leave the booking eligible for another automatic submission.
+
+A booking in this state is never automatically resubmitted. Staff reconciliation must use a provider-supported **read-only** lookup by the original reservation reference or the exact original idempotency key. If the provider cannot perform that lookup, the booking stays pending for manual hotel-side verification. A `not_found` lookup is not permission to submit again; staff must account for provider consistency delays and verify the provider's result before any separately authorised recovery.
+
+The provider adapter must pass Veyra's original idempotency key through unchanged when the provider supports idempotency. Never generate a replacement key for a retry of the same booking. A provider's idempotency guarantees and lookup semantics must be proven in its authorised sandbox before production booking writes are enabled.

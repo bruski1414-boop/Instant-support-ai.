@@ -370,6 +370,50 @@ try {
   const orgA = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[0].slug])).rows[0].id;
   const orgB = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[1].slug])).rows[0].id;
 
+  // Booking attribution is bound to the same tenant as the conversation.
+  const correlationConversationA = await pool.query(
+    "INSERT INTO conversations(organization_id,channel,status) VALUES($1,'website','open') RETURNING id",
+    [orgA],
+  );
+  const correlationConversationB = await pool.query(
+    "INSERT INTO conversations(organization_id,channel,status) VALUES($1,'website','open') RETURNING id",
+    [orgB],
+  );
+  const correlationBooking = await pool.query(
+    "INSERT INTO hotel_bookings(organization_id,conversation_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state) VALUES($1,$2,$3,'Synthetic Guest','+66812345678','correlation@example.test','2027-03-10','2027-03-12','ocean-villa',2,'THB',250000,125000,125000,'awaiting_payment') RETURNING id",
+    [orgA,correlationConversationA.rows[0].id,"correlation-"+tag],
+  );
+  await pool.query(
+    "INSERT INTO booking_attribution_events(organization_id,booking_id,conversation_id,event_type,source) VALUES($1,$2,$3,'conversation_linked','guest_booking_request')",
+    [orgA,correlationBooking.rows[0].id,correlationConversationA.rows[0].id],
+  );
+  await assert.rejects(
+    pool.query(
+      "INSERT INTO hotel_bookings(organization_id,conversation_id,idempotency_key,guest_name,guest_phone,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state) VALUES($1,$2,$3,'Synthetic Guest','+66812345678','2027-03-10','2027-03-12','ocean-villa',2,'THB',250000,125000,125000,'awaiting_payment')",
+      [orgA,correlationConversationB.rows[0].id,"cross-tenant-correlation-"+tag],
+    ),
+    error => error.code === "23503",
+    "a booking cannot reference a conversation owned by another hotel",
+  );
+  await pool.query("DELETE FROM conversations WHERE id=$1 AND organization_id=$2", [correlationConversationA.rows[0].id,orgA]);
+  const detachedBooking = await pool.query("SELECT conversation_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2", [correlationBooking.rows[0].id,orgA]);
+  assert.equal(detachedBooking.rows[0].conversation_id, null, "conversation deletion must unlink, not delete, the booking");
+  const correlationEvents = await pool.query(
+    "SELECT event_type,source FROM booking_attribution_events WHERE organization_id=$1 AND booking_id=$2 ORDER BY created_at,event_type",
+    [orgA,correlationBooking.rows[0].id],
+  );
+  assert.deepEqual(correlationEvents.rows.map(row => row.event_type).sort(), ["conversation_linked","conversation_unlinked"]);
+  assert.equal(correlationEvents.rows.find(row => row.event_type === "conversation_unlinked").source, "conversation_deleted");
+  const detachAudit = await pool.query(
+    "SELECT count(*)::int AS count FROM audit_logs WHERE organization_id=$1 AND action='booking.conversation_unlinked' AND target_id=$2",
+    [orgA,correlationBooking.rows[0].id],
+  );
+  assert.equal(detachAudit.rows[0].count, 1);
+  await assert.rejects(
+    pool.query("UPDATE booking_attribution_events SET source='changed' WHERE booking_id=$1", [correlationBooking.rows[0].id]),
+    /append-only/i,
+  );
+
   // Exercise the real PostgreSQL booking table and authenticated admin API:
   // each hotel must see its own guest booking and never the other tenant's row.
   async function seedBooking(organizationId, suffix, state) {
@@ -680,11 +724,12 @@ try {
   assert.equal(lifecycleOutcome.confirmed, true);
   assert.equal(pmsCreateCalls, 1);
   const durableLifecycle = await pool.query(
-    "SELECT b.state,b.payment_provider,b.payment_provider_payment_id,b.pms_provider,b.pms_booking_id,a.status AS attempt_status,a.pms_booking_id AS attempt_booking_id FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
+    "SELECT b.state,b.confirmed_at,b.payment_provider,b.payment_provider_payment_id,b.pms_provider,b.pms_booking_id,a.status AS attempt_status,a.pms_booking_id AS attempt_booking_id FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
     [bookingDId, orgA],
   );
   assert.equal(durableLifecycle.rowCount, 1);
   assert.equal(durableLifecycle.rows[0].state, "confirmed");
+  assert.ok(durableLifecycle.rows[0].confirmed_at instanceof Date || Number.isFinite(Date.parse(durableLifecycle.rows[0].confirmed_at)), "provider-confirmed bookings must have a durable confirmation timestamp");
   assert.equal(durableLifecycle.rows[0].payment_provider, "integrationpay");
   assert.equal(durableLifecycle.rows[0].payment_provider_payment_id, "full-lifecycle-payment-" + tag);
   assert.equal(durableLifecycle.rows[0].pms_provider, "mews");

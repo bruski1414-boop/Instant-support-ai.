@@ -3,16 +3,26 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { BOOKING_SCHEMA } = require("../booking-repository");
-const { normalizeRequest, createBookingChangeRequest, listBookingChangeRequests } = require("../booking-change-requests");
+const { normalizeRequest, createBookingChangeRequest, reviewBookingChangeRequest, listBookingChangeRequests } = require("../booking-change-requests");
 
-function makeDb({ booking = { id: "booking-1", state: "confirmed" }, duplicate = false } = {}) {
+function makeDb({ booking = { id: "booking-1", state: "confirmed" }, duplicate = false, changeRequest = { id: "change-1", status: "pending_review" }, reviewUpdateRows = 1 } = {}) {
   const calls = [];
   const client = {
     async query(sql, params = []) {
       calls.push({ sql, params });
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rowCount: 0, rows: [] };
+      if (sql.includes("FROM hotel_booking_change_requests")) {
+        return changeRequest ? { rowCount: 1, rows: [changeRequest] } : { rowCount: 0, rows: [] };
+      }
       if (sql.includes("FROM hotel_bookings")) {
         return booking ? { rowCount: 1, rows: [booking] } : { rowCount: 0, rows: [] };
+      }
+      if (sql.startsWith("UPDATE hotel_booking_change_requests")) {
+        if (!reviewUpdateRows) return { rowCount: 0, rows: [] };
+        return { rowCount: 1, rows: [{
+          id: params[0], booking_id: "booking-1", request_type: "cancellation",
+          status: params[2], staff_note: params[3], reviewed_by: params[4],
+        }] };
       }
       if (sql.startsWith("INSERT INTO hotel_booking_change_requests")) {
         if (duplicate) throw Object.assign(new Error("unique violation"), { code: "23505" });
@@ -121,4 +131,54 @@ test("lists change requests using the hotel tenant boundary", async () => {
   const call = db.calls.find(x => x.sql.includes("FROM hotel_booking_change_requests"));
   assert.deepEqual(call.params, ["hotel-a"]);
   assert.match(call.sql, /r.organization_id=\$1/);
+});
+
+
+test("owner/admin review decisions update only the change request, not the reservation", async () => {
+  const db = makeDb();
+  const result = await reviewBookingChangeRequest(db, {
+    organizationId: "hotel-a", requestId: "change-1", status: "reviewed",
+    staffNote: "Reviewed against the hotel policy.", reviewedBy: "admin-1",
+  });
+  assert.equal(result.status, "reviewed");
+  assert.equal(result.reviewed_by, "admin-1");
+  assert.equal(db.calls.some(x => /UPDATE hotel_bookings/.test(x.sql)), false);
+  assert.equal(db.calls.some(x => x.sql === "COMMIT"), true);
+});
+
+test("rejects a second decision for a request already reviewed", async () => {
+  const db = makeDb({ changeRequest: { id: "change-1", status: "rejected" } });
+  await assert.rejects(
+    () => reviewBookingChangeRequest(db, {
+      organizationId: "hotel-a", requestId: "change-1", status: "reviewed",
+      staffNote: "", reviewedBy: "admin-1",
+    }),
+    e => e.code === "BOOKING_CHANGE_REQUEST_ALREADY_REVIEWED"
+  );
+  assert.equal(db.calls.some(x => x.sql === "ROLLBACK"), true);
+  assert.equal(db.calls.some(x => x.sql === "COMMIT"), false);
+});
+
+test("does not report a review decision if its database update affects no row", async () => {
+  const db = makeDb({ reviewUpdateRows: 0 });
+  await assert.rejects(
+    () => reviewBookingChangeRequest(db, {
+      organizationId: "hotel-a", requestId: "change-1", status: "rejected",
+      staffNote: "Not eligible under policy.", reviewedBy: "admin-1",
+    }),
+    e => e.code === "BOOKING_CHANGE_REVIEW_PERSISTENCE_FAILED"
+  );
+  assert.equal(db.calls.some(x => x.sql === "ROLLBACK"), true);
+  assert.equal(db.calls.some(x => x.sql === "COMMIT"), false);
+});
+
+test("does not allow a review to cross hotel tenant boundaries", async () => {
+  const db = makeDb({ changeRequest: null });
+  await assert.rejects(
+    () => reviewBookingChangeRequest(db, {
+      organizationId: "hotel-b", requestId: "change-1", status: "rejected",
+      staffNote: "", reviewedBy: "admin-1",
+    }),
+    e => e.code === "BOOKING_CHANGE_REQUEST_NOT_FOUND"
+  );
 });

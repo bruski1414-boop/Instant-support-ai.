@@ -615,3 +615,66 @@ test("does not report a verified deposit when the booking payment update affects
   );
   assert.equal(db.bookings.get("hotel-a:booking_req_12345").state, "awaiting_payment");
 });
+
+
+test("PMS submission claim allows only one concurrent attempt for a booking", async () => {
+  const attempts = new Set();
+  const bookingStates = new Map([
+    ["hotel-a:booking-1", "payment_verified"],
+    ["hotel-b:booking-1", "payment_verified"],
+  ]);
+  const db = {
+    async connect() {
+      return {
+        async query(sql, params = []) {
+          if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rowCount: 0, rows: [] };
+          if (sql.includes("SELECT state FROM hotel_bookings")) {
+            const state = bookingStates.get(params[1] + ":" + params[0]);
+            return { rowCount: state ? 1 : 0, rows: state ? [{ state }] : [] };
+          }
+          if (sql.startsWith("INSERT INTO hotel_pms_booking_attempts")) {
+            const key = params[0] + ":" + params[1];
+            if (attempts.has(key)) return { rowCount: 0, rows: [] };
+            attempts.add(key);
+            return { rowCount: 1, rows: [{ booking_id: params[1] }] };
+          }
+          throw new Error("Unexpected SQL in PMS claim test: " + sql);
+        },
+        release() {},
+      };
+    },
+  };
+
+  const { claimPmsBookingAttempt } = require("../booking-repository");
+  const claims = await Promise.all([
+    claimPmsBookingAttempt(db, "hotel-a", "booking-1", "hotelpms"),
+    claimPmsBookingAttempt(db, "hotel-a", "booking-1", "hotelpms"),
+  ]);
+  assert.equal(claims.filter(result => result.claimed).length, 1);
+  assert.equal(claims.filter(result => !result.claimed).length, 1);
+  const otherTenant = await claimPmsBookingAttempt(db, "hotel-b", "booking-1", "hotelpms");
+  assert.equal(otherTenant.claimed, true);
+  assert.equal(attempts.size, 2);
+});
+
+test("PMS submission claim rejects bookings that are not payment verified", async () => {
+  const db = {
+    async connect() {
+      return {
+        async query(sql) {
+          if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rowCount: 0, rows: [] };
+          if (sql.includes("SELECT state FROM hotel_bookings")) {
+            return { rowCount: 1, rows: [{ state: "booking_pending" }] };
+          }
+          throw new Error("A PMS attempt must not be inserted for a pending booking.");
+        },
+        release() {},
+      };
+    },
+  };
+  const { claimPmsBookingAttempt } = require("../booking-repository");
+  await assert.rejects(
+    () => claimPmsBookingAttempt(db, "hotel-a", "booking-1", "hotelpms"),
+    error => error.code === "PAYMENT_NOT_VERIFIED" && error.status === 409,
+  );
+});

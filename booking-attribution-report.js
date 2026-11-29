@@ -103,7 +103,8 @@ function reportError(code, status, message) {
 }
 
 function normalizeCount(value, field) {
-  const text = String(value ?? "0");
+  if (value === null || value === undefined) throw reportError("INVALID_BOOKING_ATTRIBUTION_RESULT", 500, `The booking attribution result for ${field} is missing.`);
+  const text = String(value);
   if (!/^\d+$/.test(text)) {
     throw reportError("INVALID_BOOKING_ATTRIBUTION_RESULT", 500, `The booking attribution result for ${field} is invalid.`);
   }
@@ -111,8 +112,7 @@ function normalizeCount(value, field) {
 }
 
 function normalizeQuoteTotals(value, field) {
-  if (value == null) return [];
-  if (!Array.isArray(value)) {
+  if (value === null || value === undefined || !Array.isArray(value)) {
     throw reportError("INVALID_BOOKING_ATTRIBUTION_RESULT", 500, `The booking quote totals for ${field} are invalid.`);
   }
   return value.map(row => {

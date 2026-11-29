@@ -156,6 +156,28 @@ test("reservation lookup requires provider capability, credentials and read scop
   assert.deepEqual(lookupInput.input, { bookingId: "reservation-123" });
   assert.deepEqual(lookupInput.context.scopes, ["booking:read"]);
 
+  const mismatchedReferenceRegistry = createPmsRegistry([{
+    id: "mismatchedlookup",
+    name: "Mismatched reservation lookup",
+    mode: "production",
+    capabilities: { bookingLookup: true },
+    async validateCredentials(credentials) {
+      return { credentials, scopes: ["booking:read"] };
+    },
+    async testConnection() { return { ok: true }; },
+    async getBookingStatus() {
+      return { bookingId: "a-different-reservation", status: "confirmed" };
+    },
+  }]);
+  await assert.rejects(
+    () => mismatchedReferenceRegistry.getBookingStatus(
+      "mismatchedlookup",
+      { bookingId: "reservation-123" },
+      { credentials: { token: "test-token" } }
+    ),
+    error => error.code === "INVALID_PROVIDER_RESPONSE" && error.status === 502
+  );
+
   await assert.rejects(
     () => registry.getBookingStatus("lookupdemo", { bookingId: "reservation-123" }, {}),
     error => error.code === "PROVIDER_CREDENTIALS_REQUIRED"

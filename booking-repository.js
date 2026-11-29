@@ -36,7 +36,6 @@ function normalizeBookingRecord(input = {}) {
   const guestCount = input.guestCount;
   const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
-  if (input.quoteAccepted !== true) fail("QUOTE_ACCEPTANCE_REQUIRED", "Review and accept the room quote before sending a booking request.", 400);
   if (!roomTypeId || roomTypeId.length > 120 ||
       !Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20 ||
       !/^[A-Z]{3}$/.test(currency) ||
@@ -114,6 +113,7 @@ async function createBookingRecord(db, organizationId, input) {
  */
 async function createBookingRecordFromQuote(db, organizationId, input = {}) {
   if (typeof organizationId !== "string" || !organizationId) fail("INVALID_BOOKING_TENANT", "A hotel workspace is required.");
+  if (input.quoteAccepted !== true) fail("QUOTE_ACCEPTANCE_REQUIRED", "Review and accept the room quote before sending a booking request.", 400);
   const quoteId = typeof input.quoteId === "string" ? input.quoteId.trim() : "";
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(quoteId) ||

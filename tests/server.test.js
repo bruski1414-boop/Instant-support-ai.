@@ -539,6 +539,14 @@ test("staff handoff replies are tenant-scoped, audited and record first response
  assert.match(server,/percentile_cont\(0\.95\) WITHIN GROUP\(ORDER BY EXTRACT\(EPOCH FROM \(first_staff_response_at-created_at\)\)\*1000\)/);
 });
 
+test("booking dashboard exposes dead-letter notification details and owner retry", () => {
+  const dashboard = fs.readFileSync("dashboard.html", "utf8");
+  assert.match(dashboard, /recent_issues/);
+  assert.match(dashboard, /data-retry-booking-notification/);
+  assert.match(dashboard, /\["owner","admin"\]\.includes\(currentRole\)/);
+  assert.match(dashboard, /booking-notifications\/".*\/retry/);
+});
+
 test("public booking requests fail closed until guest-data privacy approval is enabled", () => {
   const server = fs.readFileSync("server.js", "utf8");
   const start = server.indexOf('app.post("/api/public/:slug/booking-requests"');

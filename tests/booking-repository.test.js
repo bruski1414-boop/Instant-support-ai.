@@ -505,10 +505,10 @@ test("rejects an empty-string legacy PMS reference instead of treating it as abs
   assert.deepEqual(db.updates, []);
 });
 
-test("refuses key-based recovery unless the matching attempt is pending and reference-free", async () => {
-  const started = keyReconciliationDb({ attempt: { status: "started" } });
+test("refuses key-based recovery for a completed attempt or one with an existing reference", async () => {
+  const completed = keyReconciliationDb({ attempt: { status: "confirmed" } });
   await assert.rejects(
-    () => recordReconciledPmsOutcomeByIdempotencyKey(started, "hotel-a", "booking-key-1", "hotelpms", {
+    () => recordReconciledPmsOutcomeByIdempotencyKey(completed, "hotel-a", "booking-key-1", "hotelpms", {
       idempotencyKey: "booking_req_12345", bookingId: "reservation-1", status: "confirmed",
     }),
     error => error.code === "PMS_ATTEMPT_NOT_RECONCILABLE"
@@ -527,7 +527,7 @@ test("refuses key-based recovery unless the matching attempt is pending and refe
     }),
     error => error.code === "PMS_ATTEMPT_NOT_RECONCILABLE"
   );
-  assert.deepEqual(started.updates, []);
+  assert.deepEqual(completed.updates, []);
   assert.deepEqual(otherProvider.updates, []);
   assert.deepEqual(attemptHasReference.updates, []);
 });

@@ -561,6 +561,9 @@ test("public booking requests fail closed until guest-data privacy approval is e
   assert.ok(acceptanceGate > privacyGate && bookingWrite > acceptanceGate, "server requires explicit quote acceptance before creating a booking request");
   assert.match(route, /QUOTE_ACCEPTANCE_REQUIRED/);
   assert.match(route, /processBookingNotifications\(organization\.rows\[0\]\.id\)/, "public request dispatches only this hotel's queued notifications");
+  assert.match(route, /paymentStatus:"not_configured"/, "booking request must disclose that payment is not configured");
+  assert.match(route, /checkoutAvailable:false/, "guest checkout must remain disabled without a provider");
+  assert.match(route, /not confirmed\. The hotel team must contact you to arrange payment and confirm availability/, "guest must not be told a reservation is confirmed");
 });
 
 

@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBookingRecordFromQuote } = require("../booking-repository");
+const { BOOKING_SCHEMA, createBookingRecordFromQuote } = require("../booking-repository");
 
 const QUOTE_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_QUOTE = "22222222-2222-4222-8222-222222222222";
@@ -71,6 +71,18 @@ function fixture({ quote = {}, tenant = "hotel-a" } = {}) {
   };
   return { state, db: { async connect() { return client; } } };
 }
+
+test("booking schema upgrades existing hotel booking tables with quote acceptance evidence", () => {
+  const acceptanceTimestamp = BOOKING_SCHEMA.find(statement =>
+    statement === "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_accepted_at TIMESTAMPTZ"
+  );
+  const acceptanceVersion = BOOKING_SCHEMA.find(statement =>
+    statement === "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_acceptance_version TEXT"
+  );
+  assert.ok(acceptanceTimestamp, "existing bookings receive the quote acceptance timestamp column");
+  assert.ok(acceptanceVersion, "existing bookings receive the quote acceptance version column");
+  assert.ok(BOOKING_SCHEMA.indexOf(acceptanceTimestamp) > BOOKING_SCHEMA.findIndex(statement => statement.startsWith("CREATE TABLE IF NOT EXISTS hotel_bookings")));
+});
 
 test("creates a booking from the saved quote and ignores client-supplied commercial fields", async () => {
   const notAccepted = fixture();

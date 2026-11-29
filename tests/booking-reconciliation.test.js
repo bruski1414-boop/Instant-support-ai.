@@ -57,7 +57,7 @@ test("pending PMS lookup remains pending for staff review", async () => {
   const { db } = fixture();
   const reconcile = createBookingReconciliationService({
     db,
-    pmsRegistry: { async lookupBooking() { return { status: "pending" }; } },
+    pmsRegistry: { async getBookingStatus() { return { bookingId: "pms-ref-1", status: "pending" }; } },
     async persistByReference() { return { state: "booking_pending", lookupStatus: "pending" }; },
   });
   const result = await reconcile({
@@ -76,7 +76,7 @@ test("not-found lookup does not retry PMS reservation creation", async () => {
   const reconcile = createBookingReconciliationService({
     db,
     pmsRegistry: {
-      async lookupBooking() { return { status: "not_found" }; },
+      async getBookingStatus() { return { bookingId: "pms-ref-1", status: "not_found" }; },
       async createBooking() { createCalls += 1; },
     },
     async persistByReference(...args) {
@@ -127,7 +127,7 @@ test("reference-free not-found lookup persists no invented PMS reference", async
   let persistenceInput;
   const reconcile = createBookingReconciliationService({
     db,
-    pmsRegistry: { async lookupBooking() { return { status: "not_found" }; } },
+    pmsRegistry: { async getBookingByIdempotencyKey() { return { bookingId: "", status: "not_found" }; } },
     async persistByIdempotencyKey(...args) {
       persistenceInput = args[4];
       return { state: "booking_pending", lookupStatus: "not_found" };
@@ -147,7 +147,7 @@ test("lookup outage stays pending and never confirms", async () => {
   const { db } = fixture();
   const reconcile = createBookingReconciliationService({
     db,
-    pmsRegistry: { async lookupBooking() { throw new Error("network timeout"); } },
+    pmsRegistry: { async getBookingStatus() { throw new Error("network timeout"); } },
   });
   const result = await reconcile({
     actor: { role: "staff", organizationId: "hotel-a" },
@@ -163,7 +163,7 @@ test("viewer and cross-tenant staff are denied before the PMS is queried", async
   let lookupCalls = 0;
   const reconcile = createBookingReconciliationService({
     db,
-    pmsRegistry: { async lookupBooking() { lookupCalls += 1; return { status: "confirmed" }; } },
+    pmsRegistry: { async getBookingStatus() { lookupCalls += 1; return { bookingId: "pms-ref-1", status: "confirmed" }; } },
   });
   await assert.rejects(() => reconcile({
     actor: { role: "viewer", organizationId: "hotel-a" },
@@ -215,7 +215,7 @@ test("duplicate confirmed reconciliation is safe when repository reports an idem
   const { db } = fixture();
   const reconcile = createBookingReconciliationService({
     db,
-    pmsRegistry: { async lookupBooking() { return { status: "confirmed" }; } },
+    pmsRegistry: { async getBookingStatus() { return { bookingId: "pms-ref-1", status: "confirmed" }; } },
     async persistByReference() { return { state: "confirmed", duplicate: true }; },
   });
   const result = await reconcile({

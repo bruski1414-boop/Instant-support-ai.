@@ -504,7 +504,7 @@ test("availability requests pass a bounded guest count to the provider adapter",
 });
 
 
-test("reservation lookup distinguishes not-found from pending without weakening booking creation", () => {
+test("reservation lookup distinguishes not-found from pending without weakening booking creation", async () => {
   assert.deepEqual(normalizeBookingLookup({ bookingId: "reservation-404", status: "not_found" }), {
     bookingId: "reservation-404", status: "not_found",
   });

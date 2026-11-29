@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { recordPmsOutcome, claimPmsBookingAttempt, recordReconciledPmsOutcomeByIdempotencyKey } = require("../booking-repository");
+const { recordPmsOutcome, claimPmsBookingAttempt, recordReconciledPmsOutcome, recordReconciledPmsOutcomeByIdempotencyKey } = require("../booking-repository");
 
 function makeDb(initialState = "payment_verified") {
   const row = { id: "booking-1", organization_id: "hotel-a", state: initialState, pms_provider: null, pms_booking_id: null };
@@ -180,4 +180,59 @@ test("repeated idempotency-key reconciliation after confirmation is an idempoten
   );
   assert.deepEqual(result, { state: "confirmed", duplicate: true, lookupStatus: "confirmed" });
   assert.equal(queries.some(entry => entry.sql.startsWith("UPDATE ")), false);
+});
+
+
+function makeReferenceReconciliationDb({ bookingUpdateRows = 1, attemptUpdateRows = 1 } = {}) {
+  const row = { state: "booking_pending", pms_provider: "mews", pms_booking_id: "mews-res-987" };
+  const attempt = { status: "pending", pms_booking_id: "mews-res-987" };
+  const queries = [];
+  const client = {
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rowCount: 0, rows: [] };
+      if (sql.startsWith("SELECT id,state,pms_provider,pms_booking_id FROM hotel_bookings")) {
+        return { rowCount: 1, rows: [{ id: "booking-1", ...row }] };
+      }
+      if (sql.startsWith("SELECT provider,status,pms_booking_id FROM hotel_pms_booking_attempts")) {
+        return { rowCount: 1, rows: [{ provider: "mews", ...attempt }] };
+      }
+      if (sql.startsWith("UPDATE hotel_bookings SET state='confirmed'")) {
+        if (!bookingUpdateRows) return { rowCount: 0, rows: [] };
+        row.state = "confirmed";
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.startsWith("UPDATE hotel_pms_booking_attempts SET status='confirmed'")) {
+        if (!attemptUpdateRows) return { rowCount: 0, rows: [] };
+        attempt.status = "confirmed";
+        return { rowCount: 1, rows: [] };
+      }
+      throw new Error("Unexpected SQL: " + sql);
+    },
+    release() {},
+  };
+  return { row, attempt, queries, async connect() { return client; } };
+}
+
+test("reference-based PMS reconciliation confirms only when both booking and attempt updates persist", async () => {
+  const db = makeReferenceReconciliationDb();
+  const result = await recordReconciledPmsOutcome(db, "hotel-a", "booking-1", "mews", {
+    status: "confirmed", bookingId: "mews-res-987",
+  });
+  assert.deepEqual(result, { state: "confirmed", duplicate: false });
+  assert.equal(db.row.state, "confirmed");
+  assert.equal(db.attempt.status, "confirmed");
+  assert.ok(db.queries.some(entry => entry.sql === "COMMIT"));
+});
+
+test("reference-based reconciliation refuses to report confirmed when the attempt update affects no row", async () => {
+  const db = makeReferenceReconciliationDb({ attemptUpdateRows: 0 });
+  await assert.rejects(
+    () => recordReconciledPmsOutcome(db, "hotel-a", "booking-1", "mews", {
+      status: "confirmed", bookingId: "mews-res-987",
+    }),
+    error => error.code === "PMS_ATTEMPT_NOT_RECONCILABLE"
+  );
+  assert.ok(db.queries.some(entry => entry.sql === "ROLLBACK"));
+  assert.equal(db.queries.some(entry => entry.sql === "COMMIT"), false);
 });

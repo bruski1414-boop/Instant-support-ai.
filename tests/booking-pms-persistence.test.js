@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { recordPmsOutcome, claimPmsBookingAttempt, recordReconciledPmsOutcome, recordReconciledPmsOutcomeByIdempotencyKey } = require("../booking-repository");
 
 function makeDb(initialState = "payment_verified", options = {}) {
-  const row = { id: "booking-1", organization_id: "hotel-a", state: initialState, pms_provider: null, pms_booking_id: null };
+  const row = { id: "booking-1", organization_id: "hotel-a", state: initialState, pms_provider: "mews", pms_booking_id: null };
   const attempt = { status: "started", pms_booking_id: null };
   const queries = [];
   const client = {
@@ -19,6 +19,7 @@ function makeDb(initialState = "payment_verified", options = {}) {
       if (sql.startsWith("SELECT provider,status FROM hotel_pms_booking_attempts")) {
         return { rowCount: 1, rows: [{ provider: "mews", status: attempt.status }] };
       }
+      if (sql.startsWith("SELECT id FROM hotel_bookings WHERE id=$1 AND organization_id=$2 AND state='booking_pending'")) { return { rowCount: row.state === "booking_pending" && row.pms_provider === params[2] && row.pms_booking_id === null ? 1 : 0, rows: [] }; }
       if (sql.startsWith("SELECT id FROM hotel_bookings WHERE id=$1 AND organization_id=$2 AND pms_provider")) {
         return { rowCount: row.pms_provider === params[2] && row.pms_booking_id === params[3] ? 1 : 0, rows: [] };
       }
@@ -99,7 +100,7 @@ test("refuses to persist a PMS result without the matching active attempt", asyn
     () => recordPmsOutcome(db, "hotel-a", "booking-1", "mews", { state: "confirmed", pmsBookingId: "res-1" }),
     e => e.code === "PMS_ATTEMPT_NOT_ACTIVE"
   );
-  assert.equal(db.row.state, "payment_verified");
+  assert.equal(db.row.state, "booking_pending");
 });
 
 test("refuses a PMS result from a different provider than the claimed attempt", async () => {
@@ -120,6 +121,7 @@ test("claims a single automatic PMS submission per tenant booking", async () => 
       if (sql.startsWith("SELECT state FROM hotel_bookings")) {
         return { rowCount: 1, rows: [{ state: "payment_verified" }] };
       }
+      if (sql.startsWith("UPDATE hotel_bookings SET state='booking_pending',pms_provider")) { return { rowCount: 1, rows: [] }; }
       if (sql.startsWith("INSERT INTO hotel_pms_booking_attempts")) {
         const key = params[0] + ":" + params[1];
         if (attempts.has(key)) return { rowCount: 0, rows: [] };
@@ -241,7 +243,7 @@ test("reference-based reconciliation refuses to report confirmed when the attemp
 
 
 test("does not report direct PMS confirmation if the booking update affects no row", async () => {
-  const db = makeDb("payment_verified", { bookingUpdateRows: 0 });
+  const db = makeDb("booking_pending", { bookingUpdateRows: 0 });
   await assert.rejects(
     () => recordPmsOutcome(db, "hotel-a", "booking-1", "mews", {
       state: "confirmed", pmsBookingId: "mews-res-987",
@@ -253,7 +255,7 @@ test("does not report direct PMS confirmation if the booking update affects no r
 });
 
 test("does not report direct PMS confirmation if the attempt update affects no row", async () => {
-  const db = makeDb("payment_verified", { attemptUpdateRows: 0 });
+  const db = makeDb("booking_pending", { attemptUpdateRows: 0 });
   await assert.rejects(
     () => recordPmsOutcome(db, "hotel-a", "booking-1", "mews", {
       state: "confirmed", pmsBookingId: "mews-res-987",

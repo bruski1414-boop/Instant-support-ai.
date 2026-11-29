@@ -18,6 +18,7 @@ test("lists only the authenticated hotel's bookings and uses bounded pagination"
   assert.match(captured.sql, /organization_id=\$1 AND state=\$2/);
   assert.match(captured.sql, /LIMIT \$3 OFFSET \$4/);
   assert.match(captured.sql, /ORDER BY created_at DESC,id DESC/);
+  assert.match(captured.sql, /quote_accepted_at,quote_acceptance_version/);
   assert.doesNotMatch(captured.sql, /SELECT \*/);
 });
 

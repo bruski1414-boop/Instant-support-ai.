@@ -75,6 +75,40 @@ async function createBookingChangeRequest(db, input = {}) {
   }
 }
 
+
+async function reviewBookingChangeRequest(db, input = {}) {
+  const status = input.status;
+  const staffNote = typeof input.staffNote === "string" ? input.staffNote.trim() : "";
+  if (!db || typeof db.connect !== "function" || !input.organizationId || !input.requestId || !input.reviewedBy ||
+      !["reviewed", "rejected"].includes(status) || staffNote.length > 2000) {
+    fail("INVALID_BOOKING_CHANGE_REVIEW", "A valid review decision and staff identity are required.");
+  }
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const current = await client.query(
+      "SELECT id,status FROM hotel_booking_change_requests WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      [input.requestId, input.organizationId]
+    );
+    if (!current.rowCount) fail("BOOKING_CHANGE_REQUEST_NOT_FOUND", "Change request not found.", 404);
+    if (current.rows[0].status !== "pending_review") {
+      fail("BOOKING_CHANGE_REQUEST_ALREADY_REVIEWED", "This request is no longer awaiting review.", 409);
+    }
+    const updated = await client.query(
+      "UPDATE hotel_booking_change_requests SET status=$3,staff_note=$4,reviewed_by=$5,reviewed_at=now(),updated_at=now() WHERE id=$1 AND organization_id=$2 AND status='pending_review' RETURNING id,booking_id,request_type,status,staff_note,reviewed_by,reviewed_at",
+      [input.requestId, input.organizationId, status, staffNote, input.reviewedBy]
+    );
+    if (!updated.rowCount) fail("BOOKING_CHANGE_REVIEW_PERSISTENCE_FAILED", "The review decision was not saved.", 409);
+    await client.query("COMMIT");
+    return updated.rows[0];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function listBookingChangeRequests(db, organizationId) {
   const result = await db.query(
     "SELECT r.id,r.booking_id,r.request_type,r.reason,r.proposed_check_in,r.proposed_check_out,r.proposed_room_type_id,r.status,r.staff_note,r.created_at,r.reviewed_at,b.guest_name,b.check_in,b.check_out,b.room_type_id,b.pms_provider,b.pms_booking_id FROM hotel_booking_change_requests r JOIN hotel_bookings b ON b.id=r.booking_id AND b.organization_id=r.organization_id WHERE r.organization_id=$1 ORDER BY CASE r.status WHEN 'pending_review' THEN 0 ELSE 1 END,r.created_at DESC LIMIT 200",
@@ -83,4 +117,4 @@ async function listBookingChangeRequests(db, organizationId) {
   return result.rows;
 }
 
-module.exports = { normalizeRequest, createBookingChangeRequest, listBookingChangeRequests };
+module.exports = { normalizeRequest, createBookingChangeRequest, reviewBookingChangeRequest, listBookingChangeRequests };

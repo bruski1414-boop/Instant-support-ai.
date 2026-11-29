@@ -79,7 +79,13 @@ function createMewsDemoAdapter(options = {}) {
     return { enterpriseId: enterprise.Id, enterpriseName: enterprise.Name };
   }
 
-  async function getServiceCatalog(credentials) {
+  async function getServiceCatalog(context = {}) {
+    const credentials = context && typeof context === "object" && !Array.isArray(context)
+      ? context.credentials
+      : null;
+    if (!credentials) {
+      throw new MewsConnectorError("INVALID_CREDENTIALS", "Mews demo credentials are required.", 400);
+    }
     const property = await getConfiguration(credentials);
     const payload = await postConnector("/api/connector/v1/services/getAll", credentials, {
       EnterpriseIds: [property.enterpriseId],

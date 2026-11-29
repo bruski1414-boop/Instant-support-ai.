@@ -632,6 +632,7 @@ test("PMS submission claim allows only one concurrent attempt for a booking", as
             const state = bookingStates.get(params[1] + ":" + params[0]);
             return { rowCount: state ? 1 : 0, rows: state ? [{ state }] : [] };
           }
+          if (sql.startsWith("UPDATE hotel_bookings SET state='booking_pending',pms_provider")) { return { rowCount: 1, rows: [] }; }
           if (sql.startsWith("INSERT INTO hotel_pms_booking_attempts")) {
             const key = params[0] + ":" + params[1];
             if (attempts.has(key)) return { rowCount: 0, rows: [] };

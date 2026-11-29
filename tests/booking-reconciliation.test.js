@@ -28,7 +28,8 @@ test("staff reconciliation uses the persisted PMS reference and confirms only af
   const reconcile = createBookingReconciliationService({
     db,
     pmsRegistry: {
-      async lookupBooking(provider, key, context) {
+      async getBookingStatus(provider, input, context) {
+        const key = { reservationReference: input.bookingId };
         lookupArgs = { provider, key, context };
         return { status: "confirmed" };
       },
@@ -100,7 +101,8 @@ test("reference-free timeout is looked up only by the original idempotency key",
   const reconcile = createBookingReconciliationService({
     db,
     pmsRegistry: {
-      async lookupBooking(_provider, key) {
+      async getBookingByIdempotencyKey(_provider, input) {
+        const key = { idempotencyKey: input.idempotencyKey };
         lookupKey = key;
         return { status: "confirmed", bookingId: "mews-recovered-9" };
       },
@@ -188,7 +190,7 @@ test("booking lookup is tenant-scoped and missing bookings never reach PMS", asy
   let lookupCalls = 0;
   const reconcile = createBookingReconciliationService({
     db,
-    pmsRegistry: { async lookupBooking() { lookupCalls += 1; return { status: "confirmed" }; } },
+    pmsRegistry: { async getBookingStatus() { lookupCalls += 1; return { bookingId: "pms-ref-1", status: "confirmed" }; } },
   });
   await assert.rejects(() => reconcile({
     actor: { role: "staff", organizationId: "hotel-a" },
@@ -202,7 +204,7 @@ test("non-pending booking cannot be reconciled", async () => {
   let lookupCalls = 0;
   const reconcile = createBookingReconciliationService({
     db,
-    pmsRegistry: { async lookupBooking() { lookupCalls += 1; return { status: "confirmed" }; } },
+    pmsRegistry: { async getBookingStatus() { lookupCalls += 1; return { bookingId: "pms-ref-1", status: "confirmed" }; } },
   });
   await assert.rejects(() => reconcile({
     actor: { role: "staff", organizationId: "hotel-a" },

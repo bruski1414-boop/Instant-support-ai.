@@ -11,7 +11,7 @@ Veyra AI is a hotel customer-support platform prototype. It is designed to answe
 
 ## Current deployment
 
-The Render web service is connected to PostgreSQL. GitHub Actions CI runs on Node.js 20 with a temporary PostgreSQL 16 service and executes the complete test suite, including a live two-hotel API isolation test. A successful deployment or CI run is useful evidence, but neither certifies the product for real guest data or a hotel launch.
+The Render web service is connected to PostgreSQL. GitHub Actions CI runs on Node.js 20 with a temporary PostgreSQL 16 service and executes the complete test suite, including a live two-hotel API isolation test. A successful deployment or CI run is useful evidence, but neither certifies the product for real guest data or a hotel launch. The booking-enabled pilot gate additionally requires a tested production PMS adapter with availability, booking and webhook capabilities, and a registered live payment provider verifier. The current registry has only a sandbox PMS adapter and an intentionally empty payment-provider registry, so this gate must remain closed.
 
 
 Payment-provider selection, deposit verification requirements and the current integration gaps are documented in [the payment provider onboarding decision](docs/payment-provider-onboarding.md).

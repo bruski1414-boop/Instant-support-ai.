@@ -80,6 +80,11 @@ test("registry rejects duplicate or incomplete adapters and unknown providers", 
   const adapter = createSandboxAdapter();
   assert.throws(() => createPmsRegistry([adapter, adapter]), error => error.code === "DUPLICATE_ADAPTER");
   assert.throws(() => createPmsRegistry([{ id: "bad", name: "Broken", capabilities: {} }]), error => error.code === "INVALID_ADAPTER");
+  for (const mode of [undefined, "staging", "test", "Production"]) {
+    const invalidMode = { id: "invalidmode", name: "Invalid mode", capabilities: {}, async testConnection() { return { ok: true }; } };
+    if (mode !== undefined) invalidMode.mode = mode;
+    assert.throws(() => createPmsRegistry([invalidMode]), error => error.code === "INVALID_ADAPTER");
+  }
   const registry = createPmsRegistry();
   await assert.rejects(() => registry.testConnection("unknown"), error => error.code === "PROVIDER_UNAVAILABLE");
 });

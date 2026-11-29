@@ -23,6 +23,16 @@ test("guest booking widget clears acceptance whenever the selected quote changes
   assert.match(widget, /selectedQuote=null;acceptance\.checked=false;quoteSelect\.hidden=true;updateRequestButton\(\)/);
 });
 
+
+test("guest booking widget invalidates quotes when stay dates or guest count change", () => {
+  const widget = fs.readFileSync(path.join(__dirname, "..", "widget.js"), "utf8");
+
+  assert.match(widget, /var selectedQuote=null,requestKey=null,availabilityRequestId=0/);
+  assert.match(widget, /function invalidateQuoteForSearchChange\(\)\{availabilityRequestId\+\+;if\(!selectedQuote&&quoteSelect\.hidden\)return;selectedQuote=null;requestKey=null;acceptance\.checked=false;quoteSelect\.hidden=true;quoteSelect\.replaceChildren\(\);updateRequestButton\(\)/);
+  assert.match(widget, /\[checkIn\.input,checkOut\.input,guestCount\.input\]\.forEach/);
+  assert.match(widget, /if\(requestId!==availabilityRequestId\)throw new Error\("Your stay details changed\. Check availability again\."/);
+});
+
 test("guest booking widget explains that a request is not a confirmed reservation", () => {
   const widget = fs.readFileSync(path.join(__dirname, "..", "widget.js"), "utf8");
 

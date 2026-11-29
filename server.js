@@ -518,7 +518,7 @@ app.post("/api/public/:slug/booking-requests",async(q,r,n)=>{
   // Enqueue on both new and idempotent replay paths so a transient queue-write failure can be repaired by the guest retrying the same request key.
   await enqueueBookingNotification(db,organization.rows[0].id,result.bookingId);
   // Delivery is best-effort here; the durable queue preserves failures for retry.
-  try{await processBookingNotifications();}catch{}
+  try{await processBookingNotifications(organization.rows[0].id);}catch{}
   const status=result.created?201:200;
   r.status(status).json({
    bookingId:result.bookingId,

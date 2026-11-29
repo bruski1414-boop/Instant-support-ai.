@@ -233,7 +233,15 @@ async function claimPmsBookingAttempt(db, organizationId, bookingId, provider) {
       "INSERT INTO hotel_pms_booking_attempts(organization_id,booking_id,provider,status) VALUES($1,$2,$3,'started') ON CONFLICT(organization_id,booking_id) DO NOTHING RETURNING booking_id",
       [organizationId, bookingId, provider]
     );
-    return { claimed: Boolean(claimed.rowCount) };
+    if (!claimed.rowCount) return { claimed: false };
+    const markedPending = await client.query(
+      "UPDATE hotel_bookings SET state='booking_pending',pms_provider=$3,pms_booking_id=NULL,last_error_code='pms_submission_in_progress',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='payment_verified'",
+      [bookingId, organizationId, provider]
+    );
+    if (!markedPending.rowCount) {
+      fail("PMS_BOOKING_CLAIM_PERSISTENCE_FAILED", "The PMS submission could not be safely recorded before contacting the provider.", 409);
+    }
+    return { claimed: true };
   });
 }
 
@@ -268,7 +276,7 @@ async function recordPmsOutcome(db, organizationId, bookingId, provider, outcome
       }
       fail("BOOKING_ALREADY_CONFIRMED", "A confirmed reservation cannot be overwritten.", 409);
     }
-    if (current !== "payment_verified") {
+    if (current !== "booking_pending") {
       fail("PAYMENT_NOT_VERIFIED", "A verified deposit and active PMS attempt are required before storing a PMS outcome.", 409);
     }
     const attempt = await client.query(
@@ -277,6 +285,13 @@ async function recordPmsOutcome(db, organizationId, bookingId, provider, outcome
     );
     if (!attempt.rowCount || attempt.rows[0].provider !== provider || attempt.rows[0].status !== "started") {
       fail("PMS_ATTEMPT_NOT_ACTIVE", "The matching PMS submission attempt is not active.", 409);
+    }
+    const pendingMarker = await client.query(
+      "SELECT id FROM hotel_bookings WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL",
+      [bookingId, organizationId, provider]
+    );
+    if (!pendingMarker.rowCount) {
+      fail("PMS_ATTEMPT_NOT_ACTIVE", "The booking is not in the expected pre-submission pending state.", 409);
     }
     if (outcome.state === "confirmed") {
       const updatedBooking = await client.query(
@@ -427,7 +442,7 @@ async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bo
       [organizationId, bookingId]
     );
     if (!attempt.rowCount || attempt.rows[0].provider !== provider ||
-        attempt.rows[0].status !== "pending" ||
+        !["started", "pending"].includes(attempt.rows[0].status) ||
         attempt.rows[0].pms_booking_id !== null) {
       fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The matching reference-free PMS attempt could not be verified.", 409);
     }
@@ -438,7 +453,7 @@ async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bo
       );
       if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before its PMS confirmation could be stored.", 409);
       const updatedAttempt = await client.query(
-        "UPDATE hotel_pms_booking_attempts SET status='confirmed',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status='pending' AND pms_booking_id IS NULL",
+        "UPDATE hotel_pms_booking_attempts SET status='confirmed',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status IN ('started','pending') AND pms_booking_id IS NULL",
         [organizationId, bookingId, reference, provider]
       );
       if (!updatedAttempt.rowCount) fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The PMS attempt changed before confirmation could be stored.", 409);
@@ -451,7 +466,7 @@ async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bo
       );
       if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before its PMS reference could be stored.", 409);
       const updatedAttempt = await client.query(
-        "UPDATE hotel_pms_booking_attempts SET pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status='pending' AND pms_booking_id IS NULL",
+        "UPDATE hotel_pms_booking_attempts SET pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status IN ('started','pending') AND pms_booking_id IS NULL",
         [organizationId, bookingId, reference, provider]
       );
       if (!updatedAttempt.rowCount) fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The PMS attempt changed before its reference could be stored.", 409);

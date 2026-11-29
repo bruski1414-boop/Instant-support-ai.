@@ -343,14 +343,22 @@ async function recordReconciledPmsOutcome(db, organizationId, bookingId, provide
       fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The matching pending PMS attempt could not be verified.", 409);
     }
     if (lookup.status === "confirmed") {
-      await client.query(
+      const updatedBooking = await client.query(
         "UPDATE hotel_bookings SET state='confirmed',last_error_code='',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id=$4",
         [bookingId, organizationId, provider, reference]
       );
-      await client.query(
+      if (!updatedBooking.rowCount) {
+        fail("PMS_RECONCILIATION_MISMATCH",
+          "The booking changed before its PMS confirmation could be stored.", 409);
+      }
+      const updatedAttempt = await client.query(
         "UPDATE hotel_pms_booking_attempts SET status='confirmed',updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$3 AND status='pending' AND pms_booking_id=$4",
         [organizationId, bookingId, provider, reference]
       );
+      if (!updatedAttempt.rowCount) {
+        fail("PMS_ATTEMPT_NOT_RECONCILABLE",
+          "The PMS attempt changed before confirmation could be stored.", 409);
+      }
       return { state: "confirmed", duplicate: false };
     }
     if (lookup.status === "not_found") {

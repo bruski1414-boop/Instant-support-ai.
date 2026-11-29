@@ -455,6 +455,37 @@ test("production provider operations require validated server-side hotel credent
   assert.ok(calls.every(([, credentials]) => credentials.accessToken === "server-only-token"));
 });
 
+test("production booking creation is blocked without booking:write scope", async () => {
+  let createCalls = 0;
+  const registry = createPmsRegistry([{
+    id: "readonlybooking",
+    name: "Read-only booking provider",
+    mode: "production",
+    capabilities: { booking: true },
+    async validateCredentials(credentials) {
+      return { credentials, scopes: ["booking:read"] };
+    },
+    async testConnection() { return { ok: true }; },
+    async createBooking() {
+      createCalls += 1;
+      return { bookingId: "must-not-create", status: "confirmed" };
+    },
+  }]);
+
+  await assert.rejects(
+    () => registry.createBooking("readonlybooking", {
+      checkIn: "2027-02-10",
+      checkOut: "2027-02-12",
+      roomTypeId: "ocean-villa",
+      guestCount: 2,
+      guest: { name: "Alex Guest", phone: "+66812345678" },
+      idempotencyKey: "booking_req_12345",
+    }, { credentials: { accessToken: "read-only-token" } }),
+    error => error.code === "PROVIDER_SCOPE_MISSING" && error.status === 403
+  );
+  assert.equal(createCalls, 0, "the provider create endpoint must not run without booking:write");
+});
+
 test("availability requests pass a bounded guest count to the provider adapter", async () => {
   let received;
   const registry = createPmsRegistry([{

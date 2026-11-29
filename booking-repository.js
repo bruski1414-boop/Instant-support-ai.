@@ -13,6 +13,23 @@ const BOOKING_SCHEMA = [
   "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_id UUID",
   "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_accepted_at TIMESTAMPTZ",
   "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_acceptance_version TEXT",
+  "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS conversation_id UUID",
+  "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ",
+  "CREATE UNIQUE INDEX IF NOT EXISTS conversations_org_id_unique ON conversations(organization_id,id)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS hotel_bookings_org_id_unique ON hotel_bookings(organization_id,id)",
+  "DO $veyra$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='hotel_bookings_conversation_tenant_fk') THEN ALTER TABLE hotel_bookings ADD CONSTRAINT hotel_bookings_conversation_tenant_fk FOREIGN KEY(organization_id,conversation_id) REFERENCES conversations(organization_id,id) ON DELETE SET NULL (conversation_id); END IF; END; $veyra$",
+  "CREATE INDEX IF NOT EXISTS hotel_bookings_conversation_confirmed_idx ON hotel_bookings(organization_id,conversation_id,confirmed_at DESC)",
+  "CREATE TABLE IF NOT EXISTS booking_attribution_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,booking_id UUID NOT NULL,conversation_id UUID NOT NULL,event_type TEXT NOT NULL CHECK(event_type IN ('conversation_linked','conversation_unlinked')),source TEXT NOT NULL CHECK(source IN ('guest_booking_request','conversation_deleted')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),FOREIGN KEY(organization_id,booking_id) REFERENCES hotel_bookings(organization_id,id) ON DELETE CASCADE,UNIQUE(organization_id,booking_id,conversation_id,event_type))",
+  "CREATE INDEX IF NOT EXISTS booking_attribution_events_org_time_idx ON booking_attribution_events(organization_id,created_at DESC)",
+  "CREATE OR REPLACE FUNCTION veyra_guard_booking_attribution_event() RETURNS trigger LANGUAGE plpgsql AS $veyra$ BEGIN IF TG_OP='DELETE' AND pg_trigger_depth()>1 THEN RETURN OLD; END IF; RAISE EXCEPTION 'Booking attribution events are append-only'; END; $veyra$",
+  "DROP TRIGGER IF EXISTS booking_attribution_event_immutable ON booking_attribution_events",
+  "CREATE TRIGGER booking_attribution_event_immutable BEFORE UPDATE OR DELETE ON booking_attribution_events FOR EACH ROW EXECUTE FUNCTION veyra_guard_booking_attribution_event()",
+  "CREATE OR REPLACE FUNCTION veyra_record_booking_conversation_detach() RETURNS trigger LANGUAGE plpgsql AS $veyra$ BEGIN IF pg_trigger_depth()>1 THEN RETURN OLD; END IF; INSERT INTO booking_attribution_events(organization_id,booking_id,conversation_id,event_type,source) SELECT b.organization_id,b.id,OLD.id,'conversation_unlinked','conversation_deleted' FROM hotel_bookings b WHERE b.organization_id=OLD.organization_id AND b.conversation_id=OLD.id ON CONFLICT DO NOTHING; INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) SELECT b.organization_id,NULL,'booking.conversation_unlinked','hotel_booking',b.id::text FROM hotel_bookings b WHERE b.organization_id=OLD.organization_id AND b.conversation_id=OLD.id; RETURN OLD; END; $veyra$",
+  "DROP TRIGGER IF EXISTS conversation_booking_attribution_detach ON conversations",
+  "CREATE TRIGGER conversation_booking_attribution_detach BEFORE DELETE ON conversations FOR EACH ROW EXECUTE FUNCTION veyra_record_booking_conversation_detach()",
+  "CREATE OR REPLACE FUNCTION veyra_stamp_booking_confirmed_at() RETURNS trigger LANGUAGE plpgsql AS $veyra$ BEGIN IF NEW.state='confirmed' AND NEW.pms_provider IS NOT NULL AND NEW.pms_booking_id IS NOT NULL THEN NEW.confirmed_at=COALESCE(NEW.confirmed_at,clock_timestamp()); END IF; RETURN NEW; END; $veyra$",
+  "DROP TRIGGER IF EXISTS hotel_booking_confirmed_at_stamp ON hotel_bookings",
+  "CREATE TRIGGER hotel_booking_confirmed_at_stamp BEFORE INSERT OR UPDATE OF state,pms_provider,pms_booking_id ON hotel_bookings FOR EACH ROW EXECUTE FUNCTION veyra_stamp_booking_confirmed_at()",
   "CREATE UNIQUE INDEX IF NOT EXISTS hotel_bookings_quote_idx ON hotel_bookings(organization_id,quote_id) WHERE quote_id IS NOT NULL",
   "CREATE UNIQUE INDEX IF NOT EXISTS hotel_bookings_payment_reference_idx ON hotel_bookings(organization_id,payment_provider,payment_provider_payment_id) WHERE payment_provider_payment_id IS NOT NULL",
   "CREATE UNIQUE INDEX IF NOT EXISTS hotel_bookings_pms_reference_idx ON hotel_bookings(organization_id,pms_provider,pms_booking_id) WHERE pms_booking_id IS NOT NULL",
@@ -118,6 +135,16 @@ async function createBookingRecordFromQuote(db, organizationId, input = {}) {
   if (input.quoteAccepted !== true) fail("QUOTE_ACCEPTANCE_REQUIRED", "Review and accept the room quote before sending a booking request.", 400);
   const quoteId = typeof input.quoteId === "string" ? input.quoteId.trim() : "";
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
+  const rawConversationId = input.conversationId;
+  const conversationId = typeof rawConversationId === "string" ? rawConversationId.trim() : "";
+  const conversationToken = typeof input.conversationToken === "string" ? input.conversationToken : "";
+  const conversationUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const guestTokenPattern = /^[A-Za-z0-9_-]{40,64}$/;
+  if ((rawConversationId !== undefined && rawConversationId !== null && rawConversationId !== "" && !conversationUuid.test(conversationId)) ||
+      (conversationId && !guestTokenPattern.test(conversationToken)) ||
+      (!conversationId && conversationToken)) {
+    fail("INVALID_BOOKING_CONVERSATION", "A valid conversation reference and its guest access token must be supplied together.");
+  }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(quoteId) ||
       !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey)) {
     fail("INVALID_BOOKING_REQUEST", "A valid quote reference and request key are required.");
@@ -125,17 +152,30 @@ async function createBookingRecordFromQuote(db, organizationId, input = {}) {
   const guest = normalizeGuestDetails(input.guest);
   return inTransaction(db, async client => {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [organizationId + ":" + idempotencyKey]);
+    let verifiedConversationId = null;
+    if (conversationId) {
+      const tokenHash = crypto.createHash("sha256").update(conversationToken).digest("hex");
+      const linkedConversation = await client.query(
+        "SELECT id FROM conversations WHERE id=$1 AND organization_id=$2 AND guest_token_hash=$3 FOR UPDATE",
+        [conversationId,organizationId,tokenHash]
+      );
+      if (!linkedConversation.rowCount) {
+        fail("BOOKING_CONVERSATION_NOT_FOUND", "The conversation could not be verified for this hotel.", 404);
+      }
+      verifiedConversationId = linkedConversation.rows[0].id;
+    }
     const existing = await client.query(
-      "SELECT id,quote_id,guest_name,guest_phone,guest_email,state FROM hotel_bookings WHERE organization_id=$1 AND idempotency_key=$2 FOR UPDATE",
+      "SELECT id,quote_id,guest_name,guest_phone,guest_email,state,conversation_id FROM hotel_bookings WHERE organization_id=$1 AND idempotency_key=$2 FOR UPDATE",
       [organizationId,idempotencyKey]
     );
     if (existing.rowCount) {
       const row = existing.rows[0];
       if (row.quote_id !== quoteId || row.guest_name !== guest.name ||
-          row.guest_phone !== guest.phone || (row.guest_email || null) !== (guest.email || null)) {
+          row.guest_phone !== guest.phone || (row.guest_email || null) !== (guest.email || null) ||
+          (row.conversation_id || null) !== verifiedConversationId) {
         fail("BOOKING_IDEMPOTENCY_COLLISION", "This request key was already used for different booking details.", 409);
       }
-      return { created: false, bookingId: row.id, state: row.state };
+      return { created: false, bookingId: row.id, state: row.state, conversationLinked: Boolean(row.conversation_id) };
     }
     const selected = await client.query(
       "SELECT id,room_type_id,check_in::text,check_out::text,guest_count,currency,amount_minor::text,available_units FROM hotel_availability_quotes WHERE id=$1 AND organization_id=$2 AND consumed_at IS NULL AND expires_at>now() AND checked_at>now()-interval '5 minutes' FOR UPDATE",
@@ -159,10 +199,20 @@ async function createBookingRecordFromQuote(db, organizationId, input = {}) {
     );
     if (!consumed.rowCount) fail("QUOTE_ALREADY_USED", "This room quote has already been used. Please check availability again.", 409);
     const inserted = await client.query(
-      "INSERT INTO hotel_bookings(organization_id,quote_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state,quote_accepted_at,quote_acceptance_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'awaiting_payment',now(),'guest-quote-v1') RETURNING id,state",
-      [organizationId,quoteId,idempotencyKey,guest.name,guest.phone,guest.email,quote.check_in,quote.check_out,quote.room_type_id,guestCount,currency,totalAmountMinor,amounts.depositAmountMinor,amounts.balanceAmountMinor]
+      "INSERT INTO hotel_bookings(organization_id,conversation_id,quote_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state,quote_accepted_at,quote_acceptance_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'awaiting_payment',now(),'guest-quote-v1') RETURNING id,state",
+      [organizationId,verifiedConversationId,quoteId,idempotencyKey,guest.name,guest.phone,guest.email,quote.check_in,quote.check_out,quote.room_type_id,guestCount,currency,totalAmountMinor,amounts.depositAmountMinor,amounts.balanceAmountMinor]
     );
-    return { created: true, bookingId: inserted.rows[0].id, state: inserted.rows[0].state, currency, totalAmountMinor, depositAmountMinor: amounts.depositAmountMinor, balanceAmountMinor: amounts.balanceAmountMinor };
+    if (verifiedConversationId) {
+      await client.query(
+        "INSERT INTO booking_attribution_events(organization_id,booking_id,conversation_id,event_type,source) VALUES($1,$2,$3,'conversation_linked','guest_booking_request') ON CONFLICT DO NOTHING",
+        [organizationId,inserted.rows[0].id,verifiedConversationId]
+      );
+      await client.query(
+        "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,NULL,'booking.conversation_linked','hotel_booking',$2)",
+        [organizationId,inserted.rows[0].id]
+      );
+    }
+    return { created: true, bookingId: inserted.rows[0].id, state: inserted.rows[0].state, currency, totalAmountMinor, depositAmountMinor: amounts.depositAmountMinor, balanceAmountMinor: amounts.balanceAmountMinor, conversationLinked: Boolean(verifiedConversationId) };
   });
 }
 

@@ -2,10 +2,14 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const { BOOKING_SCHEMA, createBookingRecordFromQuote } = require("../booking-repository");
 
 const QUOTE_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_QUOTE = "22222222-2222-4222-8222-222222222222";
+const CONVERSATION_ID = "33333333-3333-4333-8333-333333333333";
+const CONVERSATION_TOKEN = "C".repeat(43);
+const CONVERSATION_TOKEN_HASH = crypto.createHash("sha256").update(CONVERSATION_TOKEN).digest("hex");
 const request = (overrides = {}) => ({
   quoteId: QUOTE_ID,
   idempotencyKey: "guest_booking_12345",
@@ -21,6 +25,9 @@ function fixture({ quote = {}, tenant = "hotel-a" } = {}) {
     expired: false,
     stale: false,
     bookings: new Map(),
+    attributionEvents: [],
+    auditEvents: [],
+    conversation: { id: CONVERSATION_ID, tenant, tokenHash: CONVERSATION_TOKEN_HASH },
     calls: [],
     quote: {
       id: QUOTE_ID,
@@ -38,6 +45,12 @@ function fixture({ quote = {}, tenant = "hotel-a" } = {}) {
     async query(sql, params = []) {
       state.calls.push({ sql, params });
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql) || sql.startsWith("SELECT pg_advisory_xact_lock")) return { rowCount: 0, rows: [] };
+      if (sql.startsWith("SELECT id FROM conversations WHERE")) {
+        if (params[0] !== state.conversation.id || params[1] !== state.conversation.tenant || params[2] !== state.conversation.tokenHash) {
+          return { rowCount: 0, rows: [] };
+        }
+        return { rowCount: 1, rows: [{ id: state.conversation.id }] };
+      }
       if (sql.startsWith("SELECT id,quote_id")) {
         const row = state.bookings.get(params[0] + ":" + params[1]);
         return { rowCount: row ? 1 : 0, rows: row ? [row] : [] };
@@ -54,16 +67,25 @@ function fixture({ quote = {}, tenant = "hotel-a" } = {}) {
       if (sql.startsWith("INSERT INTO hotel_bookings")) {
         const row = {
           id: "booking-" + (state.bookings.size + 1),
-          quote_id: params[1],
-          guest_name: params[3],
-          guest_phone: params[4],
-          guest_email: params[5],
+          conversation_id: params[1],
+          quote_id: params[2],
+          guest_name: params[4],
+          guest_phone: params[5],
+          guest_email: params[6],
           state: "awaiting_payment",
-          total_amount_minor: String(params[11]),
-          deposit_amount_minor: String(params[12]),
+          total_amount_minor: String(params[12]),
+          deposit_amount_minor: String(params[13]),
         };
-        state.bookings.set(params[0] + ":" + params[2], row);
+        state.bookings.set(params[0] + ":" + params[3], row);
         return { rowCount: 1, rows: [{ id: row.id, state: row.state }] };
+      }
+      if (sql.startsWith("INSERT INTO booking_attribution_events")) {
+        state.attributionEvents.push({ organization_id: params[0], booking_id: params[1], conversation_id: params[2], event_type: "conversation_linked", source: "guest_booking_request" });
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.startsWith("INSERT INTO audit_logs")) {
+        state.auditEvents.push({ organization_id: params[0], action: "booking.conversation_linked", target_id: params[1] });
+        return { rowCount: 1, rows: [] };
       }
       throw new Error("Unexpected SQL: " + sql);
     },
@@ -82,6 +104,14 @@ test("booking schema upgrades existing hotel booking tables with quote acceptanc
   assert.ok(acceptanceTimestamp, "existing bookings receive the quote acceptance timestamp column");
   assert.ok(acceptanceVersion, "existing bookings receive the quote acceptance version column");
   assert.ok(BOOKING_SCHEMA.indexOf(acceptanceTimestamp) > BOOKING_SCHEMA.findIndex(statement => statement.startsWith("CREATE TABLE IF NOT EXISTS hotel_bookings")));
+});
+
+test("booking schema adds tenant-bound conversation links, immutable attribution history and provider confirmation time", () => {
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("ADD COLUMN IF NOT EXISTS conversation_id UUID")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("hotel_bookings_conversation_tenant_fk")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("booking_attribution_events")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("veyra_guard_booking_attribution_event")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("veyra_stamp_booking_confirmed_at")));
 });
 
 test("creates a booking from the saved quote and ignores client-supplied commercial fields", async () => {
@@ -109,12 +139,12 @@ test("creates a booking from the saved quote and ignores client-supplied commerc
   assert.equal(result.balanceAmountMinor, 125000);
   assert.equal(f.state.consumed, true);
   const insert = f.state.calls.find(x => x.sql.startsWith("INSERT INTO hotel_bookings"));
-  assert.equal(insert.params[6], "2027-03-10");
-  assert.equal(insert.params[7], "2027-03-12");
-  assert.equal(insert.params[8], "ocean-villa");
-  assert.equal(insert.params[9], 2);
-  assert.equal(insert.params[10], "THB");
-  assert.equal(insert.params[11], 250001);
+  assert.equal(insert.params[7], "2027-03-10");
+  assert.equal(insert.params[8], "2027-03-12");
+  assert.equal(insert.params[9], "ocean-villa");
+  assert.equal(insert.params[10], 2);
+  assert.equal(insert.params[11], "THB");
+  assert.equal(insert.params[12], 250001);
   assert.match(insert.sql, /quote_accepted_at,quote_acceptance_version/);
   assert.match(insert.sql, /now\(\),'guest-quote-v1'/);
 });
@@ -168,6 +198,58 @@ test("same idempotency key and same quote returns existing booking without consu
   assert.equal(second.created, false);
   assert.equal(second.bookingId, row.id);
   assert.equal(f.state.calls.filter(x => x.sql.startsWith("UPDATE hotel_availability_quotes")).length, 1);
+});
+
+test("links a booking request only after tenant-scoped guest-token verification and audits once", async () => {
+  const f = fixture();
+  const linkedRequest = request({ conversationId: CONVERSATION_ID, conversationToken: CONVERSATION_TOKEN });
+  const first = await createBookingRecordFromQuote(f.db, "hotel-a", linkedRequest);
+  assert.equal(first.created, true);
+  assert.equal(first.conversationLinked, true);
+  const tokenLookup = f.state.calls.find(x => x.sql.startsWith("SELECT id FROM conversations WHERE"));
+  assert.equal(tokenLookup.params[0], CONVERSATION_ID);
+  assert.equal(tokenLookup.params[1], "hotel-a");
+  assert.equal(tokenLookup.params[2], CONVERSATION_TOKEN_HASH);
+  assert.equal(tokenLookup.params.includes(CONVERSATION_TOKEN), false);
+  const insert = f.state.calls.find(x => x.sql.startsWith("INSERT INTO hotel_bookings"));
+  assert.equal(insert.params[1], CONVERSATION_ID);
+  assert.equal(insert.params.includes(CONVERSATION_TOKEN), false);
+  assert.equal(f.state.attributionEvents.length, 1);
+  assert.equal(f.state.auditEvents.length, 1);
+
+  const replay = await createBookingRecordFromQuote(f.db, "hotel-a", linkedRequest);
+  assert.equal(replay.created, false);
+  assert.equal(replay.conversationLinked, true);
+  assert.equal(f.state.attributionEvents.length, 1, "an idempotent retry must not create another link event");
+});
+
+test("booking conversation linkage rejects missing, invalid and cross-tenant guest tokens", async () => {
+  const missing = fixture();
+  await assert.rejects(
+    () => createBookingRecordFromQuote(missing.db, "hotel-a", request({ conversationId: CONVERSATION_ID })),
+    error => error.code === "INVALID_BOOKING_CONVERSATION"
+  );
+  const wrong = fixture();
+  await assert.rejects(
+    () => createBookingRecordFromQuote(wrong.db, "hotel-a", request({ conversationId: CONVERSATION_ID, conversationToken: "D".repeat(43) })),
+    error => error.code === "BOOKING_CONVERSATION_NOT_FOUND"
+  );
+  const crossTenant = fixture();
+  await assert.rejects(
+    () => createBookingRecordFromQuote(crossTenant.db, "hotel-b", request({ conversationId: CONVERSATION_ID, conversationToken: CONVERSATION_TOKEN })),
+    error => error.code === "BOOKING_CONVERSATION_NOT_FOUND"
+  );
+  assert.equal(wrong.state.consumed, false);
+  assert.equal(crossTenant.state.consumed, false);
+});
+
+test("an idempotency key cannot be rebound to a different conversation", async () => {
+  const f = fixture();
+  await createBookingRecordFromQuote(f.db, "hotel-a", request());
+  await assert.rejects(
+    () => createBookingRecordFromQuote(f.db, "hotel-a", request({ conversationId: CONVERSATION_ID, conversationToken: CONVERSATION_TOKEN })),
+    error => error.code === "BOOKING_IDEMPOTENCY_COLLISION"
+  );
 });
 
 test("rejects reuse of an idempotency key for different guest or quote", async () => {

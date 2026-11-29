@@ -569,3 +569,40 @@ test("idempotency-key reconciliation lookup cannot run with booking:write alone"
   );
   assert.equal(lookupCalls, 0);
 });
+
+test("PMS registry never advertises capabilities whose adapter methods are missing", () => {
+  const registry = createPmsRegistry([{
+    id: "incompleteadapter",
+    name: "Incomplete production adapter",
+    mode: "production",
+    capabilities: {
+      availability: true,
+      booking: true,
+      bookingLookup: true,
+      bookingLookupByIdempotencyKey: true,
+      webhooks: true,
+    },
+    async validateCredentials(credentials) {
+      return { credentials, scopes: ["availability:read", "booking:write", "booking:read"] };
+    },
+    async testConnection() { return { ok: true }; },
+    // Deliberately omit every capability method.
+  }]);
+
+  assert.deepEqual(registry.list()[0].capabilities, {
+    availability: false,
+    booking: false,
+    bookingLookup: false,
+    bookingLookupByIdempotencyKey: false,
+    webhooks: false,
+  });
+  for (const [operation, args] of [
+    ["getAvailability", ["2027-02-10", "2027-02-11"]],
+    ["createBooking", [{ idempotencyKey: "booking_req_12345" }]],
+    ["getBookingStatus", [{ bookingId: "reservation-1" }]],
+    ["getBookingByIdempotencyKey", [{ idempotencyKey: "booking_req_12345" }]],
+    ["verifyWebhook", [{}]],
+  ]) {
+    assert.equal(typeof registry[operation], "function");
+  }
+});

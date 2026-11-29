@@ -4,7 +4,7 @@
 
 1. A hotel staff member records a guest's cancellation or modification request against a confirmed booking.
 2. Veyra stores the request in the hotel's tenant-scoped queue with the reason and any proposed stay or room changes.
-3. An owner or administrator can mark the request reviewed or rejected and add a staff note.
+3. An owner or administrator can mark the request reviewed or rejected. A rejection must include an explanatory staff note; an accepted review may include an optional note.
 4. The queue displays the decision timestamp, reviewer identifier and staff note so the hotel can see what was recorded.
 
 ## Important: a request is not a reservation change

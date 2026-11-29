@@ -35,18 +35,26 @@
   var quoteSelect=document.createElement("select");quoteSelect.hidden=true;quoteSelect.style.cssText="display:block;width:100%;padding:8px;margin:0 0 8px;border:1px solid #3a4c62;border-radius:7px;background:#07101a;color:white";
   var guestName=field("Full name","text"),guestPhone=field("Phone","tel"),guestEmail=field("Email (optional)","email");guestName.input.maxLength=120;guestPhone.input.maxLength=40;guestEmail.input.maxLength=254;guestEmail.input.required=false;
   var guestFields=document.createElement("div");guestFields.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:7px";guestFields.append(guestName.wrap,guestPhone.wrap,guestEmail.wrap);
+  var quoteReview=document.createElement("p");quoteReview.style.cssText="font-size:11px;line-height:1.45;color:#d7e5f3;margin:8px 0";quoteReview.hidden=true;
+  var acceptanceLabel=document.createElement("label");acceptanceLabel.style.cssText="display:flex;gap:8px;align-items:flex-start;font-size:11px;line-height:1.45;color:#d7e5f3;margin:8px 0";
+  var acceptance=document.createElement("input");acceptance.type="checkbox";acceptance.checked=false;acceptance.style.cssText="margin-top:2px;flex:0 0 auto";
+  var acceptanceText=document.createElement("span");acceptanceText.textContent="I have reviewed this room and price, and I want to send this booking request. I understand this is not a confirmed reservation and no payment is taken here.";
+  acceptanceLabel.append(acceptance,acceptanceText);
   var requestButton=document.createElement("button");requestButton.type="button";requestButton.textContent="Send booking request";requestButton.disabled=true;requestButton.style.cssText="margin:9px 0;padding:8px 11px;border:0;border-radius:8px;background:#c5def8;color:#081421;font-weight:700;opacity:.55";
   var bookingStatus=document.createElement("p");bookingStatus.setAttribute("aria-live","polite");bookingStatus.style.cssText="font-size:11px;line-height:1.45;color:#f0d7a5;margin:4px 0";
   var bookingFine=document.createElement("p");bookingFine.textContent="This sends a request to the hotel, not a confirmed reservation. Payment and final confirmation are not available in this widget. Your details are sent to the hotel booking service.";bookingFine.style.cssText="font-size:10px;line-height:1.4;color:#91a4b9;margin:6px 0";
-  booking.append(bookingTitle,dates,availabilityButton,quoteSelect,guestFields,requestButton,bookingStatus,bookingFine);
+  booking.append(bookingTitle,dates,availabilityButton,quoteSelect,quoteReview,guestFields,acceptanceLabel,requestButton,bookingStatus,bookingFine);
   var selectedQuote=null,requestKey=null;
   function newRequestKey(){return window.crypto&&window.crypto.randomUUID?window.crypto.randomUUID().replace(/-/g,""):"veyra_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,18);}
   function setBookingStatus(text){bookingStatus.textContent=text;}
-  function updateRequestButton(){var ok=!!selectedQuote&&guestName.input.value.trim().length>0&&guestPhone.input.value.trim().length>0;requestButton.disabled=!ok;requestButton.style.opacity=ok?"1":".55";}
+  function formatQuoteAmount(minor,currency){try{return new Intl.NumberFormat(undefined,{style:"currency",currency:currency}).format(Number(minor)/100);}catch(_){return currency+" "+(Number(minor)/100).toFixed(2);}}
+  function updateQuoteReview(){if(!selectedQuote){quoteReview.hidden=true;quoteReview.textContent="";return;}quoteReview.hidden=false;quoteReview.textContent=selectedQuote.roomTypeName+" · "+selectedQuote.checkIn+" to "+selectedQuote.checkOut+" · "+selectedQuote.guestCount+" guest(s) · Total "+formatQuoteAmount(selectedQuote.amountMinor,selectedQuote.currency)+". The 50% deposit would be "+formatQuoteAmount(Math.ceil(Number(selectedQuote.amountMinor)/2),selectedQuote.currency)+"; payment is not available in this widget."}
+  function updateRequestButton(){var ok=!!selectedQuote&&acceptance.checked&&guestName.input.value.trim().length>0&&guestPhone.input.value.trim().length>0;requestButton.disabled=!ok;requestButton.style.opacity=ok?"1":".55";updateQuoteReview();}
+  acceptance.addEventListener("change",updateRequestButton);
   [guestName.input,guestPhone.input,guestEmail.input].forEach(function(el){el.addEventListener("input",updateRequestButton);});
   bookingToggle.addEventListener("click",function(){booking.hidden=!booking.hidden;});
   availabilityButton.addEventListener("click",async function(){
-    selectedQuote=null;requestKey=null;quoteSelect.hidden=true;quoteSelect.replaceChildren();updateRequestButton();
+    selectedQuote=null;requestKey=null;acceptance.checked=false;quoteReview.hidden=true;quoteSelect.hidden=true;quoteSelect.replaceChildren();updateRequestButton();
     var start=checkIn.input.value,end=checkOut.input.value,count=Number(guestCount.input.value);
     if(!start||!end||end<=start||!Number.isInteger(count)||count<1||count>20){setBookingStatus("Enter valid dates and a guest count between 1 and 20.");return;}
     availabilityButton.disabled=true;setBookingStatus("Checking the hotel's live availability…");
@@ -56,21 +64,21 @@
       if(!response.ok||data.availabilityStatus!=="checked")throw new Error(data.error||"Availability could not be verified. Please contact hotel staff.");
       if(!Array.isArray(data.quotes)||!data.quotes.length)throw new Error("No bookable room quotes were returned. Please contact hotel staff.");
       data.quotes.forEach(function(q){var option=document.createElement("option");option.value=q.quoteId;var amount;try{amount=new Intl.NumberFormat(undefined,{style:"currency",currency:q.currency}).format(Number(q.amountMinor)/100);}catch(_){amount=q.currency+" "+(Number(q.amountMinor)/100).toFixed(2);}option.textContent=q.roomTypeName+" — "+amount+" total";quoteSelect.appendChild(option);});
-      selectedQuote=data.quotes[0];quoteSelect.hidden=false;quoteSelect.onchange=function(){selectedQuote=data.quotes.find(function(q){return q.quoteId===quoteSelect.value;})||null;requestKey=null;updateRequestButton();};
+      selectedQuote=data.quotes[0];acceptance.checked=false;quoteSelect.hidden=false;quoteSelect.onchange=function(){selectedQuote=data.quotes.find(function(q){return q.quoteId===quoteSelect.value;})||null;requestKey=null;acceptance.checked=false;updateRequestButton();};
       setBookingStatus("Availability checked. Select a room and enter your contact details to send a request. Quotes expire shortly.");
       updateRequestButton();
     }catch(err){setBookingStatus(err.message);}
     finally{availabilityButton.disabled=false;}
   });
   requestButton.addEventListener("click",async function(){
-    if(!selectedQuote)return;requestKey=requestKey||newRequestKey();requestButton.disabled=true;setBookingStatus("Sending your request…");
+    if(!selectedQuote||!acceptance.checked||!guestName.input.value.trim()||!guestPhone.input.value.trim())return;requestKey=requestKey||newRequestKey();requestButton.disabled=true;setBookingStatus("Sending your request…");
     try{
       var response=await fetch(api+"/api/public/"+encodeURIComponent(slug)+"/booking-requests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({quoteId:selectedQuote.quoteId,idempotencyKey:requestKey,guest:{name:guestName.input.value.trim(),phone:guestPhone.input.value.trim(),email:guestEmail.input.value.trim()||undefined}})});
       var data=await response.json();if(!response.ok)throw new Error(data.error||"The hotel could not accept this request. Please check availability again.");
       requestKey=null;
       setBookingStatus("Request saved. Reference: "+data.bookingId+". This is not a confirmed reservation; the hotel must arrange payment and confirm the booking.");
       add("Your booking request has been sent to the hotel. It is not confirmed yet; the hotel team must arrange payment and send final confirmation.","assistant");
-      selectedQuote=null;quoteSelect.hidden=true;updateRequestButton();
+      selectedQuote=null;acceptance.checked=false;quoteSelect.hidden=true;updateRequestButton();
     }catch(err){setBookingStatus(err.message);updateRequestButton();}
   });
   var fine=document.createElement("div");fine.className="fine";fine.textContent="Please do not send payment details, passport numbers or sensitive personal information.";

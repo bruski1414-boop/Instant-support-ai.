@@ -39,14 +39,14 @@ function fixture(rooms) {
     inserted,
     async query(sql, params) {
       calls.push({ sql, params });
-      assert.match(sql, /organization_id=\$1 AND status='connected'/);
-      return { rowCount: 1, rows: [{ provider: "mews", encrypted_credentials: "ciphertext" }] };
+      assert.match(sql, /organization_id=\$1 AND status='connected' AND mode='production'/);
+      return { rowCount: 1, rows: [{ provider: "mews", mode: "production", encrypted_credentials: "ciphertext" }] };
     },
     async connect() { return client; },
   };
   return {
     db,
-    vault: { decrypt(value) { assert.equal(value, "ciphertext"); return { token: "tenant-secret" }; } },
+    vault: { configured: true, decrypt(value) { assert.equal(value, "ciphertext"); return { token: "tenant-secret" }; } },
     pmsRegistry: {
       async getAvailability(provider, dates, context) {
         assert.equal(provider, "mews");

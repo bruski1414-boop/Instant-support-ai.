@@ -65,26 +65,24 @@ function createBookingReconciliationService({
       : { idempotencyKey: booking.idempotency_key };
 
     let lookup;
+    if (hasReference && typeof pmsRegistry.getBookingStatus !== "function") {
+      fail("PMS_LOOKUP_CAPABILITY_UNAVAILABLE", "This PMS adapter cannot look up reservations by reference.", 409);
+    }
+    if (!hasReference && typeof pmsRegistry.getBookingByIdempotencyKey !== "function") {
+      fail("PMS_LOOKUP_CAPABILITY_UNAVAILABLE", "This PMS adapter cannot recover reservations by idempotency key.", 409);
+    }
     try {
-      if (hasReference) {
-        if (typeof pmsRegistry.getBookingStatus !== "function") {
-          fail("PMS_LOOKUP_CAPABILITY_UNAVAILABLE", "This PMS adapter cannot look up reservations by reference.", 409);
-        }
-        lookup = await pmsRegistry.getBookingStatus(
-          booking.pms_provider,
-          { bookingId: lookupKey.reservationReference },
-          { ...context, organizationId }
-        );
-      } else {
-        if (typeof pmsRegistry.getBookingByIdempotencyKey !== "function") {
-          fail("PMS_LOOKUP_CAPABILITY_UNAVAILABLE", "This PMS adapter cannot recover reservations by idempotency key.", 409);
-        }
-        lookup = await pmsRegistry.getBookingByIdempotencyKey(
-          booking.pms_provider,
-          { idempotencyKey: lookupKey.idempotencyKey },
-          { ...context, organizationId }
-        );
-      }
+      lookup = hasReference
+        ? await pmsRegistry.getBookingStatus(
+            booking.pms_provider,
+            { bookingId: lookupKey.reservationReference },
+            { ...context, organizationId }
+          )
+        : await pmsRegistry.getBookingByIdempotencyKey(
+            booking.pms_provider,
+            { idempotencyKey: lookupKey.idempotencyKey },
+            { ...context, organizationId }
+          );
     } catch {
       return {
         state: "booking_pending",

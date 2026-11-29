@@ -131,6 +131,8 @@ test("lists change requests using the hotel tenant boundary", async () => {
   const call = db.calls.find(x => x.sql.includes("FROM hotel_booking_change_requests"));
   assert.deepEqual(call.params, ["hotel-a"]);
   assert.match(call.sql, /r.organization_id=\$1/);
+  assert.match(call.sql, /r.reviewed_by/);
+  assert.match(call.sql, /r.reviewed_at/);
 });
 
 

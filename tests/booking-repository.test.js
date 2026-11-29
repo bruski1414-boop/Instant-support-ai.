@@ -427,6 +427,18 @@ test("reconciles a reference-free PMS attempt by its exact original key", async 
   assert.deepEqual(db.updates, ["booking_confirmed", "attempt_confirmed"]);
 });
 
+test("reconciles a crash-left started PMS attempt using read-only idempotency lookup", async () => {
+  const db = keyReconciliationDb({ attempt: { status: "started" } });
+  const result = await recordReconciledPmsOutcomeByIdempotencyKey(
+    db, "hotel-a", "booking-key-1", "hotelpms",
+    { idempotencyKey: "booking_req_12345", bookingId: "reservation-after-crash", status: "confirmed" }
+  );
+  assert.deepEqual(result, { state: "confirmed", duplicate: false, lookupStatus: "confirmed" });
+  assert.equal(db.booking.state, "confirmed");
+  assert.equal(db.booking.pms_booking_id, "reservation-after-crash");
+  assert.equal(db.attempt.status, "confirmed");
+});
+
 test("stores a recovered pending PMS reference without confirming the booking", async () => {
   const db = keyReconciliationDb();
   const result = await recordReconciledPmsOutcomeByIdempotencyKey(

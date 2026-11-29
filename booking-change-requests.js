@@ -111,7 +111,7 @@ async function reviewBookingChangeRequest(db, input = {}) {
 
 async function listBookingChangeRequests(db, organizationId) {
   const result = await db.query(
-    "SELECT r.id,r.booking_id,r.request_type,r.reason,r.proposed_check_in,r.proposed_check_out,r.proposed_room_type_id,r.status,r.staff_note,r.created_at,r.reviewed_at,b.guest_name,b.check_in,b.check_out,b.room_type_id,b.pms_provider,b.pms_booking_id FROM hotel_booking_change_requests r JOIN hotel_bookings b ON b.id=r.booking_id AND b.organization_id=r.organization_id WHERE r.organization_id=$1 ORDER BY CASE r.status WHEN 'pending_review' THEN 0 ELSE 1 END,r.created_at DESC LIMIT 200",
+    "SELECT r.id,r.booking_id,r.request_type,r.reason,r.proposed_check_in,r.proposed_check_out,r.proposed_room_type_id,r.status,r.staff_note,r.created_by,r.reviewed_by,r.created_at,r.reviewed_at,b.guest_name,b.check_in,b.check_out,b.room_type_id,b.pms_provider,b.pms_booking_id FROM hotel_booking_change_requests r JOIN hotel_bookings b ON b.id=r.booking_id AND b.organization_id=r.organization_id WHERE r.organization_id=$1 ORDER BY CASE r.status WHEN 'pending_review' THEN 0 ELSE 1 END,r.created_at DESC LIMIT 200",
     [organizationId]
   );
   return result.rows;

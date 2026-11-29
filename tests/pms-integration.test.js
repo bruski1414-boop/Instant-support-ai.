@@ -570,7 +570,7 @@ test("idempotency-key reconciliation lookup cannot run with booking:write alone"
   assert.equal(lookupCalls, 0);
 });
 
-test("PMS registry never advertises capabilities whose adapter methods are missing", () => {
+test("PMS registry never advertises capabilities whose adapter methods are missing", async () => {
   const registry = createPmsRegistry([{
     id: "incompleteadapter",
     name: "Incomplete production adapter",

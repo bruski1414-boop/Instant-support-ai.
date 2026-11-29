@@ -382,6 +382,50 @@ try {
   const bookingAId = await seedBooking(orgA, "A", "awaiting_payment");
   const bookingBId = await seedBooking(orgB, "B", "booking_pending");
   const bookingCId = await seedBooking(orgA, "C", "awaiting_payment");
+  const bookingChangeAId = await seedBooking(orgA, "CHANGE-A", "confirmed");
+  const bookingChangeBId = await seedBooking(orgB, "CHANGE-B", "confirmed");
+  const changeAResponse = await fetch(baseUrl + "/api/admin/bookings/" + bookingChangeAId + "/change-requests", {
+    method: "POST",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ requestType: "cancellation", reason: "Guest asked the front desk to cancel." }),
+  });
+  assert.equal(changeAResponse.status, 201, "tenant A staff can record a cancellation request");
+  const changeABody = await changeAResponse.json();
+  assert.equal(changeABody.request.status, "pending_review");
+  assert.match(changeABody.notice, /reservation remains unchanged/);
+  const changeBResponse = await fetch(baseUrl + "/api/admin/bookings/" + bookingChangeBId + "/change-requests", {
+    method: "POST",
+    headers: { cookie: cookieB, "X-CSRF-Token": tenants[1].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ requestType: "modification", reason: "Guest asked to move dates.", proposedCheckIn: "2027-03-12", proposedCheckOut: "2027-03-15" }),
+  });
+  assert.equal(changeBResponse.status, 201, "tenant B staff can record a modification request");
+  const changeBBody = await changeBResponse.json();
+  const changeQueueA = await fetch(baseUrl + "/api/admin/booking-change-requests", { headers: { cookie: cookieA } });
+  const changeQueueABody = await changeQueueA.json();
+  assert.equal(changeQueueA.status, 200);
+  assert.ok(changeQueueABody.requests.some(row => row.id === changeABody.request.id));
+  assert.equal(changeQueueABody.requests.some(row => row.id === changeBBody.request.id), false,
+    "tenant A must not see tenant B cancellation or modification requests");
+  const crossTenantChangeReview = await fetch(baseUrl + "/api/admin/booking-change-requests/" + changeBBody.request.id + "/review", {
+    method: "POST",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ status: "rejected", staffNote: "Cross-tenant attempt" }),
+  });
+  assert.equal(crossTenantChangeReview.status, 404, "tenant A cannot review tenant B's change request");
+  const reviewAResponse = await fetch(baseUrl + "/api/admin/booking-change-requests/" + changeABody.request.id + "/review", {
+    method: "POST",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ status: "reviewed", staffNote: "Reviewed against hotel policy." }),
+  });
+  assert.equal(reviewAResponse.status, 200, "tenant A owner can record a review decision");
+  const reviewedChangeA = await pool.query(
+    "SELECT r.status,r.reviewed_by,b.state FROM hotel_booking_change_requests r JOIN hotel_bookings b ON b.id=r.booking_id AND b.organization_id=r.organization_id WHERE r.id=$1 AND r.organization_id=$2",
+    [changeABody.request.id, orgA],
+  );
+  assert.equal(reviewedChangeA.rows[0].status, "reviewed");
+  assert.equal(reviewedChangeA.rows[0].state, "confirmed",
+    "reviewing a cancellation request must not cancel the actual reservation");
+
 
   // The PostgreSQL notification outbox must deduplicate booking requests and
   // process only the requesting hotel's queue when a tenant scope is supplied.

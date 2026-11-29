@@ -570,7 +570,7 @@ async function loadBookingChangeRequests(){
  $("bookingChangeRows").innerHTML=rows||'<tr><td colspan="7" class="empty">No cancellation or modification requests.</td></tr>';
 }
 async function loadHotelBookings(){
- await loadBookingNotificationHealth();
+  await Promise.all([loadBookingNotificationHealth(),loadBookingChangeRequests()]);
  const filter=$("bookingStateFilter").value;
  const query="?limit=50&offset="+bookingOffset+(filter?"&state="+encodeURIComponent(filter):"");
  const d=await api("/api/admin/bookings"+query);
@@ -600,7 +600,8 @@ async function loadHotelBookings(){
   const pms=b.pms_booking_id?'<strong>'+safe(b.pms_provider||"PMS")+'</strong><div class="muted" style="font-size:12px">Ref: '+safe(b.pms_booking_id)+'</div>': b.state==="booking_pending"?'<strong>Manual PMS investigation required</strong><div class="muted" style="font-size:12px">No reservation reference was returned. Contact the hotel system provider or hotel operations team; do not submit another reservation.</div>':'<span class="muted">No confirmed PMS reference</span>';
   const reconcile=["owner","admin","staff"].includes(currentRole)&&b.state==="booking_pending"&&b.pms_provider&&b.pms_booking_id?'<div style="margin-top:7px"><button class="btn" data-action="reconcile-pms" data-id="'+safe(b.id)+'">Check PMS status</button></div>':"";
   const reconcileByKey=["owner","admin","staff"].includes(currentRole)&&b.state==="booking_pending"&&b.pms_provider&&b.pms_booking_id===null&&b.pms_idempotency_lookup_available===true?'<div style="margin-top:7px"><button class="btn" data-action="reconcile-pms-by-key" data-id="'+safe(b.id)+'">Check original request key</button></div>':"";
-  return '<tr><td>'+guest+'</td><td>'+stay+'</td><td>'+room+'</td><td>'+amounts+'</td><td>'+status+'</td><td>'+acceptance+'</td><td>'+deposit+'</td><td>'+pms+(b.last_error_code?'<div class="muted" style="font-size:12px">Issue: '+safe(b.last_error_code)+'</div>':'')+reconcile+reconcileByKey+'</td><td>'+date(b.created_at)+'</td></tr>';
+   const changeActions=["owner","admin","staff"].includes(currentRole)&&b.state==="confirmed"?'<div style="margin-top:7px"><button class="btn" data-change-request="cancellation" data-id="'+safe(b.id)+'">Log cancellation request</button> <button class="btn" data-change-request="modification" data-id="'+safe(b.id)+'">Log modification request</button></div>':"";
+  return '<tr><td>'+guest+'</td><td>'+stay+'</td><td>'+room+'</td><td>'+amounts+'</td><td>'+status+'</td><td>'+acceptance+'</td><td>'+deposit+'</td><td>'+pms+(b.last_error_code?'<div class="muted" style="font-size:12px">Issue: '+safe(b.last_error_code)+'</div>':'')+reconcile+reconcileByKey+changeActions+'</td><td>'+date(b.created_at)+'</td></tr>';
  }).join("");
  $("bookingRows").innerHTML=rows||'<tr><td colspan="9" class="empty">No booking records match this filter.</td></tr>';
 }
@@ -655,6 +656,26 @@ $("loginForm").addEventListener("submit",async e=>{e.preventDefault();try{const 
 $("logout").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch{}csrfToken="";$("app").classList.add("hidden");$("login").classList.remove("hidden");$("password").value="";});
 $("refresh").addEventListener("click",()=>loadPanel(activePanel));
 $("bookingRows").addEventListener("click",async e=>{
+  const change=e.target.closest("button[data-change-request]");
+  if(change){
+   const requestType=change.dataset.changeRequest;
+   const reason=prompt(requestType==="cancellation"?"Enter the guest cancellation request reason:":"Enter the guest modification request reason:");
+   if(reason===null)return;
+   const payload={requestType,reason};
+   if(requestType==="modification"){
+    const dates=prompt("Optional dates as YYYY-MM-DD,YYYY-MM-DD (blank if only changing room type):");
+    if(dates===null)return;
+    if(dates.trim()){const pair=dates.split(",").map(x=>x.trim());if(pair.length!==2){notice("Enter dates as YYYY-MM-DD,YYYY-MM-DD.","error");return;}payload.proposedCheckIn=pair[0];payload.proposedCheckOut=pair[1];}
+    const room=prompt("Optional proposed room type ID (blank if unchanged):");
+    if(room===null)return;
+    if(room.trim())payload.proposedRoomTypeId=room.trim();
+    if(!payload.proposedCheckIn&&!payload.proposedRoomTypeId){notice("Enter proposed dates or a room type change.","error");return;}
+   }
+   change.disabled=true;
+   try{const result=await api("/api/admin/bookings/"+encodeURIComponent(change.dataset.id)+"/change-requests",{method:"POST",body:JSON.stringify(payload)});showToast(result.notice||"Request recorded for hotel review.");await loadBookingChangeRequests();}
+   catch(err){notice(err.message,"error");change.disabled=false;}
+   return;
+  }
  const b=e.target.closest('button[data-action]');
  if(!b)return;
  const byKey=b.dataset.action==="reconcile-pms-by-key";

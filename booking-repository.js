@@ -466,7 +466,7 @@ async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bo
       );
       if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before its PMS reference could be stored.", 409);
       const updatedAttempt = await client.query(
-        "UPDATE hotel_pms_booking_attempts SET pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status IN ('started','pending') AND pms_booking_id IS NULL",
+        "UPDATE hotel_pms_booking_attempts SET status='pending',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status IN ('started','pending') AND pms_booking_id IS NULL",
         [organizationId, bookingId, reference, provider]
       );
       if (!updatedAttempt.rowCount) fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The PMS attempt changed before its reference could be stored.", 409);

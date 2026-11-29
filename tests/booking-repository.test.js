@@ -397,8 +397,9 @@ function keyReconciliationDb(overrides = {}) {
         booking.last_error_code = "pms_lookup_pending_by_key";
         return { rowCount: 1, rows: [] };
       }
-      if (sql.startsWith("UPDATE hotel_pms_booking_attempts SET pms_booking_id=")) {
+      if (sql.startsWith("UPDATE hotel_pms_booking_attempts SET status='pending',pms_booking_id=")) {
         updates.push("attempt_reference_stored");
+        attempt.status = "pending";
         attempt.pms_booking_id = params[2];
         return { rowCount: 1, rows: [] };
       }
@@ -449,6 +450,7 @@ test("stores a recovered pending PMS reference without confirming the booking", 
   assert.equal(db.booking.state, "booking_pending");
   assert.equal(db.booking.pms_booking_id, "reservation-key-2");
   assert.equal(db.attempt.pms_booking_id, "reservation-key-2");
+  assert.equal(db.attempt.status, "pending");
   assert.deepEqual(db.updates, ["booking_reference_stored", "attempt_reference_stored"]);
 });
 

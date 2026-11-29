@@ -26,7 +26,8 @@ function createBookingReconciliationService({
   persistByIdempotencyKey = recordReconciledPmsOutcomeByIdempotencyKey,
 }) {
   if (!db || typeof db.query !== "function" ||
-      !pmsRegistry || typeof pmsRegistry.getBookingStatus !== "function" ||\n      typeof pmsRegistry.getBookingByIdempotencyKey !== "function") {
+      !pmsRegistry || typeof pmsRegistry.getBookingStatus !== "function" ||
+      typeof pmsRegistry.getBookingByIdempotencyKey !== "function") {
     fail("BOOKING_RECONCILIATION_NOT_CONFIGURED",
       "Read-only PMS reconciliation is not configured.", 503);
   }
@@ -65,11 +66,9 @@ function createBookingReconciliationService({
 
     let lookup;
     try {
-      lookup = await pmsRegistry.lookupBooking(
-        booking.pms_provider,
-        lookupKey,
-        { ...context, organizationId }
-      );
+      lookup = hasReference
+        ? await pmsRegistry.getBookingStatus(booking.pms_provider, { bookingId: lookupKey.reservationReference }, { ...context, organizationId })
+        : await pmsRegistry.getBookingByIdempotencyKey(booking.pms_provider, { idempotencyKey: lookupKey.idempotencyKey }, { ...context, organizationId });
     } catch {
       return {
         state: "booking_pending",

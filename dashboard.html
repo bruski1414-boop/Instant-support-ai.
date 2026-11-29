@@ -343,6 +343,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
    <div class="card"><div class="metriclabel">PMS-CONFIRMED RESERVATIONS</div><div class="metric" id="bookingAttributionConfirmed">—</div></div>
    <div class="card"><div class="metriclabel">CURRENTLY LINKED TO CHAT</div><div class="metric" id="bookingAttributionLinked">—</div></div>
    <div class="card"><div class="metriclabel">DISTINCT LINKED CONVERSATIONS</div><div class="metric" id="bookingAttributionConversations">—</div></div>
+   <div class="card"><div class="metriclabel">CONFIRMED WITHOUT CURRENT CHAT LINK</div><div class="metric" id="bookingAttributionNoLink">—</div></div>
    <div class="card"><div class="metriclabel">UNLINKED AFTER CONVERSATION DELETION</div><div class="metric" id="bookingAttributionUnlinked">—</div></div>
   </div>
   <div class="card" id="bookingAttributionQuoteTotals" style="margin:12px 0"><div class="empty">Loading booking attribution…</div></div>
@@ -504,6 +505,7 @@ async function loadBookingAttributionReport(){
   $("bookingAttributionConfirmed").textContent=String(metrics.providerConfirmedReservations??"—");
   $("bookingAttributionLinked").textContent=String(metrics.conversationLinkedConfirmedReservations??"—");
   $("bookingAttributionConversations").textContent=String(metrics.distinctLinkedConversations??"—");
+  $("bookingAttributionNoLink").textContent=String(metrics.confirmedReservationsWithoutCurrentConversationLink??"—");
   $("bookingAttributionUnlinked").textContent=String(metrics.retainedUnlinkedAfterConversationDeletion??"—");
   const renderTotals=(title,rows)=>'<div style="padding:8px 0"><strong>'+safe(title)+'</strong>'+(rows.length?rows.map(row=>'<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0"><span>'+safe(row.currency)+' · '+safe(row.reservationCount)+' reservations</span><strong>'+safe(formatMinorExact(row.acceptedQuoteTotalMinor,row.currency))+'</strong></div>').join(""):'<div class="empty">No qualifying reservations in this reporting window.</div>')+'</div>';
   const totals=report.acceptedQuoteTotals||{};
@@ -515,6 +517,7 @@ async function loadBookingAttributionReport(){
   $("bookingAttributionConfirmed").textContent="—";
   $("bookingAttributionLinked").textContent="—";
   $("bookingAttributionConversations").textContent="—";
+  $("bookingAttributionNoLink").textContent="—";
   $("bookingAttributionUnlinked").textContent="—";
   $("bookingAttributionQuoteTotals").textContent="Booking attribution report unavailable.";
   $("bookingAttributionStatus").textContent=error.message||"Booking attribution report unavailable.";

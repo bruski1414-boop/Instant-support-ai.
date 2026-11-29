@@ -44,7 +44,7 @@
   var bookingStatus=document.createElement("p");bookingStatus.setAttribute("aria-live","polite");bookingStatus.style.cssText="font-size:11px;line-height:1.45;color:#f0d7a5;margin:4px 0";
   var bookingFine=document.createElement("p");bookingFine.textContent="This sends a request to the hotel, not a confirmed reservation. Payment and final confirmation are not available in this widget. Your details are sent to the hotel booking service.";bookingFine.style.cssText="font-size:10px;line-height:1.4;color:#91a4b9;margin:6px 0";
   booking.append(bookingTitle,dates,availabilityButton,quoteSelect,quoteReview,guestFields,acceptanceLabel,requestButton,bookingStatus,bookingFine);
-  var selectedQuote=null,requestKey=null;
+  var selectedQuote=null,requestKey=null,availabilityRequestId=0;
   function newRequestKey(){return window.crypto&&window.crypto.randomUUID?window.crypto.randomUUID().replace(/-/g,""):"veyra_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,18);}
   function setBookingStatus(text){bookingStatus.textContent=text;}
   function formatQuoteAmount(minor,currency){try{return new Intl.NumberFormat(undefined,{style:"currency",currency:currency}).format(Number(minor)/100);}catch(_){return currency+" "+(Number(minor)/100).toFixed(2);}}
@@ -52,8 +52,11 @@
   function updateRequestButton(){var ok=!!selectedQuote&&acceptance.checked&&guestName.input.value.trim().length>0&&guestPhone.input.value.trim().length>0;requestButton.disabled=!ok;requestButton.style.opacity=ok?"1":".55";updateQuoteReview();}
   acceptance.addEventListener("change",updateRequestButton);
   [guestName.input,guestPhone.input,guestEmail.input].forEach(function(el){el.addEventListener("input",updateRequestButton);});
+  function invalidateQuoteForSearchChange(){availabilityRequestId++;if(!selectedQuote&&quoteSelect.hidden)return;selectedQuote=null;requestKey=null;acceptance.checked=false;quoteSelect.hidden=true;quoteSelect.replaceChildren();updateRequestButton();setBookingStatus("Your stay details changed. Check availability again before sending a request.");}
+  [checkIn.input,checkOut.input,guestCount.input].forEach(function(el){["input","change"].forEach(function(eventName){el.addEventListener(eventName,invalidateQuoteForSearchChange);});});
   bookingToggle.addEventListener("click",function(){booking.hidden=!booking.hidden;});
   availabilityButton.addEventListener("click",async function(){
+    var requestId=++availabilityRequestId;
     selectedQuote=null;requestKey=null;acceptance.checked=false;quoteReview.hidden=true;quoteSelect.hidden=true;quoteSelect.replaceChildren();updateRequestButton();
     var start=checkIn.input.value,end=checkOut.input.value,count=Number(guestCount.input.value);
     if(!start||!end||end<=start||!Number.isInteger(count)||count<1||count>20){setBookingStatus("Enter valid dates and a guest count between 1 and 20.");return;}
@@ -61,14 +64,15 @@
     try{
       var url=api+"/api/public/"+encodeURIComponent(slug)+"/availability?"+new URLSearchParams({checkIn:start,checkOut:end,guestCount:String(count)}).toString();
       var response=await fetch(url,{method:"GET"});var data=await response.json();
+      if(requestId!==availabilityRequestId)throw new Error("Your stay details changed. Check availability again.");
       if(!response.ok||data.availabilityStatus!=="checked")throw new Error(data.error||"Availability could not be verified. Please contact hotel staff.");
       if(!Array.isArray(data.quotes)||!data.quotes.length)throw new Error("No bookable room quotes were returned. Please contact hotel staff.");
       data.quotes.forEach(function(q){var option=document.createElement("option");option.value=q.quoteId;var amount;try{amount=new Intl.NumberFormat(undefined,{style:"currency",currency:q.currency}).format(Number(q.amountMinor)/100);}catch(_){amount=q.currency+" "+(Number(q.amountMinor)/100).toFixed(2);}option.textContent=q.roomTypeName+" — "+amount+" total";quoteSelect.appendChild(option);});
       selectedQuote=data.quotes[0];acceptance.checked=false;quoteSelect.hidden=false;quoteSelect.onchange=function(){selectedQuote=data.quotes.find(function(q){return q.quoteId===quoteSelect.value;})||null;requestKey=null;acceptance.checked=false;updateRequestButton();};
       setBookingStatus("Availability checked. Select a room and enter your contact details to send a request. Quotes expire shortly.");
       updateRequestButton();
-    }catch(err){setBookingStatus(err.message);}
-    finally{availabilityButton.disabled=false;}
+    }catch(err){if(requestId===availabilityRequestId)setBookingStatus(err.message);}
+    finally{if(requestId===availabilityRequestId)availabilityButton.disabled=false;}
   });
   requestButton.addEventListener("click",async function(){
     if(!selectedQuote||!acceptance.checked||!guestName.input.value.trim()||!guestPhone.input.value.trim())return;requestKey=requestKey||newRequestKey();requestButton.disabled=true;setBookingStatus("Sending your request…");

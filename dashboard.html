@@ -164,7 +164,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
    <div class="grid">
     <div class="card"><div class="metriclabel">GUEST ENQUIRIES</div><div class="metric" id="performanceEnquiries">—</div></div>
     <div class="card"><div class="metriclabel">OFFER ENQUIRIES MARKED CONVERTED</div><div class="metric" id="performanceConversions">—</div></div>
-    <div class="card"><div class="metriclabel">CONVERSION RATE</div><div class="metric" id="performanceRate">—</div></div>
+    <div class="card"><div class="metriclabel">ENQUIRY-TO-MARKED-CONVERTED RATE</div><div class="metric" id="performanceRate">—</div></div>
    </div>
    <div class="sectionrow"><h2>Staff-entered offer sale amounts by currency</h2><span class="muted">All-time recorded offer outcomes</span></div>
    <div class="card" id="performanceRevenue"><div class="empty">Loading recorded sales…</div></div>
@@ -332,7 +332,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
   <div class="grid">
    <div class="card"><div class="metriclabel">Total guest enquiries</div><div class="metric" id="revenueEnquiries">—</div></div>
    <div class="card"><div class="metriclabel">Confirmed sales</div><div class="metric" id="revenueConversions">—</div></div>
-   <div class="card"><div class="metriclabel">Conversion rate</div><div class="metric" id="revenueConversionRate">—</div></div>
+   <div class="card"><div class="metriclabel">Offer enquiry-to-marked-converted rate</div><div class="metric" id="revenueConversionRate">—</div></div>
    <div class="card"><div class="metriclabel">Staff-entered sale amount</div><div class="metric" id="revenueTotal">—</div></div>
   </div>
   <p class="muted" style="font-size:12px">Offer amounts are entered by hotel staff and are not independently payment-verified. Enquiries are recorded when a guest asks about an offer category and a matching verified offer exists. Recommendations and enquiries are not counted as completed sales.</p>
@@ -347,6 +347,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
   </div>
   <div class="card" id="bookingAttributionQuoteTotals" style="margin:12px 0"><div class="empty">Loading booking attribution…</div></div>
   <div id="bookingAttributionWindow" class="muted" style="font-size:11px"></div>
+  <p class="muted" style="font-size:12px">Accepted quote totals are not payment revenue, settled revenue or profit. Payment settlement, refunds and chargebacks are not reconciled. Influenced conversations are not measured; staff time saved is not calculated.</p>
   <p id="bookingAttributionStatus" class="muted" style="font-size:12px">Payment revenue is not available until a payment-provider adapter and refund/chargeback reconciliation are implemented.</p>
   <div class="sectionrow"><h2>Offer enquiries awaiting review</h2><span class="muted">Staff can confirm or close an enquiry</span></div>
   <div id="attributionList" style="display:grid;gap:10px"></div>

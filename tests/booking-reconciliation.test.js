@@ -31,7 +31,7 @@ test("staff reconciliation uses the persisted PMS reference and confirms only af
       async getBookingStatus(provider, input, context) {
         const key = { reservationReference: input.bookingId };
         lookupArgs = { provider, key, context };
-        return { status: "confirmed" };
+        return { bookingId: "pms-ref-1", status: "confirmed" };
       },
     },
     async persistByReference(...args) {

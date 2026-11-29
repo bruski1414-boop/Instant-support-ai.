@@ -1,8 +1,31 @@
 "use strict";
 
 const { PmsIntegrationError } = require("./pms-integration");
-const { recordVerifiedDeposit } = require("./booking-repository");
 const { loadPaymentConnectionByEndpointToken } = require("./payment-credential-vault");
+
+// The payment webhook boundary is present on main before the booking repository
+// feature is merged. Resolve its default persistence dependency only when used;
+// module import and injected unit-test adapters must not require that feature.
+function recordVerifiedDeposit(...args) {
+  let repository;
+  try {
+    repository = require("./booking-repository");
+  } catch {
+    throw new PmsIntegrationError(
+      "BOOKING_REPOSITORY_UNAVAILABLE",
+      "Booking persistence is not available.",
+      503
+    );
+  }
+  if (typeof repository.recordVerifiedDeposit !== "function") {
+    throw new PmsIntegrationError(
+      "BOOKING_REPOSITORY_UNAVAILABLE",
+      "Booking persistence is not available.",
+      503
+    );
+  }
+  return repository.recordVerifiedDeposit(...args);
+}
 
 /**
  * Connects a provider-specific signature verifier to durable booking state.
@@ -65,8 +88,8 @@ function createPaymentWebhookRequestHandler({ db, vault, providerVerifiers = {},
       });
       return { status: 200, body: { received: true, ...result } };
     } catch (error) {
-      const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 499
-        ? error.status : 400;
+      const status = error?.status === 503 ? 503 : (Number.isInteger(error?.status) && error.status >= 400 && error.status <= 499
+        ? error.status : 400);
       const safeCodes = new Set([
         "INVALID_PAYMENT_WEBHOOK_CONTEXT","INVALID_PAYMENT_WEBHOOK_TIMESTAMP",
         "STALE_PAYMENT_WEBHOOK","INVALID_PAYMENT_WEBHOOK_SIGNATURE",

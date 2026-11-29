@@ -261,6 +261,37 @@ test("returns a safe conflict code when a provider reuses an event ID with alter
   assert.equal(JSON.stringify(result.body).includes("internal collision detail"), false);
 });
 
+test("returns a safe conflict code when a payment reference is reused across bookings", async () => {
+  const handler = createPaymentWebhookRequestHandler({
+    db: { async query() {
+      return { rowCount: 1, rows: [{
+        organization_id: "tenant-a", provider: "testpay",
+        encrypted_webhook_secret: "ciphertext",
+      }] };
+    }},
+    vault: { configured: true, decrypt: () => "secret-long-enough-for-test" },
+    providerVerifiers: { testpay: () => ({
+      signatureVerified: true, eventId: "evt-payment-reference-reuse",
+      bookingId: "booking-second", paymentId: "pay-already-used",
+      amountMinor: 125000, currency: "THB", status: "succeeded",
+    }) },
+    async recordDeposit() {
+      throw Object.assign(new Error("private payment reference details"), {
+        status: 409, code: "PAYMENT_REFERENCE_REUSED",
+      });
+    },
+  });
+  const result = await handler({
+    endpointToken: "J".repeat(43), headers: {}, rawBody: Buffer.from("{}"),
+  });
+  assert.equal(result.status, 409);
+  assert.deepEqual(result.body, {
+    error: "Payment webhook was rejected.",
+    code: "PAYMENT_REFERENCE_REUSED",
+  });
+  assert.equal(JSON.stringify(result.body).includes("private payment reference"), false);
+});
+
 test("returns retryable failure when post-payment orchestration fails so provider delivery can recover", async () => {
   let orchestrationCalls = 0;
   const handler = createPaymentWebhookRequestHandler({

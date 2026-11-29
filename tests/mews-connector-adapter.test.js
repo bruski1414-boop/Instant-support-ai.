@@ -65,6 +65,70 @@ test("Mews demo adapter calls only the documented demo configuration endpoint", 
   });
 });
 
+
+test("Mews demo adapter reads a property-scoped service catalogue without enabling bookings", async () => {
+  const calls = [];
+  const adapter = createMewsDemoAdapter({
+    fetch: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      if (url.endsWith("/configuration/get")) return okResponse();
+      return {
+        status: 200,
+        async json() {
+          return {
+            Services: [{
+              Id: "accommodation-service",
+              EnterpriseId: "demo-property-1",
+              IsActive: true,
+              Data: { Discriminator: "Bookable" },
+              Names: [{ LanguageCode: "en-US", Value: "Accommodation" }],
+            }],
+            Cursor: "next-page",
+          };
+        },
+      };
+    },
+  });
+  const registry = createPmsRegistry([adapter]);
+  const result = await registry.getServiceCatalog("mews-demo", { credentials });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, "https://api.mews-demo.com/api/connector/v1/services/getAll");
+  assert.deepEqual(calls[1].body.EnterpriseIds, ["demo-property-1"]);
+  assert.deepEqual(calls[1].body.Limitation, { Count: 100 });
+  assert.equal(result.property.enterpriseId, "demo-property-1");
+  assert.deepEqual(result.services, [{
+    id: "accommodation-service",
+    enterpriseId: "demo-property-1",
+    active: true,
+    type: "Bookable",
+    names: [{ LanguageCode: "en-US", Value: "Accommodation" }],
+  }]);
+  assert.equal(result.nextCursor, "next-page");
+  assert.equal(registry.list()[0].capabilities.availability, false);
+  await assert.rejects(
+    () => registry.getAvailability("mews-demo", { checkIn: "2027-01-01", checkOut: "2027-01-02" }, { credentials }),
+    error => error.code === "CAPABILITY_UNAVAILABLE",
+  );
+});
+
+test("Mews demo service catalogue rejects malformed and cross-property service data", async () => {
+  const adapter = createMewsDemoAdapter({
+    fetch: async url => url.endsWith("/configuration/get")
+      ? okResponse()
+      : { status: 200, async json() { return { Services: [{
+          Id: "wrong-property-service",
+          EnterpriseId: "another-hotel",
+          IsActive: true,
+          Data: { Discriminator: "Bookable" },
+        }] }; } },
+  });
+  await assert.rejects(
+    () => adapter.getServiceCatalog({ credentials }),
+    error => error.code === "MEWS_INVALID_RESPONSE",
+  );
+});
+
 test("Mews demo adapter fails closed for invalid credentials and provider errors", async () => {
   const invalid = createMewsDemoAdapter({ fetch: async () => okResponse({ Id: "", Name: "" }) });
   await assert.rejects(() => invalid.validateCredentials(credentials), error => error.code === "MEWS_INVALID_RESPONSE");

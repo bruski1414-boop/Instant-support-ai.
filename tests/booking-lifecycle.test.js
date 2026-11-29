@@ -50,6 +50,11 @@ function lifecycleDb() {
           provider: attempt.provider, status: attempt.status,
         }] };
       }
+      if (sql.startsWith("SELECT id FROM hotel_bookings WHERE id=$1 AND organization_id=$2 AND state='booking_pending'")) {
+        const matches = booking.state === "booking_pending" &&
+          booking.pms_provider === params[2] && booking.pms_booking_id === null;
+        return { rowCount: matches ? 1 : 0, rows: [] };
+      }
       if (sql.startsWith("UPDATE hotel_bookings SET state='confirmed'")) {
         Object.assign(booking, {
           state: "confirmed", pms_provider: params[2], pms_booking_id: params[3], last_error_code: "",

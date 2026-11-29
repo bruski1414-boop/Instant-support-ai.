@@ -207,6 +207,7 @@ function createPmsRegistry(adapters = []) {
         webhooks: adapter.capabilities.webhooks === true && typeof adapter.verifyWebhook === "function",
       }),
       testConnection: adapter.testConnection,
+      getServiceCatalog: adapter.getServiceCatalog,
       getAvailability: adapter.getAvailability,
       createBooking: adapter.createBooking,
       verifyWebhook: adapter.verifyWebhook,

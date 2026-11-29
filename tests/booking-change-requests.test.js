@@ -148,6 +148,18 @@ test("owner/admin review decisions update only the change request, not the reser
   assert.equal(db.calls.some(x => x.sql === "COMMIT"), true);
 });
 
+test("requires an explanatory staff note when rejecting a request", async () => {
+  const db = makeDb();
+  await assert.rejects(
+    () => reviewBookingChangeRequest(db, {
+      organizationId: "hotel-a", requestId: "change-1", status: "rejected",
+      staffNote: "   ", reviewedBy: "admin-1",
+    }),
+    e => e.code === "INVALID_BOOKING_CHANGE_REVIEW"
+  );
+  assert.equal(db.calls.length, 0);
+});
+
 test("rejects a second decision for a request already reviewed", async () => {
   const db = makeDb({ changeRequest: { id: "change-1", status: "rejected" } });
   await assert.rejects(

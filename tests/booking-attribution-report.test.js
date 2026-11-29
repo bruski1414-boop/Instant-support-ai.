@@ -147,6 +147,16 @@ test("report fails closed on malformed database counts and quote totals", async 
     getBookingAttributionReport({ db: invalidCurrency.db, organizationId: "tenant-a" }),
     error => error.code === "INVALID_BOOKING_ATTRIBUTION_RESULT",
   );
+  const missingCount = databaseReturning({ ...baseRow, provider_confirmed_reservations: undefined });
+  await assert.rejects(
+    getBookingAttributionReport({ db: missingCount.db, organizationId: "tenant-a" }),
+    error => error.code === "INVALID_BOOKING_ATTRIBUTION_RESULT",
+  );
+  const missingTotals = databaseReturning({ ...baseRow, provider_confirmed_quote_totals: undefined });
+  await assert.rejects(
+    getBookingAttributionReport({ db: missingTotals.db, organizationId: "tenant-a" }),
+    error => error.code === "INVALID_BOOKING_ATTRIBUTION_RESULT",
+  );
 });
 
 test("server exposes booking attribution only to owner/admin using the authenticated tenant", () => {

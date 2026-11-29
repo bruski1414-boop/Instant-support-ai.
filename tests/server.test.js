@@ -561,9 +561,9 @@ test("PMS reconciliation endpoint fails closed without a database", async () => 
   assert.equal(response.status, 503);
 });
 
-test("PMS reconciliation endpoint is owner/admin-only and uses hotel-scoped stored credentials", () => {
+test("PMS reconciliation endpoint allows hotel staff and uses hotel-scoped stored credentials", () => {
   const server = fs.readFileSync("server.js", "utf8");
-  assert.match(server, /reconcile-pms",requireDb,auth,role\("owner","admin"\)/);
+  assert.match(server, /reconcile-pms",requireDb,auth,role\("owner","admin","staff"\)/);
   assert.match(server, /pmsCredentialVault\.decrypt\(connection\.rows\[0\]\.encrypted_credentials\)/);
   assert.match(server, /includes\("booking:read"\)/);
   assert.match(server, /pmsRegistry\.getBookingStatus/);
@@ -587,14 +587,14 @@ test("PMS reconciliation reports committed booking outcome even if its follow-up
 });
 
 
-test("PMS idempotency-key recovery is owner/admin-only, tenant-scoped and lookup-only", () => {
+test("PMS idempotency-key recovery allows hotel staff, is tenant-scoped and lookup-only", () => {
   const server = fs.readFileSync("server.js", "utf8");
   const start = server.indexOf('app.post("/api/admin/bookings/:id/reconcile-pms-by-key"');
   const end = server.indexOf('app.get("/api/admin/bookings"', start);
   assert.ok(start >= 0 && end > start, "idempotency-key recovery route exists");
   const route = server.slice(start, end);
 
-  assert.match(route, /requireDb,auth,role\("owner","admin"\)/);
+  assert.match(route, /requireDb,auth,role\("owner","admin","staff"\)/);
   assert.match(route, /WHERE id=\$1 AND organization_id=\$2/);
   assert.match(route, /row\.pms_booking_id!==null/);
   assert.match(route, /row\.state!=="booking_pending"/);

@@ -264,7 +264,7 @@ test("live availability uses only the tenant's connected PMS and decrypted crede
   const db = {
     async query(sql, params) {
       calls.push({ sql, params });
-      return { rowCount: 1, rows: [{ provider: "mews", encrypted_credentials: "ciphertext" }] };
+      return { rowCount: 1, rows: [{ provider: "mews", mode: "production", encrypted_credentials: "ciphertext" }] };
     },
   };
   let registryArgs;
@@ -284,13 +284,35 @@ test("live availability uses only the tenant's connected PMS and decrypted crede
   });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].params, ["hotel-a"]);
-  assert.match(calls[0].sql, /organization_id=\$1 AND status='connected'/);
+  assert.match(calls[0].sql, /organization_id=\$1 AND status='connected' AND mode='production'/);
   assert.equal(registryArgs.provider, "mews");
   assert.deepEqual(registryArgs.dates, { checkIn: "2027-02-10", checkOut: "2027-02-12", guestCount: 3 });
   assert.deepEqual(registryArgs.context, { credentials: { accessToken: "secret" }, organizationId: "hotel-a" });
   assert.equal(result.status, "checked");
   assert.equal(result.rooms[0].availableUnits, 2);
   assert.ok(result.checkedAt);
+});
+
+test("sandbox PMS inventory is never shown as live guest availability", async () => {
+  let registryCalls = 0;
+  const result = await getHotelAvailability({
+    db: {
+      async query(sql, params) {
+        assert.deepEqual(params, ["hotel-a"]);
+        assert.match(sql, /mode='production'/);
+        return { rowCount: 0, rows: [] };
+      },
+    },
+    organizationId: "hotel-a",
+    checkIn: "2027-02-10",
+    checkOut: "2027-02-12",
+    vault: { decrypt() { throw new Error("sandbox credentials must not be decrypted"); } },
+    pmsRegistry: { async getAvailability() { registryCalls += 1; return [{ roomTypeId: "demo", roomTypeName: "Demo room", currency: "THB", amountMinor: 1, availableUnits: 1 }]; } },
+  });
+  assert.equal(result.status, "unknown");
+  assert.equal(result.reason, "pms_connection_missing");
+  assert.deepEqual(result.rooms, []);
+  assert.equal(registryCalls, 0);
 });
 
 test("missing PMS connection reports unknown rather than claiming sold out or available", async () => {
@@ -324,7 +346,7 @@ test("invalid date ranges are rejected before querying PMS connections", async (
 
 test("unavailable provider capability reports unknown instead of fake availability", async () => {
   const result = await getHotelAvailability({
-    db: { async query() { return { rowCount: 1, rows: [{ provider: "sandbox", encrypted_credentials: "ciphertext" }] }; } },
+    db: { async query() { return { rowCount: 1, rows: [{ provider: "sandbox", mode: "production", encrypted_credentials: "ciphertext" }] }; } },
     organizationId: "hotel-a",
     checkIn: "2027-02-10",
     checkOut: "2027-02-12",

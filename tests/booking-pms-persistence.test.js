@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { recordPmsOutcome, claimPmsBookingAttempt, recordReconciledPmsOutcome, recordReconciledPmsOutcomeByIdempotencyKey } = require("../booking-repository");
 
-function makeDb(initialState = "payment_verified") {
+function makeDb(initialState = "payment_verified", options = {}) {
   const row = { id: "booking-1", organization_id: "hotel-a", state: initialState, pms_provider: null, pms_booking_id: null };
   const attempt = { status: "started", pms_booking_id: null };
   const queries = [];
@@ -23,6 +23,7 @@ function makeDb(initialState = "payment_verified") {
         return { rowCount: row.pms_provider === params[2] && row.pms_booking_id === params[3] ? 1 : 0, rows: [] };
       }
       if (sql.startsWith("UPDATE hotel_bookings SET state='confirmed'")) {
+        if (options.bookingUpdateRows === 0) return { rowCount: 0, rows: [] };
         Object.assign(row, { state: "confirmed", pms_provider: params[2], pms_booking_id: params[3] });
         return { rowCount: 1, rows: [] };
       }
@@ -31,6 +32,7 @@ function makeDb(initialState = "payment_verified") {
         return { rowCount: 1, rows: [] };
       }
       if (sql.startsWith("UPDATE hotel_pms_booking_attempts SET status='confirmed'")) {
+        if (options.attemptUpdateRows === 0) return { rowCount: 0, rows: [] };
         Object.assign(attempt, { status: "confirmed", pms_booking_id: params[2] });
         return { rowCount: 1, rows: [] };
       }
@@ -232,6 +234,31 @@ test("reference-based reconciliation refuses to report confirmed when the attemp
       status: "confirmed", bookingId: "mews-res-987",
     }),
     error => error.code === "PMS_ATTEMPT_NOT_RECONCILABLE"
+  );
+  assert.ok(db.queries.some(entry => entry.sql === "ROLLBACK"));
+  assert.equal(db.queries.some(entry => entry.sql === "COMMIT"), false);
+});
+
+
+test("does not report direct PMS confirmation if the booking update affects no row", async () => {
+  const db = makeDb("payment_verified", { bookingUpdateRows: 0 });
+  await assert.rejects(
+    () => recordPmsOutcome(db, "hotel-a", "booking-1", "mews", {
+      state: "confirmed", pmsBookingId: "mews-res-987",
+    }),
+    error => error.code === "PMS_BOOKING_PERSISTENCE_FAILED"
+  );
+  assert.ok(db.queries.some(entry => entry.sql === "ROLLBACK"));
+  assert.equal(db.queries.some(entry => entry.sql === "COMMIT"), false);
+});
+
+test("does not report direct PMS confirmation if the attempt update affects no row", async () => {
+  const db = makeDb("payment_verified", { attemptUpdateRows: 0 });
+  await assert.rejects(
+    () => recordPmsOutcome(db, "hotel-a", "booking-1", "mews", {
+      state: "confirmed", pmsBookingId: "mews-res-987",
+    }),
+    error => error.code === "PMS_ATTEMPT_PERSISTENCE_FAILED"
   );
   assert.ok(db.queries.some(entry => entry.sql === "ROLLBACK"));
   assert.equal(db.queries.some(entry => entry.sql === "COMMIT"), false);

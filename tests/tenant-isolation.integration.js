@@ -1,14 +1,14 @@
-import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import pg from "pg";
-import knowledgeLoader from "../hotel-knowledge.js";
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
+const pg = require("pg");
+const knowledgeLoader = require("../hotel-knowledge.js");
 const { loadApprovedKnowledge } = knowledgeLoader;
-import pmsIntegration from "../pms-integration.js";
-import bookingRepository from "../booking-repository.js";
-import paymentWebhook from "../payment-webhook.js";
-import bookingService from "../booking-service.js";
-import bookingNotificationOutbox from "../booking-notification-outbox.js";
+const pmsIntegration = require("../pms-integration.js");
+const bookingRepository = require("../booking-repository.js");
+const paymentWebhook = require("../payment-webhook.js");
+const bookingService = require("../booking-service.js");
+const bookingNotificationOutbox = require("../booking-notification-outbox.js");
 const { recordWebhookEvent } = pmsIntegration;
 const { Pool } = pg;
 

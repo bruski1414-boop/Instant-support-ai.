@@ -277,24 +277,36 @@ async function recordPmsOutcome(db, organizationId, bookingId, provider, outcome
       fail("PMS_ATTEMPT_NOT_ACTIVE", "The matching PMS submission attempt is not active.", 409);
     }
     if (outcome.state === "confirmed") {
-      await client.query(
+      const updatedBooking = await client.query(
         "UPDATE hotel_bookings SET state='confirmed',pms_provider=$3,pms_booking_id=$4,last_error_code='',updated_at=now() WHERE id=$1 AND organization_id=$2",
         [bookingId, organizationId, provider, pmsBookingId]
       );
-      await client.query(
+      if (!updatedBooking.rowCount) {
+        fail("PMS_BOOKING_PERSISTENCE_FAILED", "The PMS-confirmed booking could not be persisted.", 409);
+      }
+      const updatedAttempt = await client.query(
         "UPDATE hotel_pms_booking_attempts SET status='confirmed',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4",
         [organizationId, bookingId, pmsBookingId, provider]
       );
+      if (!updatedAttempt.rowCount) {
+        fail("PMS_ATTEMPT_PERSISTENCE_FAILED", "The PMS attempt confirmation could not be persisted.", 409);
+      }
       return { state: "confirmed", duplicate: false };
     }
-    await client.query(
+    const updatedBooking = await client.query(
       "UPDATE hotel_bookings SET state='booking_pending',pms_provider=$3,pms_booking_id=$4,last_error_code=$5,updated_at=now() WHERE id=$1 AND organization_id=$2",
       [bookingId, organizationId, provider, pmsBookingId || null, errorCode || "pms_pending"]
     );
-    await client.query(
+    if (!updatedBooking.rowCount) {
+      fail("PMS_BOOKING_PERSISTENCE_FAILED", "The pending PMS booking outcome could not be persisted.", 409);
+    }
+    const updatedAttempt = await client.query(
       "UPDATE hotel_pms_booking_attempts SET status='pending',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4",
       [organizationId, bookingId, pmsBookingId || null, provider]
     );
+    if (!updatedAttempt.rowCount) {
+      fail("PMS_ATTEMPT_PERSISTENCE_FAILED", "The pending PMS attempt could not be persisted.", 409);
+    }
     return { state: "booking_pending", duplicate: false };
   });
 }

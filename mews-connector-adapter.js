@@ -36,17 +36,18 @@ function createMewsDemoAdapter(options = {}) {
     throw new MewsConnectorError("INVALID_ADAPTER_CONFIG", "Mews demo adapter configuration is invalid.", 400);
   }
 
-  async function getConfiguration(credentials) {
+  async function postConnector(path, credentials, extra = {}) {
     const normalized = normalizeCredentials(credentials);
     let response;
     try {
-      response = await request(baseUrl + CONFIGURATION_PATH, {
+      response = await request(baseUrl + path, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({
           ClientToken: normalized.clientToken,
           AccessToken: normalized.accessToken,
           Client: normalized.client,
+          ...extra,
         }),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -59,21 +60,53 @@ function createMewsDemoAdapter(options = {}) {
       const code = status === 429 ? "MEWS_RATE_LIMITED" : "MEWS_REQUEST_FAILED";
       throw new MewsConnectorError(code, status === 429
         ? "Mews demo rate limit reached. Wait before retrying."
-        : "Mews demo rejected the connection check.", status === 429 ? 429 : 502);
+        : "Mews demo rejected the request.", status === 429 ? 429 : 502);
     }
-
-    let payload;
     try {
-      payload = await response.json();
+      return await response.json();
     } catch {
       throw new MewsConnectorError("MEWS_INVALID_RESPONSE", "Mews demo returned an unreadable response.", 502);
     }
+  }
+
+  async function getConfiguration(credentials) {
+    const payload = await postConnector(CONFIGURATION_PATH, credentials);
     const enterprise = payload && payload.Enterprise;
     if (!enterprise || typeof enterprise.Id !== "string" || !enterprise.Id ||
         typeof enterprise.Name !== "string" || !enterprise.Name) {
       throw new MewsConnectorError("MEWS_INVALID_RESPONSE", "Mews demo returned incomplete property configuration.", 502);
     }
     return { enterpriseId: enterprise.Id, enterpriseName: enterprise.Name };
+  }
+
+  async function getServiceCatalog(credentials) {
+    const property = await getConfiguration(credentials);
+    const payload = await postConnector("/api/connector/v1/services/getAll", credentials, {
+      EnterpriseIds: [property.enterpriseId],
+      Limitation: { Count: 100 },
+    });
+    if (!payload || !Array.isArray(payload.Services) || payload.Services.length > 100) {
+      throw new MewsConnectorError("MEWS_INVALID_RESPONSE", "Mews demo returned an invalid service catalogue.", 502);
+    }
+    const services = payload.Services.map(service => {
+      if (!service || typeof service.Id !== "string" || !service.Id ||
+          service.EnterpriseId !== property.enterpriseId || typeof service.IsActive !== "boolean" ||
+          !service.Data || !["Bookable", "Additional"].includes(service.Data.Discriminator)) {
+        throw new MewsConnectorError("MEWS_INVALID_RESPONSE", "Mews demo returned incomplete service details.", 502);
+      }
+      return {
+        id: service.Id,
+        enterpriseId: service.EnterpriseId,
+        active: service.IsActive,
+        type: service.Data.Discriminator,
+        names: Array.isArray(service.Names) ? service.Names : [],
+      };
+    });
+    return {
+      property,
+      services,
+      nextCursor: typeof payload.Cursor === "string" && payload.Cursor ? payload.Cursor : null,
+    };
   }
 
   return Object.freeze({

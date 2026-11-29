@@ -185,6 +185,11 @@ async function getHotelAvailability({ db, vault, pmsRegistry, organizationId, ch
   if (!Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20) {
     throw new PmsIntegrationError("INVALID_GUEST_COUNT", "Guest count must be between 1 and 20.");
   }
+  // Without the encryption key, stored PMS credentials cannot be trusted or
+  // used. Report availability as unknown without querying or decrypting them.
+  if (vault.configured !== true) {
+    return { status: "unknown", reason: "pms_credentials_unavailable", checkedAt: null, rooms: [] };
+  }
   const connection = await db.query(
     "SELECT provider,mode,encrypted_credentials FROM pms_connections WHERE organization_id=$1 AND status='connected' AND mode='production' ORDER BY connected_at DESC LIMIT 1",
     [organizationId]

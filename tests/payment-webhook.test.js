@@ -46,6 +46,13 @@ test("rejects missing tenant or raw body before verification", async () => {
   assert.equal(verified, 0);
 });
 
+test("default payment persistence fails closed when booking storage is unavailable", async () => {
+  await assert.rejects(
+    () => processPaymentWebhook({ ...request, db: {}, recordDeposit: undefined }),
+    error => ["BOOKING_REPOSITORY_UNAVAILABLE", "DATABASE_UNAVAILABLE"].includes(error.code) && error.status === 503
+  );
+});
+
 test("endpoint handler derives tenant and provider only from the opaque token mapping", async () => {
   let lookupArgs;
   let recordArgs;

@@ -9,6 +9,7 @@ const OTHER_QUOTE = "22222222-2222-4222-8222-222222222222";
 const request = (overrides = {}) => ({
   quoteId: QUOTE_ID,
   idempotencyKey: "guest_booking_12345",
+  quoteAccepted: true,
   guest: { name: "Alex Guest", phone: "+66812345678", email: "alex@example.test" },
   ...overrides,
 });
@@ -72,6 +73,13 @@ function fixture({ quote = {}, tenant = "hotel-a" } = {}) {
 }
 
 test("creates a booking from the saved quote and ignores client-supplied commercial fields", async () => {
+  const notAccepted = fixture();
+  await assert.rejects(
+    () => createBookingRecordFromQuote(notAccepted.db, "hotel-a", request({ quoteAccepted: false })),
+    error => error.code === "QUOTE_ACCEPTANCE_REQUIRED"
+  );
+  assert.equal(notAccepted.state.calls.some(x => x.sql.startsWith("INSERT INTO hotel_bookings")), false);
+
   const f = fixture();
   const result = await createBookingRecordFromQuote(f.db, "hotel-a", request({
     roomTypeId: "attacker-room",
@@ -95,6 +103,8 @@ test("creates a booking from the saved quote and ignores client-supplied commerc
   assert.equal(insert.params[9], 2);
   assert.equal(insert.params[10], "THB");
   assert.equal(insert.params[11], 250001);
+  assert.match(insert.sql, /quote_accepted_at,quote_acceptance_version/);
+  assert.match(insert.sql, /now\(\),'guest-quote-v1'/);
 });
 
 test("scopes quote lookup to the hotel and rejects a quote from another tenant", async () => {

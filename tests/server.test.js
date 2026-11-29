@@ -629,3 +629,9 @@ test("idempotency-key recovery is only offered when the booking has no stored PM
   assert.match(dashboard, /pms_booking_id===null/);
   assert.match(dashboard, /reconcile-pms-by-key/);
 });
+
+test("booking-enabled pilot readiness requires a production PMS recovery lookup capability", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  assert.match(server, /item\.capabilities\.bookingLookup\|\|item\.capabilities\.bookingLookupByIdempotencyKey/);
+  assert.match(server, /item\.capabilities\.availability&&item\.capabilities\.booking&&\(item\.capabilities\.bookingLookup\|\|item\.capabilities\.bookingLookupByIdempotencyKey\)&&item\.capabilities\.webhooks/);
+});

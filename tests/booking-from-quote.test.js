@@ -106,6 +106,14 @@ test("booking schema upgrades existing hotel booking tables with quote acceptanc
   assert.ok(BOOKING_SCHEMA.indexOf(acceptanceTimestamp) > BOOKING_SCHEMA.findIndex(statement => statement.startsWith("CREATE TABLE IF NOT EXISTS hotel_bookings")));
 });
 
+test("booking schema adds tenant-bound conversation links, immutable attribution history and provider confirmation time", () => {
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("ADD COLUMN IF NOT EXISTS conversation_id UUID")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("hotel_bookings_conversation_tenant_fk")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("booking_attribution_events")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("veyra_guard_booking_attribution_event")));
+  assert.ok(BOOKING_SCHEMA.some(statement => statement.includes("veyra_stamp_booking_confirmed_at")));
+});
+
 test("creates a booking from the saved quote and ignores client-supplied commercial fields", async () => {
   const notAccepted = fixture();
   await assert.rejects(

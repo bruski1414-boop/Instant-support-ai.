@@ -20,7 +20,7 @@ test("hotel dashboard inline script parses without executing browser code", () =
   assert.match(applicationScript, /const endpoint=byKey\?"reconcile-pms-by-key":"reconcile-pms"/);
   assert.match(applicationScript, /encodeURIComponent\(b\.dataset\.id\)\+"\/"\+endpoint/);
   assert.match(applicationScript, /data-action="reconcile-pms-by-key"/);
-  assert.match(applicationScript, /includes\(currentRole\)/);
+  assert.match(applicationScript, /\["owner","admin","staff"\]\.includes\(currentRole\)/);
   assert.match(html, /id="panel-integrations"/);
   assert.match(html, /data-panel="integrations"/);
   assert.match(applicationScript, /api\("\/api\/admin\/payment-provider-capabilities"\)/);

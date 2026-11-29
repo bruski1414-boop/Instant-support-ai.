@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { recordPmsOutcome, claimPmsBookingAttempt } = require("../booking-repository");
+const { recordPmsOutcome, claimPmsBookingAttempt, recordReconciledPmsOutcomeByIdempotencyKey } = require("../booking-repository");
 
 function makeDb(initialState = "payment_verified") {
   const row = { id: "booking-1", organization_id: "hotel-a", state: initialState, pms_provider: null, pms_booking_id: null };
@@ -151,4 +151,33 @@ test("does not claim a PMS attempt before payment verification", async () => {
     () => claimPmsBookingAttempt(db, "hotel-a", "booking-1", "mews"),
     e => e.code === "PAYMENT_NOT_VERIFIED"
   );
+});
+
+
+test("repeated idempotency-key reconciliation after confirmation is an idempotent duplicate", async () => {
+  const queries = [];
+  const client = {
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rowCount: 0, rows: [] };
+      if (sql.startsWith("SELECT id,state,pms_provider,pms_booking_id,idempotency_key FROM hotel_bookings")) {
+        return {
+          rowCount: 1,
+          rows: [{
+            id: "booking-1", state: "confirmed", pms_provider: "mews",
+            pms_booking_id: "mews-res-123", idempotency_key: "booking_req_12345",
+          }],
+        };
+      }
+      throw new Error("Unexpected SQL: " + sql);
+    },
+    release() {},
+  };
+  const db = { async connect() { return client; } };
+  const result = await recordReconciledPmsOutcomeByIdempotencyKey(
+    db, "hotel-a", "booking-1", "mews",
+    { status: "confirmed", bookingId: "mews-res-123", idempotencyKey: "booking_req_12345" }
+  );
+  assert.deepEqual(result, { state: "confirmed", duplicate: true, lookupStatus: "confirmed" });
+  assert.equal(queries.some(entry => entry.sql.startsWith("UPDATE ")), false);
 });

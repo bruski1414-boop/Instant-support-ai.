@@ -596,13 +596,25 @@ test("PMS registry never advertises capabilities whose adapter methods are missi
     bookingLookupByIdempotencyKey: false,
     webhooks: false,
   });
-  for (const [operation, args] of [
-    ["getAvailability", ["2027-02-10", "2027-02-11"]],
-    ["createBooking", [{ idempotencyKey: "booking_req_12345" }]],
-    ["getBookingStatus", [{ bookingId: "reservation-1" }]],
-    ["getBookingByIdempotencyKey", [{ idempotencyKey: "booking_req_12345" }]],
-    ["verifyWebhook", [{}]],
-  ]) {
-    assert.equal(typeof registry[operation], "function");
-  }
+  const context = { credentials: { token: "test-token" } };
+  await assert.rejects(
+    () => registry.getAvailability("incompleteadapter", { checkIn: "2027-02-10", checkOut: "2027-02-11" }, context),
+    error => error.code === "CAPABILITY_UNAVAILABLE"
+  );
+  await assert.rejects(
+    () => registry.createBooking("incompleteadapter", {}, context),
+    error => error.code === "CAPABILITY_UNAVAILABLE"
+  );
+  await assert.rejects(
+    () => registry.getBookingStatus("incompleteadapter", { bookingId: "reservation-1" }, context),
+    error => error.code === "CAPABILITY_UNAVAILABLE"
+  );
+  await assert.rejects(
+    () => registry.getBookingByIdempotencyKey("incompleteadapter", { idempotencyKey: "booking_req_12345" }, context),
+    error => error.code === "CAPABILITY_UNAVAILABLE"
+  );
+  await assert.rejects(
+    () => registry.verifyWebhook("incompleteadapter", { rawBody: Buffer.from("{}"), headers: {}, secret: "long-test-secret-value" }),
+    error => error.code === "CAPABILITY_UNAVAILABLE"
+  );
 });

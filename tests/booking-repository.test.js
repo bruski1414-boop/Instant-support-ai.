@@ -64,6 +64,10 @@ function fakeDb() {
         const row = byId.get(p[0]);
         return { rowCount: row && row.organization_id === p[1] ? 1 : 0, rows: row && row.organization_id === p[1] ? [row] : [] };
       }
+      if (sql.startsWith("SELECT id FROM hotel_bookings WHERE organization_id=$1 AND payment_provider=$2 AND payment_provider_payment_id=$3 AND id<>$4")) {
+        const row = [...byId.values()].find(x => x.organization_id === p[0] && x.payment_provider === p[1] && x.payment_provider_payment_id === p[2] && x.id !== p[3]);
+        return { rowCount: row ? 1 : 0, rows: row ? [{ id: row.id }] : [] };
+      }
       if (sql.startsWith("SELECT id FROM hotel_bookings WHERE organization_id=$1 AND payment_provider")) {
         const row = byId.get(p[3]);
         return { rowCount: row && row.payment_provider === p[1] && row.payment_provider_payment_id === p[2] ? 1 : 0, rows: [] };
@@ -127,6 +131,26 @@ test("accepts a verified exact deposit and makes duplicate webhook delivery harm
   const duplicate = await recordVerifiedDeposit(db, "hotel-a", "testpay", event);
   assert.deepEqual(first, { accepted: true, duplicate: false, state: "payment_verified" });
   assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "already_processed" });
+});
+
+test("rejects reuse of one provider payment reference across two hotel bookings", async () => {
+  const db = fakeDb();
+  const firstBooking = await createBookingRecord(db, "hotel-a", validInput({ idempotencyKey: "booking_req_first123" }));
+  const secondBooking = await createBookingRecord(db, "hotel-a", validInput({ idempotencyKey: "booking_req_second123" }));
+  const event = {
+    signatureVerified: true, eventId: "evt_first_payment_123",
+    bookingId: firstBooking.bookingId, paymentId: "pay_reused_123",
+    amountMinor: 125001, currency: "THB", status: "succeeded",
+  };
+  assert.equal((await recordVerifiedDeposit(db, "hotel-a", "testpay", event)).state, "payment_verified");
+  await assert.rejects(
+    () => recordVerifiedDeposit(db, "hotel-a", "testpay", {
+      ...event, eventId: "evt_replay_to_other_booking_123",
+      bookingId: secondBooking.bookingId,
+    }),
+    error => error.code === "PAYMENT_REFERENCE_REUSED"
+  );
+  assert.equal(db.bookings.get("hotel-a:booking_req_second123").state, "awaiting_payment");
 });
 
 test("normalizes payment event identifiers before deduplication", async () => {

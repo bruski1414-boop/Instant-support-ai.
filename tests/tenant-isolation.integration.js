@@ -392,6 +392,16 @@ try {
   assert.equal(resolutionReportBBody.selfServiceCandidates, 0);
   assert.equal(Date.parse(resolutionReportABody.windowEnd) - Date.parse(resolutionReportABody.windowStart), 720 * 60 * 60 * 1000);
 
+  const staffEmail = "resolution-staff-" + tag + "@example.test";
+  await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) SELECT organization_id,$2,password_hash,'staff' FROM users WHERE organization_id=$1 AND email=$3",
+    [orgResolutionA.rows[0].id, staffEmail, tenants[0].email],
+  );
+  const staffTenant = { ...tenants[0], email: staffEmail };
+  const staffCookie = await login(staffTenant);
+  const staffResolutionReport = await fetch(baseUrl + "/api/admin/resolution-evidence", { headers: { cookie: staffCookie } });
+  assert.equal(staffResolutionReport.status, 403, "staff must not access the owner/admin resolution ROI report");
+
   const cascadeConversation = await pool.query(
     "INSERT INTO conversations(organization_id,channel,status,guest_token_hash) VALUES($1,'website','open',$2) RETURNING id",
     [orgResolutionA.rows[0].id, resolutionHash(randomUUID().replace(/-/g, "") + "cascade")],

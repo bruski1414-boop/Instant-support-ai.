@@ -551,7 +551,10 @@ async function loadEscalations(){
 async function loadBookingNotificationHealth(){
  const d=await api("/api/admin/booking-notifications");
  const n=d.notifications||{};
- $("bookingNotificationHealth").textContent="Pending: "+(n.pending||0)+" · Processing: "+(n.processing||0)+" · Delivered: "+(n.delivered||0)+" · Failed: "+(n.failed||0)+(n.last_attempt_at?" · Last attempt: "+date(n.last_attempt_at):"");
+ const issues=Array.isArray(n.recent_issues)?n.recent_issues:[];
+ const summary="Pending: "+(n.pending||0)+" · Processing: "+(n.processing||0)+" · Delivered: "+(n.delivered||0)+" · Failed: "+(n.failed||0)+(n.last_attempt_at?" · Last attempt: "+date(n.last_attempt_at):"");
+ const issueRows=issues.map(x=>'<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)"><span><strong>'+safe(x.status)+'</strong> · '+safe(x.last_error_code||"delivery_issue")+' · '+safe(x.attempts)+' attempts</span>'+(x.status==="dead_letter"&&["owner","admin"].includes(currentRole)?'<button class="btn" data-retry-booking-notification="'+safe(x.id)+'">Retry this notification</button>':"")+'</div>').join("");
+ $("bookingNotificationHealth").innerHTML='<div>'+safe(summary)+'</div>'+(issues.length?'<div style="margin-top:8px"><strong>Recent issues</strong>'+issueRows+'</div>':"");
 }
 async function loadHotelBookings(){
  await loadBookingNotificationHealth();
@@ -660,6 +663,16 @@ $("retryBookingNotifications").addEventListener("click",async()=>{
  try{await api("/api/admin/booking-notifications/process",{method:"POST",body:"{}"});await loadBookingNotificationHealth();notice("Due staff notifications have been processed.","success");}
  catch(e){notice(e.message,"error");}
  finally{button.disabled=false;}
+});
+$("bookingNotificationHealth").addEventListener("click",async event=>{
+ const button=event.target.closest("button[data-retry-booking-notification]");
+ if(!button)return;
+ button.disabled=true;
+ try{
+  await api("/api/admin/booking-notifications/"+encodeURIComponent(button.dataset.retryBookingNotification)+"/retry",{method:"POST",body:"{}"});
+  await loadBookingNotificationHealth();
+  notice("Notification returned to the retry queue.","success");
+ }catch(e){notice(e.message,"error");button.disabled=false;}
 });
 document.querySelectorAll("[data-panel]").forEach(b=>b.addEventListener("click",()=>switchPanel(b.dataset.panel)));
 

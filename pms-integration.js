@@ -277,6 +277,14 @@ function createPmsRegistry(adapters = []) {
       if (!result || result.ok !== true) throw new PmsIntegrationError("CONNECTION_TEST_FAILED", "PMS provider connection test failed.", 502);
       return { provider: adapter.id, providerName: adapter.name, mode: adapter.mode, ok: true, productionReady: adapter.mode === "production" };
     },
+    getServiceCatalog: async (provider, context = {}) => {
+      const adapter = get(provider);
+      if (typeof adapter.getServiceCatalog !== "function") {
+        throw new PmsIntegrationError("CAPABILITY_UNAVAILABLE", "This provider adapter does not support service catalogue lookup.", 409);
+      }
+      const securedContext = await requireProductionCredentials(adapter, context, ["configuration:read"]);
+      return adapter.getServiceCatalog(securedContext);
+    },
     getAvailability: async (provider, input, context = {}) => {
       const adapter = get(provider);
       if (!adapter.capabilities.availability) throw new PmsIntegrationError("CAPABILITY_UNAVAILABLE", "This provider adapter does not support availability lookup.", 409);

@@ -7,6 +7,9 @@ const vm = require("node:vm");
 
 test("hotel dashboard inline script parses without executing browser code", () => {
   const html = fs.readFileSync(require("node:path").join(__dirname, "..", "dashboard.html"), "utf8");
+  const server = fs.readFileSync(require("node:path").join(__dirname, "..", "server.js"), "utf8");
+  assert.match(server, /\/api\/admin\/bookings\/:id\/reconcile-pms",requireDb,auth,role\("owner","admin","staff"\)/);
+  assert.match(server, /\/api\/admin\/bookings\/:id\/reconcile-pms-by-key",requireDb,auth,role\("owner","admin","staff"\)/);
   const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)];
   assert.ok(scripts.length > 0, "dashboard should contain its application script");
   const applicationScript = scripts[scripts.length - 1][1];

@@ -67,7 +67,10 @@ function lifecycleDb() {
       }
       if (sql.startsWith("UPDATE hotel_bookings SET state='booking_pending'")) {
         Object.assign(booking, {
-          state: "booking_pending", pms_provider: params[2], pms_booking_id: params[3], last_error_code: params[4],
+          state: "booking_pending",
+          pms_provider: params[2],
+          pms_booking_id: params[3] ?? null,
+          last_error_code: params[4] ?? "pms_submission_in_progress",
         });
         return { rowCount: 1, rows: [] };
       }

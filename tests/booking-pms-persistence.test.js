@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { recordPmsOutcome, claimPmsBookingAttempt, recordReconciledPmsOutcome, recordReconciledPmsOutcomeByIdempotencyKey } = require("../booking-repository");
 
-function makeDb(initialState = "payment_verified", options = {}) {
+function makeDb(initialState = "booking_pending", options = {}) {
   const row = { id: "booking-1", organization_id: "hotel-a", state: initialState, pms_provider: "mews", pms_booking_id: null };
   const attempt = { status: "started", pms_booking_id: null };
   const queries = [];

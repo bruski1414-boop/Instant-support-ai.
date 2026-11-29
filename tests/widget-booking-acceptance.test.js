@@ -39,3 +39,12 @@ test("guest booking widget explains that a request is not a confirmed reservatio
   assert.match(widget, /not a confirmed reservation and no payment is taken here/);
   assert.match(widget, /This sends a request to the hotel, not a confirmed reservation/);
 });
+
+test("guest booking widget formats ISO currency minor units with the currency's own precision", () => {
+  const widget = fs.readFileSync(path.join(__dirname, "..", "widget.js"), "utf8");
+
+  assert.match(widget, /function currencyMinorDigits\\(currency\\).*resolvedOptions\\(\\)\\.maximumFractionDigits/);
+  assert.match(widget, /Number\\(minor\\)\\/Math\\.pow\\(10,digits\\)/);
+  assert.match(widget, /formatQuoteAmount\\(q\\.amountMinor,q\\.currency\\)/);
+  assert.doesNotMatch(widget, /Number\\(q\\.amountMinor\\)\\/100/);
+});

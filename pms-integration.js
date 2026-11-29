@@ -308,7 +308,15 @@ function createPmsRegistry(adapters = []) {
       }
       const securedContext = await requireProductionCredentials(adapter, context, ["booking:read"]);
       const result = await adapter.getBookingStatus({ bookingId }, securedContext);
-      return normalizeBookingLookup(result);
+      const normalized = normalizeBookingLookup(result);
+      if (normalized.bookingId !== bookingId) {
+        throw new PmsIntegrationError(
+          "INVALID_PROVIDER_RESPONSE",
+          "Provider returned a reservation reference that does not match the requested booking.",
+          502
+        );
+      }
+      return normalized;
     },
     getBookingByIdempotencyKey: async (provider, input, context = {}) => {
       const adapter = get(provider);

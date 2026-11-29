@@ -191,7 +191,7 @@ test("does not allow a review to cross hotel tenant boundaries", async () => {
   await assert.rejects(
     () => reviewBookingChangeRequest(db, {
       organizationId: "hotel-b", requestId: "change-1", status: "rejected",
-      staffNote: "", reviewedBy: "admin-1",
+      staffNote: "Not eligible under hotel policy.", reviewedBy: "admin-1",
     }),
     e => e.code === "BOOKING_CHANGE_REQUEST_NOT_FOUND"
   );

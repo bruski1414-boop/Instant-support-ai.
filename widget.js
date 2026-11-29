@@ -52,7 +52,7 @@
   function updateRequestButton(){var ok=!!selectedQuote&&acceptance.checked&&guestName.input.value.trim().length>0&&guestPhone.input.value.trim().length>0;requestButton.disabled=!ok;requestButton.style.opacity=ok?"1":".55";updateQuoteReview();}
   acceptance.addEventListener("change",updateRequestButton);
   [guestName.input,guestPhone.input,guestEmail.input].forEach(function(el){el.addEventListener("input",updateRequestButton);});
-  function invalidateQuoteForSearchChange(){availabilityRequestId++;if(!selectedQuote&&quoteSelect.hidden)return;selectedQuote=null;requestKey=null;acceptance.checked=false;quoteSelect.hidden=true;quoteSelect.replaceChildren();updateRequestButton();setBookingStatus("Your stay details changed. Check availability again before sending a request.");}
+  function invalidateQuoteForSearchChange(){availabilityRequestId++;var hadQuote=!!selectedQuote||!quoteSelect.hidden||acceptance.checked;var wasChecking=availabilityButton.disabled;selectedQuote=null;requestKey=null;acceptance.checked=false;quoteSelect.hidden=true;quoteSelect.replaceChildren();updateRequestButton();if(hadQuote||wasChecking)setBookingStatus("Your stay details changed. Check availability again before sending a request.");}
   [checkIn.input,checkOut.input,guestCount.input].forEach(function(el){["input","change"].forEach(function(eventName){el.addEventListener(eventName,invalidateQuoteForSearchChange);});});
   bookingToggle.addEventListener("click",function(){booking.hidden=!booking.hidden;});
   availabilityButton.addEventListener("click",async function(){
@@ -72,7 +72,7 @@
       setBookingStatus("Availability checked. Select a room and enter your contact details to send a request. Quotes expire shortly.");
       updateRequestButton();
     }catch(err){if(requestId===availabilityRequestId)setBookingStatus(err.message);}
-    finally{if(requestId===availabilityRequestId)availabilityButton.disabled=false;}
+    finally{availabilityButton.disabled=false;}
   });
   requestButton.addEventListener("click",async function(){
     if(!selectedQuote||!acceptance.checked||!guestName.input.value.trim()||!guestPhone.input.value.trim())return;requestKey=requestKey||newRequestKey();requestButton.disabled=true;setBookingStatus("Sending your request…");

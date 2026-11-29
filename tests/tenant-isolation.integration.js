@@ -906,6 +906,83 @@ try {
   assert.equal(invalidBookingState.status, 400, "invalid booking state filters must be rejected");
   const invalidBookingLimit = await fetch(baseUrl + "/api/admin/bookings?limit=101", { headers: { cookie: cookieA } });
   assert.equal(invalidBookingLimit.status, 400, "oversized booking page requests must be rejected");
+  // Synthetic fixtures for provider-confirmed booking attribution. These rows
+  // exercise reporting only; they are not real PMS or payment-provider events.
+  async function seedReportBooking({ organizationId, conversationId = null, suffix, currency, amountMinor, state = "confirmed" }) {
+    const inserted = await pool.query(
+      "INSERT INTO hotel_bookings(organization_id,conversation_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state,pms_provider,pms_booking_id) VALUES($1,$2,$3,$4,'+66812345678',$5,'2027-03-10','2027-03-12','roi-test-room',2,$6,$7,$8,$9,$10,'test-provider',$11) RETURNING id,confirmed_at",
+      [organizationId,conversationId,"roi-report-"+tag+"-"+suffix,"REPORT PRIVATE GUEST "+suffix,suffix.toLowerCase()+"@example.test",currency,amountMinor,Math.floor(amountMinor/2),amountMinor-Math.floor(amountMinor/2),state,"roi-pms-"+tag+"-"+suffix],
+    );
+    if (conversationId) {
+      await pool.query(
+        "INSERT INTO booking_attribution_events(organization_id,booking_id,conversation_id,event_type,source) VALUES($1,$2,$3,'conversation_linked','guest_booking_request')",
+        [organizationId,inserted.rows[0].id,conversationId],
+      );
+    }
+    return inserted.rows[0].id;
+  }
+
+  const linkedReportBookingA = await seedReportBooking({
+    organizationId: orgA, conversationId: tenants[0].conversationId, suffix: "A-LINKED",
+    currency: "USD", amountMinor: 250000,
+  });
+  await seedReportBooking({
+    organizationId: orgA, suffix: "A-UNLINKED", currency: "USD", amountMinor: 350000,
+  });
+  const deletedReportConversationA = await pool.query(
+    "INSERT INTO conversations(organization_id,channel,status) VALUES($1,'website','open') RETURNING id",
+    [orgA],
+  );
+  const deletedReportBookingA = await seedReportBooking({
+    organizationId: orgA, conversationId: deletedReportConversationA.rows[0].id,
+    suffix: "A-DELETED", currency: "USD", amountMinor: 450000,
+  });
+  await pool.query("DELETE FROM conversations WHERE id=$1 AND organization_id=$2", [deletedReportConversationA.rows[0].id,orgA]);
+  const detachedReportBookingA = await pool.query(
+    "SELECT conversation_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [deletedReportBookingA,orgA],
+  );
+  assert.equal(detachedReportBookingA.rows[0].conversation_id,null,"conversation deletion must retain the booking while detaching its link");
+  await seedReportBooking({
+    organizationId: orgA, suffix: "A-PENDING", currency: "USD", amountMinor: 150000, state: "booking_pending",
+  });
+  const oldReportBookingA = await seedReportBooking({
+    organizationId: orgA, suffix: "A-OUTSIDE-WINDOW", currency: "USD", amountMinor: 125000,
+  });
+  await pool.query(
+    "UPDATE hotel_bookings SET confirmed_at=now()-interval '721 hours' WHERE id=$1 AND organization_id=$2",
+    [oldReportBookingA,orgA],
+  );
+  await seedReportBooking({
+    organizationId: orgB, conversationId: tenants[1].conversationId, suffix: "B-LINKED",
+    currency: "EUR", amountMinor: 500000,
+  });
+
+  const bookingAttributionAResponse = await fetch(baseUrl + "/api/admin/booking-attribution", { headers: { cookie: cookieA } });
+  const bookingAttributionBResponse = await fetch(baseUrl + "/api/admin/booking-attribution", { headers: { cookie: cookieB } });
+  assert.equal(bookingAttributionAResponse.status,200,"tenant A owner can read its booking attribution aggregates");
+  assert.equal(bookingAttributionBResponse.status,200,"tenant B owner can read its booking attribution aggregates");
+  const bookingAttributionA = await bookingAttributionAResponse.json();
+  const bookingAttributionB = await bookingAttributionBResponse.json();
+  assert.ok(Number(bookingAttributionA.metrics.providerConfirmedReservations)>=3,"tenant A report includes only its current PMS-confirmed synthetic fixtures and any other qualifying provider-confirmed records");
+  assert.equal(bookingAttributionA.metrics.conversationLinkedConfirmedReservations,"1","only the current tenant A conversation link is attributed");
+  assert.equal(bookingAttributionA.metrics.distinctLinkedConversations,"1","linked conversations are counted distinctly");
+  assert.ok(Number(bookingAttributionA.metrics.confirmedReservationsWithoutCurrentConversationLink)>=2);
+  assert.equal(bookingAttributionA.metrics.retainedUnlinkedAfterConversationDeletion,"1","deleted conversations are retained as unlinked evidence, not current attribution");
+  assert.equal(bookingAttributionA.acceptedQuoteTotals.conversationLinked.find(row=>row.currency==="USD").acceptedQuoteTotalMinor,"250000");
+  assert.equal(bookingAttributionA.acceptedQuoteTotals.providerConfirmed.find(row=>row.currency==="USD").acceptedQuoteTotalMinor,"1050000");
+  assert.equal(bookingAttributionB.metrics.conversationLinkedConfirmedReservations,"1","tenant B sees only its own linked reservation");
+  assert.equal(bookingAttributionB.acceptedQuoteTotals.conversationLinked.find(row=>row.currency==="EUR").acceptedQuoteTotalMinor,"500000");
+  assert.equal(JSON.stringify(bookingAttributionA).includes("REPORT PRIVATE GUEST"),false,"booking attribution reports must not expose guest names");
+  assert.equal(JSON.stringify(bookingAttributionA).includes("+66812345678"),false,"booking attribution reports must not expose guest phone numbers");
+  assert.equal(JSON.stringify(bookingAttributionA).includes("@example.test"),false,"booking attribution reports must not expose guest emails");
+  assert.equal(JSON.stringify(bookingAttributionA).includes(linkedReportBookingA),false,"booking attribution reports must not expose booking identifiers");
+  assert.equal(bookingAttributionA.paymentRevenue.status,"not_available","payment revenue must remain unavailable without a registered provider and adjustment reconciliation");
+  assert.equal(bookingAttributionA.influencedConversations.status,"not_measured");
+  assert.equal(bookingAttributionA.staffTimeSaved.status,"not_calculated");
+  const anonymousBookingAttribution = await fetch(baseUrl + "/api/admin/booking-attribution");
+  assert.equal(anonymousBookingAttribution.status,401,"booking attribution requires an authenticated owner/admin session");
+
   const webhookReceivedAt = new Date();
   const webhookEvent = {
     eventId: "tenant-isolation-event-" + tag,

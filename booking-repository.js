@@ -508,6 +508,16 @@ async function recordVerifiedDeposit(db, organizationId, provider, event) {
     if (Number(booking.deposit_amount_minor) !== event.amountMinor || booking.currency.trim() !== normalizedCurrency) {
       fail("PAYMENT_AMOUNT_MISMATCH", "The payment does not match the exact deposit amount and currency.", 409);
     }
+    // A provider payment reference must never be attached to two bookings.
+    // The unique database index is the final concurrency guard; this scoped
+    // check returns a clear conflict for ordinary replay/reuse attempts.
+    const priorPayment = await client.query(
+      "SELECT id FROM hotel_bookings WHERE organization_id=$1 AND payment_provider=$2 AND payment_provider_payment_id=$3 AND id<>$4",
+      [organizationId,provider,paymentId,bookingId]
+    );
+    if (priorPayment.rowCount) {
+      fail("PAYMENT_REFERENCE_REUSED", "This provider payment is already associated with another booking.", 409);
+    }
     await client.query(
       "UPDATE hotel_bookings SET state='payment_verified',payment_provider=$3,payment_provider_payment_id=$4,payment_verified_at=now(),updated_at=now() WHERE id=$1 AND organization_id=$2",
       [bookingId,organizationId,provider,paymentId]

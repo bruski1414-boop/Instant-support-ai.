@@ -25,7 +25,7 @@ function validInput(overrides = {}) {
   };
 }
 
-function fakeDb() {
+function fakeDb(options = {}) {
   const bookings = new Map();
   const byId = new Map();
   const events = new Map();
@@ -73,6 +73,7 @@ function fakeDb() {
         return { rowCount: row && row.payment_provider === p[1] && row.payment_provider_payment_id === p[2] ? 1 : 0, rows: [] };
       }
       if (sql.startsWith("UPDATE hotel_bookings SET state='payment_verified'")) {
+        if (options.paymentBookingUpdateRows === 0) return { rowCount: 0, rows: [] };
         const row = byId.get(p[0]);
         Object.assign(row, { state: "payment_verified", payment_provider: p[2], payment_provider_payment_id: p[3] });
         return { rowCount: 1, rows: [] };
@@ -594,4 +595,23 @@ test("rejects reuse of a payment event ID with altered payment details", async (
     }),
     error => error.code === "PAYMENT_EVENT_ID_COLLISION" && error.status === 409,
   );
+});
+
+
+test("does not report a verified deposit when the booking payment update affects no row", async () => {
+  const db = fakeDb({ paymentBookingUpdateRows: 0 });
+  const booking = await createBookingRecord(db, "hotel-a", validInput());
+  await assert.rejects(
+    () => recordVerifiedDeposit(db, "hotel-a", "testpay", {
+      signatureVerified: true,
+      eventId: "evt_persist_failure_123",
+      bookingId: booking.bookingId,
+      paymentId: "pay_persist_failure_123",
+      amountMinor: 125001,
+      currency: "THB",
+      status: "succeeded",
+    }),
+    error => error.code === "PAYMENT_VERIFICATION_PERSISTENCE_FAILED"
+  );
+  assert.equal(db.bookings.get("hotel-a:booking_req_12345").state, "awaiting_payment");
 });

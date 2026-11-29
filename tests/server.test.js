@@ -557,6 +557,9 @@ test("public booking requests fail closed until guest-data privacy approval is e
   const bookingWrite = route.indexOf("createBookingRecordFromQuote");
   assert.ok(privacyGate >= 0, "booking route enforces guest-data privacy gate");
   assert.ok(bookingWrite > privacyGate, "privacy gate runs before guest details are persisted");
+  const acceptanceGate = route.indexOf("q.body?.quoteAccepted!==true");
+  assert.ok(acceptanceGate > privacyGate && bookingWrite > acceptanceGate, "server requires explicit quote acceptance before creating a booking request");
+  assert.match(route, /QUOTE_ACCEPTANCE_REQUIRED/);
   assert.match(route, /processBookingNotifications\(organization\.rows\[0\]\.id\)/, "public request dispatches only this hotel's queued notifications");
 });
 

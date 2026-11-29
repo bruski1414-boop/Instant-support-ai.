@@ -55,16 +55,6 @@ function normalizeBookingRecord(input = {}) {
   const guestCount = input.guestCount;
   const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
-  const rawConversationId = input.conversationId;
-  const conversationId = typeof rawConversationId === "string" ? rawConversationId.trim() : "";
-  const conversationToken = typeof input.conversationToken === "string" ? input.conversationToken : "";
-  const conversationUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  const guestTokenPattern = /^[A-Za-z0-9_-]{40,64}$/;
-  if ((rawConversationId !== undefined && rawConversationId !== null && rawConversationId !== "" && !conversationUuid.test(conversationId)) ||
-      (conversationId && !guestTokenPattern.test(conversationToken)) ||
-      (!conversationId && conversationToken)) {
-    fail("INVALID_BOOKING_CONVERSATION", "A valid conversation reference and its guest access token must be supplied together.");
-  }
   if (!roomTypeId || roomTypeId.length > 120 ||
       !Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20 ||
       !/^[A-Z]{3}$/.test(currency) ||
@@ -145,6 +135,16 @@ async function createBookingRecordFromQuote(db, organizationId, input = {}) {
   if (input.quoteAccepted !== true) fail("QUOTE_ACCEPTANCE_REQUIRED", "Review and accept the room quote before sending a booking request.", 400);
   const quoteId = typeof input.quoteId === "string" ? input.quoteId.trim() : "";
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
+  const rawConversationId = input.conversationId;
+  const conversationId = typeof rawConversationId === "string" ? rawConversationId.trim() : "";
+  const conversationToken = typeof input.conversationToken === "string" ? input.conversationToken : "";
+  const conversationUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const guestTokenPattern = /^[A-Za-z0-9_-]{40,64}$/;
+  if ((rawConversationId !== undefined && rawConversationId !== null && rawConversationId !== "" && !conversationUuid.test(conversationId)) ||
+      (conversationId && !guestTokenPattern.test(conversationToken)) ||
+      (!conversationId && conversationToken)) {
+    fail("INVALID_BOOKING_CONVERSATION", "A valid conversation reference and its guest access token must be supplied together.");
+  }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(quoteId) ||
       !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey)) {
     fail("INVALID_BOOKING_REQUEST", "A valid quote reference and request key are required.");

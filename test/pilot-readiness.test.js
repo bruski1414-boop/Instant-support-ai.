@@ -7,7 +7,7 @@ const allEvidence = Object.fromEntries(REQUIRED_PILOT_CHECKS.map((key) => [key, 
 test("pilot readiness requires every release gate", () => {
   const result = buildPilotReadiness(allEvidence);
   assert.equal(result.readyForPilot, true);
-  assert.equal(Object.keys(result.checks).length, 10);
+  assert.equal(Object.keys(result.checks).length, 12);
   assert.ok(Object.values(result.checks).every(Boolean));
 });
 
@@ -16,6 +16,15 @@ test("missing tenant isolation evidence blocks pilot readiness", () => {
   const result = buildPilotReadiness(evidence);
   assert.equal(result.readyForPilot, false);
   assert.equal(result.checks.tenantIsolationTestsPassed, false);
+});
+
+test("missing production PMS or live payment provider blocks booking pilot readiness", () => {
+  for (const key of ["productionPmsAdapterTested", "livePaymentProviderTested"]) {
+    const evidence = { ...allEvidence, [key]: false };
+    const result = buildPilotReadiness(evidence);
+    assert.equal(result.readyForPilot, false, key);
+    assert.equal(result.checks[key], false);
+  }
 });
 
 test("missing privacy, backups or handoff evidence blocks pilot readiness", () => {

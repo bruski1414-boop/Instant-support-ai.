@@ -109,7 +109,7 @@ test("refuses a PMS result from a different provider than the claimed attempt", 
     () => recordPmsOutcome(db, "hotel-a", "booking-1", "otherpms", { state: "confirmed", pmsBookingId: "res-1" }),
     e => e.code === "PMS_ATTEMPT_NOT_ACTIVE"
   );
-  assert.equal(db.row.state, "payment_verified");
+  assert.equal(db.row.state, "booking_pending");
 });
 
 

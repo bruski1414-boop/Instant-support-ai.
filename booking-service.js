@@ -186,7 +186,7 @@ async function getHotelAvailability({ db, vault, pmsRegistry, organizationId, ch
     throw new PmsIntegrationError("INVALID_GUEST_COUNT", "Guest count must be between 1 and 20.");
   }
   const connection = await db.query(
-    "SELECT provider,encrypted_credentials FROM pms_connections WHERE organization_id=$1 AND status='connected' ORDER BY connected_at DESC LIMIT 1",
+    "SELECT provider,mode,encrypted_credentials FROM pms_connections WHERE organization_id=$1 AND status='connected' AND mode='production' ORDER BY connected_at DESC LIMIT 1",
     [organizationId]
   );
   if (!connection.rowCount) {

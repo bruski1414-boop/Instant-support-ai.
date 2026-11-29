@@ -385,7 +385,7 @@ app.post("/api/public/:slug/resolution",async(q,r,n)=>{
   }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
  }catch(e){n(e);}
 });
-app.get("/api/admin/resolution-evidence",requireDb,auth,async(q,r,n)=>{
+app.get("/api/admin/resolution-evidence",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
  try{
   const windowEnd=new Date();
   const windowStart=new Date(windowEnd.getTime()-720*60*60*1000);

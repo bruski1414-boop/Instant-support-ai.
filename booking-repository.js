@@ -541,14 +541,20 @@ async function recordVerifiedDeposit(db, organizationId, provider, event) {
     if (priorPayment.rowCount) {
       fail("PAYMENT_REFERENCE_REUSED", "This provider payment is already associated with another booking.", 409);
     }
-    await client.query(
-      "UPDATE hotel_bookings SET state='payment_verified',payment_provider=$3,payment_provider_payment_id=$4,payment_verified_at=now(),updated_at=now() WHERE id=$1 AND organization_id=$2",
+    const updatedBooking = await client.query(
+      "UPDATE hotel_bookings SET state='payment_verified',payment_provider=$3,payment_provider_payment_id=$4,payment_verified_at=now(),updated_at=now() WHERE id=$1 AND organization_id=$2 AND state IN ('awaiting_payment','payment_pending')",
       [bookingId,organizationId,provider,paymentId]
     );
-    await client.query(
+    if (!updatedBooking.rowCount) {
+      fail("PAYMENT_VERIFICATION_PERSISTENCE_FAILED", "The verified deposit could not be attached to the booking.", 409);
+    }
+    const updatedEvent = await client.query(
       "UPDATE payment_webhook_events SET status='processed',processed_at=now() WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
       [organizationId,provider,eventId]
     );
+    if (!updatedEvent.rowCount) {
+      fail("PAYMENT_EVENT_PERSISTENCE_FAILED", "The verified payment event could not be marked as processed.", 409);
+    }
     return { accepted:true,duplicate:false,state:"payment_verified" };
   });
 }

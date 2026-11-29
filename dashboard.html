@@ -198,7 +198,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
   <div class="card tablewrap"><table class="table"><thead><tr><th>GUEST</th><th>STAY</th><th>ROOM / GUESTS</th><th>TOTAL / 50% DEPOSIT</th><th>STATUS</th><th>QUOTE ACCEPTED</th><th>DEPOSIT</th><th>HOTEL SYSTEM</th><th>REQUESTED</th></tr></thead><tbody id="bookingRows"><tr><td colspan="9" class="empty">Select Bookings to load requests.</td></tr></tbody></table></div>
    <div class="sectionrow" style="margin-top:22px"><h2>Cancellation & modification requests</h2><span class="muted">Hotel review queue</span></div>
    <p class="muted" style="font-size:12px">Reviewing a request records the hotel decision only. It does not alter the reservation in the PMS or initiate a refund.</p>
-   <div class="card tablewrap"><table class="table"><thead><tr><th>GUEST / BOOKING</th><th>REQUEST</th><th>REASON</th><th>PROPOSED CHANGE</th><th>STATUS</th><th>RECEIVED</th><th>REVIEW</th></tr></thead><tbody id="bookingChangeRows"><tr><td colspan="7" class="empty">Loading requests…</td></tr></tbody></table></div>
+   <div class="card tablewrap"><table class="table"><thead><tr><th>GUEST / BOOKING</th><th>REQUEST</th><th>REASON</th><th>PROPOSED CHANGE</th><th>STATUS</th><th>RECEIVED</th><th>REVIEW / AUDIT DETAILS</th></tr></thead><tbody id="bookingChangeRows"><tr><td colspan="7" class="empty">Loading requests…</td></tr></tbody></table></div>
  </section>
  <section id="panel-integrations" class="panel">
   <div class="sectionrow"><h2>Hotel system (PMS) integrations</h2><span class="muted">Live capability status</span></div>
@@ -565,7 +565,8 @@ async function loadBookingChangeRequests(){
  const rows=requests.map(x=>{
   const proposal=x.request_type==="cancellation"?"Cancellation requested":([x.proposed_check_in,x.proposed_check_out].filter(Boolean).join(" → ")+(x.proposed_room_type_id?" · Room: "+x.proposed_room_type_id:"")||"Details not supplied");
   const decision=["owner","admin"].includes(currentRole)&&x.status==="pending_review"?'<button class="btn" data-change-review="reviewed" data-id="'+safe(x.id)+'">Mark reviewed</button> <button class="btn" data-change-review="rejected" data-id="'+safe(x.id)+'">Reject</button>':"—";
-  return '<tr><td><strong>'+safe(x.guest_name)+'</strong><div class="muted" style="font-size:12px">'+safe(x.booking_id)+'</div><div class="muted" style="font-size:12px">Stay: '+safe(x.check_in)+' → '+safe(x.check_out)+'</div></td><td>'+safe(x.request_type)+'</td><td>'+safe(x.reason)+'</td><td>'+safe(proposal)+'</td><td>'+safe(x.status)+'</td><td>'+date(x.created_at)+'</td><td>'+decision+'</td></tr>';
+  const reviewDetails=x.reviewed_at?'<strong>'+safe(x.status)+'</strong><div class="muted" style="font-size:12px">'+date(x.reviewed_at)+'</div><div class="muted" style="font-size:12px">Reviewer ID: '+safe((x.reviewed_by||"").slice(0,8)||"not recorded")+'</div>'+(x.staff_note?'<div class="muted" style="font-size:12px">Note: '+safe(x.staff_note)+'</div>':""):'<span class="muted">Awaiting staff review</span>';
+  return '<tr><td><strong>'+safe(x.guest_name)+'</strong><div class="muted" style="font-size:12px">'+safe(x.booking_id)+'</div><div class="muted" style="font-size:12px">Stay: '+safe(x.check_in)+' → '+safe(x.check_out)+'</div></td><td>'+safe(x.request_type)+'</td><td>'+safe(x.reason)+'</td><td>'+safe(proposal)+'</td><td>'+safe(x.status)+'</td><td>'+date(x.created_at)+'</td><td>'+reviewDetails+'<div style="margin-top:7px">'+decision+'</div></td></tr>';
  }).join("");
  $("bookingChangeRows").innerHTML=rows||'<tr><td colspan="7" class="empty">No cancellation or modification requests.</td></tr>';
 }

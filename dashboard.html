@@ -163,12 +163,12 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
    <div class="sectionrow"><h2>Offer enquiry outcomes</h2><span class="muted">All-time recorded attributions</span></div>
    <div class="grid">
     <div class="card"><div class="metriclabel">GUEST ENQUIRIES</div><div class="metric" id="performanceEnquiries">—</div></div>
-    <div class="card"><div class="metriclabel">STAFF-CONFIRMED SALES</div><div class="metric" id="performanceConversions">—</div></div>
+    <div class="card"><div class="metriclabel">OFFER ENQUIRIES MARKED CONVERTED</div><div class="metric" id="performanceConversions">—</div></div>
     <div class="card"><div class="metriclabel">CONVERSION RATE</div><div class="metric" id="performanceRate">—</div></div>
    </div>
-   <div class="sectionrow"><h2>Confirmed sales by currency</h2><span class="muted">Staff-entered completed sale amounts</span></div>
+   <div class="sectionrow"><h2>Staff-entered offer sale amounts by currency</h2><span class="muted">All-time recorded offer outcomes</span></div>
    <div class="card" id="performanceRevenue"><div class="empty">Loading recorded sales…</div></div>
-   <p class="muted" style="font-size:12px">Confirmed sales are recorded by hotel staff. They are not independently audited and should not be presented as proven incremental profit or revenue caused by Veyra.</p>
+   <p class="muted" style="font-size:12px">Offer sale amounts are entered by hotel staff and are not independently payment-verified. They are not proof of incremental revenue caused by Veyra.</p>
   </section>
   <section id="panel-bookings" class="panel">
   <div class="sectionrow"><h2>Hotel booking queue</h2><span class="muted">Requests and reservation status · newest first</span></div>
@@ -328,15 +328,26 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
  </section>
 
  <section id="panel-revenue" class="panel">
-  <div class="sectionrow"><h2>Revenue attribution</h2><span class="muted">Only staff-confirmed sales count as generated revenue</span></div>
+  <div class="sectionrow"><h2>Revenue attribution</h2><span class="muted">Staff-entered offer outcomes · not payment-verified</span></div>
   <div class="grid">
    <div class="card"><div class="metriclabel">Total guest enquiries</div><div class="metric" id="revenueEnquiries">—</div></div>
    <div class="card"><div class="metriclabel">Confirmed sales</div><div class="metric" id="revenueConversions">—</div></div>
    <div class="card"><div class="metriclabel">Conversion rate</div><div class="metric" id="revenueConversionRate">—</div></div>
-   <div class="card"><div class="metriclabel">Confirmed revenue</div><div class="metric" id="revenueTotal">—</div></div>
+   <div class="card"><div class="metriclabel">Staff-entered sale amount</div><div class="metric" id="revenueTotal">—</div></div>
   </div>
-  <p class="muted" style="font-size:12px">Revenue is grouped by currency. Enquiries are recorded when a guest asks about an offer category and a matching verified offer exists. Staff must confirm the actual sale amount; recommendations and enquiries are not counted as revenue.</p>
+  <p class="muted" style="font-size:12px">Offer amounts are entered by hotel staff and are not independently payment-verified. Enquiries are recorded when a guest asks about an offer category and a matching verified offer exists. Recommendations and enquiries are not counted as completed sales.</p>
   <div id="revenueCurrencyTotals" class="card" style="margin:12px 0"></div>
+  <div class="sectionrow"><h2>Provider-confirmed booking attribution</h2><span class="muted">Rolling 720-hour UTC window</span></div>
+  <p class="muted" style="font-size:12px">Counts include only currently confirmed reservations with a PMS provider and reservation reference. A booking is linked to Veyra only when its current conversation link matches the append-only guest booking-request event. Conversation deletion detaches the booking and is reported separately.</p>
+  <div class="grid">
+   <div class="card"><div class="metriclabel">PMS-CONFIRMED RESERVATIONS</div><div class="metric" id="bookingAttributionConfirmed">—</div></div>
+   <div class="card"><div class="metriclabel">CURRENTLY LINKED TO CHAT</div><div class="metric" id="bookingAttributionLinked">—</div></div>
+   <div class="card"><div class="metriclabel">DISTINCT LINKED CONVERSATIONS</div><div class="metric" id="bookingAttributionConversations">—</div></div>
+   <div class="card"><div class="metriclabel">UNLINKED AFTER CONVERSATION DELETION</div><div class="metric" id="bookingAttributionUnlinked">—</div></div>
+  </div>
+  <div class="card" id="bookingAttributionQuoteTotals" style="margin:12px 0"><div class="empty">Loading booking attribution…</div></div>
+  <div id="bookingAttributionWindow" class="muted" style="font-size:11px"></div>
+  <p id="bookingAttributionStatus" class="muted" style="font-size:12px">Payment revenue is not available until a payment-provider adapter and refund/chargeback reconciliation are implemented.</p>
   <div class="sectionrow"><h2>Offer enquiries awaiting review</h2><span class="muted">Staff can confirm or close an enquiry</span></div>
   <div id="attributionList" style="display:grid;gap:10px"></div>
  </section>
@@ -470,6 +481,44 @@ async function loadOffers(){
 }
 
 function moneyMinor(amount,currency){return (Number(amount||0)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+" "+safe(currency||"");}
+function formatMinorExact(value,currency){
+ const raw=String(value??"");
+ if(!/^\\d+$/.test(raw)||!/^[A-Z]{3}$/.test(String(currency||"")))return "—";
+ try{
+  const amount=BigInt(raw);
+  const digits=new Intl.NumberFormat(undefined,{style:"currency",currency}).resolvedOptions().maximumFractionDigits;
+  const scale=10n**BigInt(digits);
+  const whole=amount/scale;
+  const fraction=(amount%scale).toString().padStart(digits,"0");
+  const wholeText=new Intl.NumberFormat(undefined,{style:"currency",currency,maximumFractionDigits:0}).format(whole);
+  if(!digits)return wholeText;
+  const decimal=new Intl.NumberFormat(undefined,{minimumFractionDigits:1,maximumFractionDigits:1}).formatToParts(1.1).find(part=>part.type==="decimal")?.value||".";
+  return wholeText+decimal+fraction;
+ }catch{return String(currency)+" "+raw+" minor units";}
+}
+async function loadBookingAttributionReport(){
+ try{
+  const report=await api("/api/admin/booking-attribution");
+  const metrics=report.metrics||{};
+  $("bookingAttributionConfirmed").textContent=String(metrics.providerConfirmedReservations??"—");
+  $("bookingAttributionLinked").textContent=String(metrics.conversationLinkedConfirmedReservations??"—");
+  $("bookingAttributionConversations").textContent=String(metrics.distinctLinkedConversations??"—");
+  $("bookingAttributionUnlinked").textContent=String(metrics.retainedUnlinkedAfterConversationDeletion??"—");
+  const renderTotals=(title,rows)=>'<div style="padding:8px 0"><strong>'+safe(title)+'</strong>'+(rows.length?rows.map(row=>'<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0"><span>'+safe(row.currency)+' · '+safe(row.reservationCount)+' reservations</span><strong>'+safe(formatMinorExact(row.acceptedQuoteTotalMinor,row.currency))+'</strong></div>').join(""):'<div class="empty">No qualifying reservations in this reporting window.</div>')+'</div>';
+  const totals=report.acceptedQuoteTotals||{};
+  $("bookingAttributionQuoteTotals").innerHTML=renderTotals("Accepted quote totals · all PMS-confirmed reservations",totals.providerConfirmed||[])+renderTotals("Accepted quote totals · currently linked to Veyra conversations",totals.conversationLinked||[]);
+  const window=report.reportingWindow||{};
+  $("bookingAttributionWindow").textContent=window.startAt&&window.endAt?"UTC window: "+window.startAt+" (inclusive) to "+window.endAt+" (exclusive).":"Reporting window unavailable.";
+  $("bookingAttributionStatus").textContent=report.paymentRevenue?.status==="not_available"?report.paymentRevenue.reason:"Payment revenue is reported separately.";
+ }catch(error){
+  $("bookingAttributionConfirmed").textContent="—";
+  $("bookingAttributionLinked").textContent="—";
+  $("bookingAttributionConversations").textContent="—";
+  $("bookingAttributionUnlinked").textContent="—";
+  $("bookingAttributionQuoteTotals").textContent="Booking attribution report unavailable.";
+  $("bookingAttributionStatus").textContent=error.message||"Booking attribution report unavailable.";
+ }
+}
 async function loadRevenueAttributions(){
  const d=await api("/api/admin/offer-attributions");
  const rows=d.attributions||[];
@@ -484,6 +533,7 @@ async function loadRevenueAttributions(){
  $("revenueTotal").textContent=Object.keys(currencyGroups).length===1?moneyMinor(Object.values(currencyGroups)[0],Object.keys(currencyGroups)[0]):"See currencies below";
  $("revenueCurrencyTotals").innerHTML=Object.keys(currencyGroups).length?Object.entries(currencyGroups).map(([c,v])=>'<div style="display:flex;justify-content:space-between;padding:7px 0"><span>'+safe(c)+'</span><strong>'+moneyMinor(v,c)+'</strong></div>').join(""):'<div class="empty">No staff-confirmed revenue yet.</div>';
  $("attributionList").innerHTML=rows.map(x=>'<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><strong>'+safe(x.offer_name)+'</strong>'+statusTag(x.status)+'</div><div class="muted" style="font-size:11px;margin-top:5px">'+safe(x.category)+' · Enquiry '+date(x.created_at)+' · '+safe(x.conversation_id)+'</div>'+(x.status==="converted"?'<p><strong>Confirmed sale: '+moneyMinor(x.amount_minor,x.currency)+'</strong></p>':'')+(x.notes?'<p class="muted">'+safe(x.notes)+'</p>':'')+(x.status==="enquiry"?'<div class="actions" style="margin-top:12px"><button class="btn primary" data-attribution-action="converted" data-id="'+safe(x.id)+'" data-currency="'+safe(x.offer_currency)+'">Confirm completed sale</button><button class="btn" data-attribution-action="not_converted" data-id="'+safe(x.id)+'">Close · no sale</button></div>':'')+'</article>').join("")||'<div class="card empty">No offer enquiries recorded yet. They will appear when guest chat is enabled and a guest asks about a verified offer.</div>';
+ await loadBookingAttributionReport();
 }
 async function loadConversationInsights(){
  const d=await api("/api/admin/insights");

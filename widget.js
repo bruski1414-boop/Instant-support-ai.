@@ -73,7 +73,7 @@
   requestButton.addEventListener("click",async function(){
     if(!selectedQuote||!acceptance.checked||!guestName.input.value.trim()||!guestPhone.input.value.trim())return;requestKey=requestKey||newRequestKey();requestButton.disabled=true;setBookingStatus("Sending your request…");
     try{
-      var response=await fetch(api+"/api/public/"+encodeURIComponent(slug)+"/booking-requests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({quoteId:selectedQuote.quoteId,idempotencyKey:requestKey,guest:{name:guestName.input.value.trim(),phone:guestPhone.input.value.trim(),email:guestEmail.input.value.trim()||undefined}})});
+      var response=await fetch(api+"/api/public/"+encodeURIComponent(slug)+"/booking-requests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({quoteId:selectedQuote.quoteId,idempotencyKey:requestKey,quoteAccepted:acceptance.checked===true,guest:{name:guestName.input.value.trim(),phone:guestPhone.input.value.trim(),email:guestEmail.input.value.trim()||undefined}})});
       var data=await response.json();if(!response.ok)throw new Error(data.error||"The hotel could not accept this request. Please check availability again.");
       requestKey=null;
       setBookingStatus("Request saved. Reference: "+data.bookingId+". This is not a confirmed reservation; the hotel must arrange payment and confirm the booking.");

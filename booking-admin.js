@@ -48,7 +48,7 @@ async function listHotelBookings({ db, organizationId, state, limit = 50, offset
   const limitPosition = params.length - 1;
   const offsetPosition = params.length;
   const result = await db.query(
-    `SELECT id,state,guest_name,guest_phone,guest_email,check_in::text AS check_in,check_out::text AS check_out,room_type_id,guest_count,currency,total_amount_minor::text AS total_amount_minor,deposit_amount_minor::text AS deposit_amount_minor,balance_amount_minor::text AS balance_amount_minor,payment_verified_at,pms_provider,pms_booking_id,last_error_code,created_at,updated_at FROM hotel_bookings WHERE ${where} ORDER BY created_at DESC,id DESC LIMIT $${limitPosition} OFFSET $${offsetPosition}`,
+    `SELECT id,state,guest_name,guest_phone,guest_email,check_in::text AS check_in,check_out::text AS check_out,room_type_id,guest_count,currency,total_amount_minor::text AS total_amount_minor,deposit_amount_minor::text AS deposit_amount_minor,balance_amount_minor::text AS balance_amount_minor,payment_verified_at,quote_accepted_at,quote_acceptance_version,pms_provider,pms_booking_id,last_error_code,created_at,updated_at FROM hotel_bookings WHERE ${where} ORDER BY created_at DESC,id DESC LIMIT $${limitPosition} OFFSET $${offsetPosition}`,
     params
   );
   return { bookings: result.rows, limit, offset };

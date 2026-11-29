@@ -80,8 +80,8 @@ async function reviewBookingChangeRequest(db, input = {}) {
   const status = input.status;
   const staffNote = typeof input.staffNote === "string" ? input.staffNote.trim() : "";
   if (!db || typeof db.connect !== "function" || !input.organizationId || !input.requestId || !input.reviewedBy ||
-      !["reviewed", "rejected"].includes(status) || staffNote.length > 2000) {
-    fail("INVALID_BOOKING_CHANGE_REVIEW", "A valid review decision and staff identity are required.");
+      !["reviewed", "rejected"].includes(status) || staffNote.length > 2000 || (status === "rejected" && !staffNote)) {
+    fail("INVALID_BOOKING_CHANGE_REVIEW", "A valid review decision and staff identity are required; rejected requests also need a staff note.");
   }
   const client = await db.connect();
   try {

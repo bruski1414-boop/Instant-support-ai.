@@ -196,6 +196,9 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
   </div>
   <div class="actions" style="margin:12px 0"><button class="btn" id="bookingPrevious" type="button" disabled>← Previous 50</button><button class="btn" id="bookingNext" type="button" disabled>Next 50 →</button></div>
   <div class="card tablewrap"><table class="table"><thead><tr><th>GUEST</th><th>STAY</th><th>ROOM / GUESTS</th><th>TOTAL / 50% DEPOSIT</th><th>STATUS</th><th>QUOTE ACCEPTED</th><th>DEPOSIT</th><th>HOTEL SYSTEM</th><th>REQUESTED</th></tr></thead><tbody id="bookingRows"><tr><td colspan="9" class="empty">Select Bookings to load requests.</td></tr></tbody></table></div>
+   <div class="sectionrow" style="margin-top:22px"><h2>Cancellation & modification requests</h2><span class="muted">Hotel review queue</span></div>
+   <p class="muted" style="font-size:12px">Reviewing a request records the hotel decision only. It does not alter the reservation in the PMS or initiate a refund.</p>
+   <div class="card tablewrap"><table class="table"><thead><tr><th>GUEST / BOOKING</th><th>REQUEST</th><th>REASON</th><th>PROPOSED CHANGE</th><th>STATUS</th><th>RECEIVED</th><th>REVIEW</th></tr></thead><tbody id="bookingChangeRows"><tr><td colspan="7" class="empty">Loading requests…</td></tr></tbody></table></div>
  </section>
  <section id="panel-integrations" class="panel">
   <div class="sectionrow"><h2>Hotel system (PMS) integrations</h2><span class="muted">Live capability status</span></div>
@@ -556,6 +559,16 @@ async function loadBookingNotificationHealth(){
  const issueRows=issues.map(x=>'<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)"><span><strong>'+safe(x.status)+'</strong> · '+safe(x.last_error_code||"delivery_issue")+' · '+safe(x.attempts)+' attempts</span>'+(x.status==="dead_letter"&&["owner","admin"].includes(currentRole)?'<button class="btn" data-retry-booking-notification="'+safe(x.id)+'">Retry this notification</button>':"")+'</div>').join("");
  $("bookingNotificationHealth").innerHTML='<div>'+safe(summary)+'</div>'+(issues.length?'<div style="margin-top:8px"><strong>Recent issues</strong>'+issueRows+'</div>':"");
 }
+async function loadBookingChangeRequests(){
+ const d=await api("/api/admin/booking-change-requests");
+ const requests=d.requests||[];
+ const rows=requests.map(x=>{
+  const proposal=x.request_type==="cancellation"?"Cancellation requested":([x.proposed_check_in,x.proposed_check_out].filter(Boolean).join(" → ")+(x.proposed_room_type_id?" · Room: "+x.proposed_room_type_id:"")||"Details not supplied");
+  const decision=["owner","admin"].includes(currentRole)&&x.status==="pending_review"?'<button class="btn" data-change-review="reviewed" data-id="'+safe(x.id)+'">Mark reviewed</button> <button class="btn" data-change-review="rejected" data-id="'+safe(x.id)+'">Reject</button>':"—";
+  return '<tr><td><strong>'+safe(x.guest_name)+'</strong><div class="muted" style="font-size:12px">'+safe(x.booking_id)+'</div><div class="muted" style="font-size:12px">Stay: '+safe(x.check_in)+' → '+safe(x.check_out)+'</div></td><td>'+safe(x.request_type)+'</td><td>'+safe(x.reason)+'</td><td>'+safe(proposal)+'</td><td>'+safe(x.status)+'</td><td>'+date(x.created_at)+'</td><td>'+decision+'</td></tr>';
+ }).join("");
+ $("bookingChangeRows").innerHTML=rows||'<tr><td colspan="7" class="empty">No cancellation or modification requests.</td></tr>';
+}
 async function loadHotelBookings(){
  await loadBookingNotificationHealth();
  const filter=$("bookingStateFilter").value;
@@ -656,6 +669,20 @@ $("bookingRows").addEventListener("click",async e=>{
   await loadHotelBookings();
  }catch(err){notice(err.message,"error");b.disabled=false;}
 });
+$("bookingChangeRows").addEventListener("click",async e=>{
+ const button=e.target.closest("button[data-change-review]");
+ if(!button)return;
+ const status=button.dataset.changeReview;
+ const staffNote=prompt(status==="rejected"?"Add a brief reason for rejecting this request:":"Optional staff review note:");
+ if(staffNote===null)return;
+ if(status==="rejected"&&!staffNote.trim()){notice("A reason is required when rejecting a request.","error");return;}
+ button.disabled=true;
+ try{
+  const result=await api("/api/admin/booking-change-requests/"+encodeURIComponent(button.dataset.id)+"/review",{method:"POST",body:JSON.stringify({status,staffNote})});
+  showToast(result.notice||"Review decision saved.");
+  await loadBookingChangeRequests();
+ }catch(err){notice(err.message,"error");button.disabled=false;}
+});
 $("bookingStateFilter").addEventListener("change",()=>{bookingOffset=0;loadHotelBookings();});
 $("bookingPrevious").addEventListener("click",()=>{bookingOffset=Math.max(0,bookingOffset-50);loadHotelBookings();});
 $("bookingNext").addEventListener("click",()=>{bookingOffset+=50;loadHotelBookings();});
@@ -672,7 +699,7 @@ $("bookingNotificationHealth").addEventListener("click",async event=>{
  button.disabled=true;
  try{
   await api("/api/admin/booking-notifications/"+encodeURIComponent(button.dataset.retryBookingNotification)+"/retry",{method:"POST",body:"{}"});
-  await loadBookingNotificationHealth();
+  await Promise.all([loadBookingNotificationHealth(),loadBookingChangeRequests()]);
   notice("Notification returned to the retry queue.","success");
  }catch(e){notice(e.message,"error");button.disabled=false;}
 });

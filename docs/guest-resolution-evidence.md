@@ -42,7 +42,7 @@ Composite foreign keys bind the event to the same tenant conversation and assist
 
 ## Report definitions
 
-The owner/staff performance report uses a rolling 720-hour UTC window with inclusive start and exclusive end, based on `confirmed_at`.
+The owner/admin performance report uses a rolling 720-hour UTC window with inclusive start and exclusive end, based on `confirmed_at`. Staff accounts receive HTTP 403; the endpoint returns aggregate counts only and never exposes guest tokens or transcript content.
 
 - **Guest-reported conversations:** distinct conversations with at least one explicit guest confirmation in the window.
 - **Self-service candidates:** a subset with exactly one confirmation ever, no staff message, no escalation, and no later message after the confirmation.

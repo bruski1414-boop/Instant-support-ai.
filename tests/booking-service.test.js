@@ -38,6 +38,29 @@ test("does not return guest confirmation until PMS outcome persistence succeeds"
   assert.equal(result.confirmed, true);
 });
 
+test("a PMS timeout is persisted as pending so webhook retries cannot resubmit it", async () => {
+  const { booking, paymentEvidence } = fixtures();
+  let persisted;
+  const result = await createAndPersistReservation({
+    booking, bookingId: "booking-timeout", organizationId: "hotel-a",
+    paymentEvidence, provider: "mews",
+    pms: { async createBooking() { throw new Error("network timeout"); } },
+    async persistOutcome(org, id, provider, outcome) {
+      persisted = { org, id, provider, outcome };
+      return { state: outcome.state, duplicate: false };
+    },
+  });
+  assert.equal(persisted.org, "hotel-a");
+  assert.equal(persisted.id, "booking-timeout");
+  assert.equal(persisted.provider, "mews");
+  assert.equal(persisted.outcome.state, "booking_pending");
+  assert.equal(persisted.outcome.reason, "pms_result_unknown");
+  assert.equal(result.state, "booking_pending");
+  assert.equal(result.confirmed, false);
+  assert.equal(result.requiresStaffReview, true);
+  assert.equal(result.pmsBookingId, undefined);
+});
+
 test("a database failure after PMS confirmation keeps guest status pending for staff review", async () => {
   const { booking, paymentEvidence } = fixtures();
   const result = await createAndPersistReservation({
@@ -104,7 +127,8 @@ function orchestratorDb({ bookingState = "payment_verified", connection = null }
         return { rowCount: bookingState ? 1 : 0, rows: bookingState ? [{ state: bookingState }] : [] };
       }
       if (sql.includes("FROM pms_connections")) {
-        return { rowCount: connection ? 1 : 0, rows: connection ? [connection] : [] };
+        const matches = Boolean(connection) && (!sql.includes("mode='production'") || connection.mode === "production");
+        return { rowCount: matches ? 1 : 0, rows: matches ? [connection] : [] };
       }
       throw new Error("Unexpected SQL: " + sql);
     },
@@ -115,20 +139,58 @@ test("verified deposit with no connected PMS stays unconfirmed for staff review"
   const db = orchestratorDb();
   let reservationCalls = 0;
   const orchestrate = createVerifiedDepositPmsOrchestrator({
-    db, vault: { decrypt() { throw new Error("must not decrypt"); } },
+    db, vault: { configured: true, decrypt() { throw new Error("must not decrypt"); } },
     pmsRegistry: {},
     async createReservation() { reservationCalls += 1; },
   });
   const result = await orchestrate({ organizationId: "hotel-a", bookingId: "booking-1" });
   assert.equal(result.state, "payment_verified");
   assert.equal(result.confirmed, false);
-  assert.equal(result.reason, "pms_connection_missing");
+  assert.equal(result.reason, "pms_production_connection_missing");
   assert.equal(reservationCalls, 0);
   assert.equal(db.calls[0].params[1], "hotel-a");
 });
 
+
+test("sandbox PMS connections are never used to create live guest reservations", async () => {
+  const db = orchestratorDb({ connection: {
+    provider: "sandbox-pms", mode: "sandbox", scopes: ["booking:write"], encrypted_credentials: "sandbox-ciphertext",
+  } });
+  let reservationCalls = 0;
+  const orchestrate = createVerifiedDepositPmsOrchestrator({
+    db,
+    vault: { configured: true, decrypt() { throw new Error("sandbox credentials must not be decrypted"); } },
+    pmsRegistry: {},
+    async createReservation() { reservationCalls += 1; },
+  });
+  const result = await orchestrate({ organizationId: "hotel-a", bookingId: "booking-1" });
+  assert.equal(result.state, "payment_verified");
+  assert.equal(result.confirmed, false);
+  assert.equal(result.reason, "pms_production_connection_missing");
+  assert.match(db.calls[1].sql, /mode='production'/);
+  assert.equal(reservationCalls, 0);
+});
+
+test("production PMS connection without booking:write scope cannot create reservations", async () => {
+  const db = orchestratorDb({ connection: {
+    provider: "mews", mode: "production", scopes: ["availability:read"], encrypted_credentials: "ciphertext",
+  } });
+  let reservationCalls = 0;
+  const orchestrate = createVerifiedDepositPmsOrchestrator({
+    db,
+    vault: { configured: true, decrypt() { throw new Error("credentials must not be decrypted"); } },
+    pmsRegistry: {},
+    async createReservation() { reservationCalls += 1; },
+  });
+  const result = await orchestrate({ organizationId: "hotel-a", bookingId: "booking-1" });
+  assert.equal(result.state, "payment_verified");
+  assert.equal(result.confirmed, false);
+  assert.equal(result.reason, "pms_booking_write_scope_missing");
+  assert.equal(reservationCalls, 0);
+});
+
 test("connected unsupported PMS cannot confirm and is returned as pending for review", async () => {
-  const db = orchestratorDb({ connection: { provider: "unsupported_pms", encrypted_credentials: "ciphertext" } });
+  const db = orchestratorDb({ connection: { provider: "unsupported_pms", mode: "production", scopes: ["booking:write"], encrypted_credentials: "ciphertext" } });
   let received;
   const orchestrate = createVerifiedDepositPmsOrchestrator({
     db,
@@ -148,7 +210,7 @@ test("connected unsupported PMS cannot confirm and is returned as pending for re
 });
 
 test("only a confirmed reservation result from the reservation service can be surfaced as confirmed", async () => {
-  const db = orchestratorDb({ connection: { provider: "mews", encrypted_credentials: "ciphertext" } });
+  const db = orchestratorDb({ connection: { provider: "mews", mode: "production", scopes: ["booking:write"], encrypted_credentials: "ciphertext" } });
   const orchestrate = createVerifiedDepositPmsOrchestrator({
     db,
     vault: { configured: true, decrypt: () => ({ token: "hotel-token" }) },
@@ -164,7 +226,7 @@ test("only a confirmed reservation result from the reservation service can be su
 });
 
 test("PMS timeout remains pending and is never surfaced as a guest confirmation", async () => {
-  const db = orchestratorDb({ connection: { provider: "mews", encrypted_credentials: "ciphertext" } });
+  const db = orchestratorDb({ connection: { provider: "mews", mode: "production", scopes: ["booking:write"], encrypted_credentials: "ciphertext" } });
   const orchestrate = createVerifiedDepositPmsOrchestrator({
     db,
     vault: { configured: true, decrypt: () => ({ token: "hotel-token" }) },
@@ -202,7 +264,7 @@ test("live availability uses only the tenant's connected PMS and decrypted crede
   const db = {
     async query(sql, params) {
       calls.push({ sql, params });
-      return { rowCount: 1, rows: [{ provider: "mews", encrypted_credentials: "ciphertext" }] };
+      return { rowCount: 1, rows: [{ provider: "mews", mode: "production", encrypted_credentials: "ciphertext" }] };
     },
   };
   let registryArgs;
@@ -212,7 +274,7 @@ test("live availability uses only the tenant's connected PMS and decrypted crede
     checkIn: "2027-02-10",
     checkOut: "2027-02-12",
     guestCount: 3,
-    vault: { decrypt(value) { assert.equal(value, "ciphertext"); return { accessToken: "secret" }; } },
+    vault: { configured: true, decrypt(value) { assert.equal(value, "ciphertext"); return { accessToken: "secret" }; } },
     pmsRegistry: {
       async getAvailability(provider, dates, context) {
         registryArgs = { provider, dates, context };
@@ -222,13 +284,53 @@ test("live availability uses only the tenant's connected PMS and decrypted crede
   });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].params, ["hotel-a"]);
-  assert.match(calls[0].sql, /organization_id=\$1 AND status='connected'/);
+  assert.match(calls[0].sql, /organization_id=\$1 AND status='connected' AND mode='production'/);
   assert.equal(registryArgs.provider, "mews");
   assert.deepEqual(registryArgs.dates, { checkIn: "2027-02-10", checkOut: "2027-02-12", guestCount: 3 });
   assert.deepEqual(registryArgs.context, { credentials: { accessToken: "secret" }, organizationId: "hotel-a" });
   assert.equal(result.status, "checked");
   assert.equal(result.rooms[0].availableUnits, 2);
   assert.ok(result.checkedAt);
+});
+
+test("sandbox PMS inventory is never shown as live guest availability", async () => {
+  let registryCalls = 0;
+  const result = await getHotelAvailability({
+    db: {
+      async query(sql, params) {
+        assert.deepEqual(params, ["hotel-a"]);
+        assert.match(sql, /mode='production'/);
+        return { rowCount: 0, rows: [] };
+      },
+    },
+    organizationId: "hotel-a",
+    checkIn: "2027-02-10",
+    checkOut: "2027-02-12",
+    vault: { configured: true, decrypt() { throw new Error("sandbox credentials must not be decrypted"); } },
+    pmsRegistry: { async getAvailability() { registryCalls += 1; return [{ roomTypeId: "demo", roomTypeName: "Demo room", currency: "THB", amountMinor: 1, availableUnits: 1 }]; } },
+  });
+  assert.equal(result.status, "unknown");
+  assert.equal(result.reason, "pms_connection_missing");
+  assert.deepEqual(result.rooms, []);
+  assert.equal(registryCalls, 0);
+});
+
+test("unavailable PMS encryption key prevents credential lookup and reports unknown", async () => {
+  let queries = 0;
+  let registryCalls = 0;
+  const result = await getHotelAvailability({
+    db: { async query() { queries += 1; return { rowCount: 1, rows: [{ provider: "mews", mode: "production", encrypted_credentials: "ciphertext" }] }; } },
+    organizationId: "hotel-a",
+    checkIn: "2027-02-10",
+    checkOut: "2027-02-12",
+    vault: { configured: false, decrypt() { throw new Error("must not decrypt without the key"); } },
+    pmsRegistry: { async getAvailability() { registryCalls += 1; return []; } },
+  });
+  assert.equal(result.status, "unknown");
+  assert.equal(result.reason, "pms_credentials_unavailable");
+  assert.deepEqual(result.rooms, []);
+  assert.equal(queries, 0);
+  assert.equal(registryCalls, 0);
 });
 
 test("missing PMS connection reports unknown rather than claiming sold out or available", async () => {
@@ -238,7 +340,7 @@ test("missing PMS connection reports unknown rather than claiming sold out or av
     organizationId: "hotel-a",
     checkIn: "2027-02-10",
     checkOut: "2027-02-12",
-    vault: { decrypt() { throw new Error("must not decrypt"); } },
+    vault: { configured: true, decrypt() { throw new Error("must not decrypt"); } },
     pmsRegistry: { async getAvailability() { registryCalls += 1; return []; } },
   });
   assert.equal(result.status, "unknown");
@@ -254,7 +356,7 @@ test("invalid date ranges are rejected before querying PMS connections", async (
     organizationId: "hotel-a",
     checkIn: "2027-02-12",
     checkOut: "2027-02-10",
-    vault: { decrypt() { return {}; } },
+    vault: { configured: true, decrypt() { return {}; } },
     pmsRegistry: { async getAvailability() { return []; } },
   }), error => error.code === "INVALID_DATE_RANGE");
   assert.equal(queries, 0);
@@ -262,11 +364,11 @@ test("invalid date ranges are rejected before querying PMS connections", async (
 
 test("unavailable provider capability reports unknown instead of fake availability", async () => {
   const result = await getHotelAvailability({
-    db: { async query() { return { rowCount: 1, rows: [{ provider: "sandbox", encrypted_credentials: "ciphertext" }] }; } },
+    db: { async query() { return { rowCount: 1, rows: [{ provider: "sandbox", mode: "production", encrypted_credentials: "ciphertext" }] }; } },
     organizationId: "hotel-a",
     checkIn: "2027-02-10",
     checkOut: "2027-02-12",
-    vault: { decrypt() { return {}; } },
+    vault: { configured: true, decrypt() { return {}; } },
     pmsRegistry: { async getAvailability() { throw Object.assign(new Error("unsupported"), { code: "CAPABILITY_UNAVAILABLE" }); } },
   });
   assert.equal(result.status, "unknown");
@@ -278,7 +380,7 @@ test("unavailable provider capability reports unknown instead of fake availabili
 test("booking orchestrator can be constructed in demo mode but refuses invocation without a database", async () => {
   const orchestrator = createVerifiedDepositPmsOrchestrator({
     db: null,
-    vault: { decrypt() { return {}; } },
+    vault: { configured: true, decrypt() { return {}; } },
     pmsRegistry: { async createBooking() { throw new Error("must not call"); } },
   });
   await assert.rejects(
@@ -296,7 +398,7 @@ test("availability rejects invalid guest counts before reading a hotel's PMS con
     checkIn: "2027-02-10",
     checkOut: "2027-02-12",
     guestCount: 21,
-    vault: { decrypt() { return {}; } },
+    vault: { configured: true, decrypt() { return {}; } },
     pmsRegistry: { async getAvailability() { return []; } },
   }), error => error.code === "INVALID_GUEST_COUNT");
   assert.equal(queries, 0);

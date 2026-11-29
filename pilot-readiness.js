@@ -3,6 +3,8 @@ const REQUIRED_PILOT_CHECKS = Object.freeze([
   "aiConfigured",
   "guestDataStorageEnabled",
   "staffWebhookConfigured",
+  "productionPmsAdapterTested",
+  "livePaymentProviderTested",
   "durableBackupsVerified",
   "tenantIsolationTestsPassed",
   "providerOAuthTested",

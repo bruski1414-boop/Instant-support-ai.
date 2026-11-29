@@ -11,7 +11,12 @@ Veyra AI is a hotel customer-support platform prototype. It is designed to answe
 
 ## Current deployment
 
-The Render web service is connected to PostgreSQL. GitHub Actions CI runs on Node.js 20 with a temporary PostgreSQL 16 service and executes the complete test suite, including a live two-hotel API isolation test. A successful deployment or CI run is useful evidence, but neither certifies the product for real guest data or a hotel launch.
+The Render web service is connected to PostgreSQL. GitHub Actions CI runs on Node.js 20 with a temporary PostgreSQL 16 service and executes the complete test suite, including a live two-hotel API isolation test. A successful deployment or CI run is useful evidence, but neither certifies the product for real guest data or a hotel launch. The booking-enabled pilot gate additionally requires a tested production PMS adapter with availability, booking and webhook capabilities, and a registered live payment provider verifier. The current registry has only a sandbox PMS adapter and an intentionally empty payment-provider registry, so this gate must remain closed.
+
+
+Payment-provider selection, deposit verification requirements and the current integration gaps are documented in [the payment provider onboarding decision](docs/payment-provider-onboarding.md).
+
+The staff cancellation/modification request register, review audit details and limits on what a review action changes are documented in [the booking change request workflow](docs/booking-change-requests.md).
 
 The web service and database are currently on Render's free plans. The database is scheduled to expire on 11 December 2026. Render Free Postgres has no managed backups, logical exports, or point-in-time recovery; its data can be deleted after the expiry grace period. External database connections are currently blocked by an empty IP allowlist. Do not put real hotel or guest data into this environment. A parent or guardian must manage hosting accounts, any paid upgrades, database credentials, and provider billing. See [the database backup and restore runbook](docs/database-backup-restore.md).
 
@@ -38,6 +43,7 @@ The web service and database are currently on Render's free plans. The database 
 - Hotel owners/admins can browse plain-text documents and Google Docs, choose individual files, and import them into that hotel's knowledge base. Imports are unapproved by default and must be manager-verified before guest use. SharePoint site discovery and site-root text-file browsing are included.
 - AI answer generation constrained to each hotel's approved knowledge, with conservative escalation for uncertain or sensitive requests.
 - Signed, hotel-specific staff webhooks with persisted delivery status, attempt count and a dashboard retry action for failed notifications. A missing or failed webhook always leaves a manual staff follow-up requirement.
+- Tenant-scoped cancellation/modification request queue for confirmed bookings, with owner/admin review decisions, reviewer/timestamp/note visibility, and explicit safeguards that review does not alter the reservation or issue refunds.
 - Provider-independent PMS adapter framework with a strict adapter contract for connection tests, availability lookup, booking creation and webhook verification; normalized date, availability and booking payloads; and a sandbox adapter. Sandbox checks are explicitly marked non-production and do not claim live inventory or create bookings. No live PMS vendor adapter is connected yet.
 - Separate rate limits for public guest chat and first-owner bootstrap.
 - Guest conversation storage is disabled by default until privacy and retention arrangements are approved.

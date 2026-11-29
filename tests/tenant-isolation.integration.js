@@ -5,6 +5,10 @@ import pg from "pg";
 import knowledgeLoader from "../hotel-knowledge.js";
 const { loadApprovedKnowledge } = knowledgeLoader;
 import pmsIntegration from "../pms-integration.js";
+import bookingRepository from "../booking-repository.js";
+import paymentWebhook from "../payment-webhook.js";
+import bookingService from "../booking-service.js";
+import bookingNotificationOutbox from "../booking-notification-outbox.js";
 const { recordWebhookEvent } = pmsIntegration;
 const { Pool } = pg;
 
@@ -365,6 +369,498 @@ try {
 
   const orgA = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[0].slug])).rows[0].id;
   const orgB = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[1].slug])).rows[0].id;
+
+  // Exercise the real PostgreSQL booking table and authenticated admin API:
+  // each hotel must see its own guest booking and never the other tenant's row.
+  async function seedBooking(organizationId, suffix, state) {
+    const result = await pool.query(
+      "INSERT INTO hotel_bookings(organization_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state) VALUES($1,$2,$3,$4,$5,'2027-03-10','2027-03-12','ocean-villa',2,'THB',250000,125000,125000,$6) RETURNING id",
+      [organizationId, "tenant-booking-" + tag + "-" + suffix, "Guest " + suffix, "+66812345678", suffix.toLowerCase() + "@example.test", state],
+    );
+    return result.rows[0].id;
+  }
+  const bookingAId = await seedBooking(orgA, "A", "awaiting_payment");
+  const bookingBId = await seedBooking(orgB, "B", "booking_pending");
+  const bookingCId = await seedBooking(orgA, "C", "awaiting_payment");
+  const bookingChangeAId = await seedBooking(orgA, "CHANGE-A", "confirmed");
+  const bookingChangeBId = await seedBooking(orgB, "CHANGE-B", "confirmed");
+  const changeAResponse = await fetch(baseUrl + "/api/admin/bookings/" + bookingChangeAId + "/change-requests", {
+    method: "POST",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ requestType: "cancellation", reason: "Guest asked the front desk to cancel." }),
+  });
+  assert.equal(changeAResponse.status, 201, "tenant A staff can record a cancellation request");
+  const changeABody = await changeAResponse.json();
+  assert.equal(changeABody.request.status, "pending_review");
+  assert.match(changeABody.notice, /reservation remains unchanged/);
+  const changeBResponse = await fetch(baseUrl + "/api/admin/bookings/" + bookingChangeBId + "/change-requests", {
+    method: "POST",
+    headers: { cookie: cookieB, "X-CSRF-Token": tenants[1].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ requestType: "modification", reason: "Guest asked to move dates.", proposedCheckIn: "2027-03-12", proposedCheckOut: "2027-03-15" }),
+  });
+  assert.equal(changeBResponse.status, 201, "tenant B staff can record a modification request");
+  const changeBBody = await changeBResponse.json();
+  const changeQueueA = await fetch(baseUrl + "/api/admin/booking-change-requests", { headers: { cookie: cookieA } });
+  const changeQueueABody = await changeQueueA.json();
+  assert.equal(changeQueueA.status, 200);
+  assert.ok(changeQueueABody.requests.some(row => row.id === changeABody.request.id));
+  assert.equal(changeQueueABody.requests.some(row => row.id === changeBBody.request.id), false,
+    "tenant A must not see tenant B cancellation or modification requests");
+  const crossTenantChangeReview = await fetch(baseUrl + "/api/admin/booking-change-requests/" + changeBBody.request.id + "/review", {
+    method: "POST",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ status: "rejected", staffNote: "Cross-tenant attempt" }),
+  });
+  assert.equal(crossTenantChangeReview.status, 404, "tenant A cannot review tenant B's change request");
+  const reviewAResponse = await fetch(baseUrl + "/api/admin/booking-change-requests/" + changeABody.request.id + "/review", {
+    method: "POST",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ status: "reviewed", staffNote: "Reviewed against hotel policy." }),
+  });
+  assert.equal(reviewAResponse.status, 200, "tenant A owner can record a review decision");
+  const reviewedChangeA = await pool.query(
+    "SELECT r.status,r.reviewed_by,b.state FROM hotel_booking_change_requests r JOIN hotel_bookings b ON b.id=r.booking_id AND b.organization_id=r.organization_id WHERE r.id=$1 AND r.organization_id=$2",
+    [changeABody.request.id, orgA],
+  );
+  assert.equal(reviewedChangeA.rows[0].status, "reviewed");
+  assert.equal(reviewedChangeA.rows[0].state, "confirmed",
+    "reviewing a cancellation request must not cancel the actual reservation");
+
+
+  // The PostgreSQL notification outbox must deduplicate booking requests and
+  // process only the requesting hotel's queue when a tenant scope is supplied.
+  const queuedA = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgA, bookingAId);
+  const duplicateQueuedA = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgA, bookingAId);
+  const queuedB = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgB, bookingBId);
+  assert.equal(queuedA.enqueued, true);
+  assert.equal(duplicateQueuedA.enqueued, false, "a repeated booking request must not create a second notification");
+  assert.equal(queuedB.enqueued, true);
+  const deliveredForA = [];
+  const processedA = await bookingNotificationOutbox.processBookingNotificationOutbox({
+    db: pool,
+    organizationId: orgA,
+    batchSize: 5,
+    async deliver(job) {
+      deliveredForA.push(job);
+      return { delivered: true, status: "delivered" };
+    },
+  });
+  assert.equal(processedA.processed, 1);
+  assert.equal(deliveredForA.length, 1);
+  assert.equal(deliveredForA[0].organization_id, orgA);
+  assert.equal(deliveredForA[0].booking_id, bookingAId);
+  const notificationHealthA = await bookingNotificationOutbox.getBookingNotificationHealth(pool, orgA);
+  const notificationHealthB = await bookingNotificationOutbox.getBookingNotificationHealth(pool, orgB);
+  assert.equal(notificationHealthA.delivered, 1);
+  assert.equal(notificationHealthA.pending, 0);
+  assert.equal(notificationHealthB.pending, 1);
+  assert.equal(notificationHealthB.delivered, 0,
+    "processing tenant A's outbox must leave tenant B's notification untouched");
+
+
+  // Manual dead-letter recovery is tenant-scoped and audited in the same
+  // PostgreSQL transaction. It reuses the same outbox row/event identity.
+  const retryQueued = await bookingNotificationOutbox.enqueueBookingNotification(pool, orgA, bookingCId);
+  assert.equal(retryQueued.enqueued, true);
+  await pool.query(
+    "UPDATE staff_booking_notification_outbox SET status='dead_letter',attempts=8,last_error_code='webhook_delivery_failed' WHERE id=$1 AND organization_id=$2",
+    [retryQueued.notification.id, orgA],
+  );
+  const ownerA = await pool.query(
+    "SELECT id FROM users WHERE organization_id=$1 AND email=$2",
+    [orgA, tenants[0].email],
+  );
+  assert.equal(ownerA.rowCount, 1);
+  const crossTenantRetry = await bookingNotificationOutbox.retryDeadLetterBookingNotification(pool, {
+    organizationId: orgB,
+    notificationId: retryQueued.notification.id,
+    actorUserId: ownerA.rows[0].id,
+  });
+  assert.equal(crossTenantRetry, null, "another hotel cannot retry this notification");
+  const retriedNotification = await bookingNotificationOutbox.retryDeadLetterBookingNotification(pool, {
+    organizationId: orgA,
+    notificationId: retryQueued.notification.id,
+    actorUserId: ownerA.rows[0].id,
+  });
+  assert.equal(retriedNotification.id, retryQueued.notification.id);
+  assert.equal(retriedNotification.status, "pending");
+  assert.equal(retriedNotification.attempts, 0);
+  const retryAudit = await pool.query(
+    "SELECT action,target_type,target_id FROM audit_logs WHERE organization_id=$1 AND actor_user_id=$2 AND target_id=$3",
+    [orgA, ownerA.rows[0].id, retryQueued.notification.id],
+  );
+  assert.equal(retryAudit.rowCount, 1, "successful manual retry must have one audit record");
+  assert.equal(retryAudit.rows[0].action, "booking.notification_retry_requested");
+  assert.equal(retryAudit.rows[0].target_type, "booking_notification");
+  const secondManualRetry = await bookingNotificationOutbox.retryDeadLetterBookingNotification(pool, {
+    organizationId: orgA,
+    notificationId: retryQueued.notification.id,
+    actorUserId: ownerA.rows[0].id,
+  });
+  assert.equal(secondManualRetry, null, "a duplicate retry request cannot requeue an already pending notification");
+  await pool.query(
+    "UPDATE staff_booking_notification_outbox SET status='dead_letter',attempts=8,last_error_code='webhook_delivery_failed' WHERE id=$1 AND organization_id=$2",
+    [retryQueued.notification.id, orgA],
+  );
+  const retryWithoutCsrf = await fetch(
+    baseUrl + "/api/admin/booking-notifications/" + retryQueued.notification.id + "/retry",
+    { method: "POST", headers: { cookie: cookieA } },
+  );
+  assert.equal(retryWithoutCsrf.status, 403, "manual retry must require the authenticated CSRF token");
+  const retryViaAdminApi = await fetch(
+    baseUrl + "/api/admin/booking-notifications/" + retryQueued.notification.id + "/retry",
+    {
+      method: "POST",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
+    },
+  );
+  assert.equal(retryViaAdminApi.status, 200, "an authenticated hotel owner can retry its own dead-letter notification");
+  const retryViaAdminBody = await retryViaAdminApi.json();
+  assert.equal(retryViaAdminBody.notification.id, retryQueued.notification.id);
+  assert.equal(retryViaAdminBody.notification.status, "pending");
+  const duplicateApiRetry = await fetch(
+    baseUrl + "/api/admin/booking-notifications/" + retryQueued.notification.id + "/retry",
+    {
+      method: "POST",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
+    },
+  );
+  assert.equal(duplicateApiRetry.status, 404, "the API must reject a repeated retry after the notification leaves dead letter");
+
+
+  // Reclaimed leases fence off the original worker using real CI PostgreSQL.
+  const firstLease = await bookingNotificationOutbox.claimNext(pool, orgB);
+  assert.ok(firstLease, "tenant B's pending notification should be claimable");
+  assert.ok(firstLease.lease_token, "each claim must receive a lease token");
+  await pool.query("UPDATE staff_booking_notification_outbox SET lease_expires_at=now()-interval '1 second' WHERE id=$1 AND lease_token=$2", [firstLease.id, firstLease.lease_token]);
+  const reclaimedLease = await bookingNotificationOutbox.claimNext(pool, orgB);
+  assert.ok(reclaimedLease, "an expired processing lease should be reclaimable");
+  assert.notEqual(reclaimedLease.lease_token, firstLease.lease_token);
+  const staleCompletion = await pool.query("UPDATE staff_booking_notification_outbox SET status='delivered',delivered_at=now(),lease_expires_at=NULL WHERE id=$1 AND status='processing' AND lease_token=$2", [firstLease.id, firstLease.lease_token]);
+  assert.equal(staleCompletion.rowCount, 0, "the old worker must not complete a reclaimed job");
+  const currentCompletion = await pool.query("UPDATE staff_booking_notification_outbox SET status='delivered',delivered_at=now(),lease_expires_at=NULL WHERE id=$1 AND status='processing' AND lease_token=$2", [reclaimedLease.id, reclaimedLease.lease_token]);
+  assert.equal(currentCompletion.rowCount, 1, "the current lease owner can complete the job");
+  // Exercise payment idempotency and tenant scoping against real PostgreSQL
+  // transactions, not the in-memory fake database used by unit tests.
+  const paymentEvent = {
+    signatureVerified: true,
+    eventId: "deposit-event-" + tag,
+    bookingId: bookingAId,
+    paymentId: "deposit-payment-" + tag,
+    amountMinor: 125000,
+    currency: "THB",
+    status: "succeeded",
+  };
+  const acceptedDeposit = await bookingRepository.recordVerifiedDeposit(
+    pool, orgA, "integrationpay", paymentEvent,
+  );
+  assert.deepEqual(acceptedDeposit, {
+    accepted: true, duplicate: false, state: "payment_verified",
+  }, "an exact verified deposit must advance the booking in PostgreSQL");
+  const duplicateDeposit = await bookingRepository.recordVerifiedDeposit(
+    pool, orgA, "integrationpay", paymentEvent,
+  );
+  assert.deepEqual(duplicateDeposit, {
+    accepted: false, duplicate: true, state: "already_processed",
+  }, "a repeated payment event must be idempotent in PostgreSQL");
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgA, "integrationpay", {
+      ...paymentEvent, amountMinor: 125001,
+    }),
+    error => error.code === "PAYMENT_EVENT_ID_COLLISION",
+    "reusing an event ID with altered payment details must be rejected",
+  );
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgB, "integrationpay", paymentEvent),
+    error => error.code === "BOOKING_NOT_FOUND",
+    "a different hotel must not apply a payment to another hotel's booking",
+  );
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgA, "integrationpay", {
+      ...paymentEvent,
+      eventId: "wrong-amount-" + tag,
+      bookingId: bookingCId,
+      paymentId: "wrong-amount-payment-" + tag,
+      amountMinor: 124999,
+    }),
+    error => error.code === "PAYMENT_AMOUNT_MISMATCH",
+    "a payment below the exact deposit must be rejected by PostgreSQL",
+  );
+  await assert.rejects(
+    () => bookingRepository.recordVerifiedDeposit(pool, orgA, "integrationpay", {
+      ...paymentEvent,
+      eventId: "wrong-currency-" + tag,
+      bookingId: bookingCId,
+      paymentId: "wrong-currency-payment-" + tag,
+      currency: "USD",
+    }),
+    error => error.code === "PAYMENT_AMOUNT_MISMATCH",
+    "a numerically matching payment in the wrong currency must be rejected by PostgreSQL",
+  );
+  const rejectedPaymentBooking = await pool.query(
+    "SELECT state FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingCId, orgA],
+  );
+  assert.equal(rejectedPaymentBooking.rows[0].state, "awaiting_payment",
+    "rejected amount/currency events must not advance the booking");
+  const rejectedPaymentEvents = await pool.query(
+    "SELECT count(*)::int AS count FROM payment_webhook_events WHERE organization_id=$1 AND provider=$2 AND external_event_id = ANY($3::text[])",
+    [orgA, "integrationpay", ["wrong-amount-" + tag, "wrong-currency-" + tag]],
+  );
+  assert.equal(rejectedPaymentEvents.rows[0].count, 0,
+    "failed payment validation must roll back the webhook event rows too");
+  const persistedPayment = await pool.query(
+    "SELECT state,payment_provider,payment_provider_payment_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingAId, orgA],
+  );
+  assert.equal(persistedPayment.rows[0].state, "payment_verified");
+  assert.equal(persistedPayment.rows[0].payment_provider, "integrationpay");
+  assert.equal(persistedPayment.rows[0].payment_provider_payment_id, paymentEvent.paymentId);
+  const paymentEventCount = await pool.query(
+    "SELECT count(*)::int AS count FROM payment_webhook_events WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
+    [orgA, "integrationpay", paymentEvent.eventId],
+  );
+  assert.equal(paymentEventCount.rows[0].count, 1, "PostgreSQL must persist only one row for a repeated payment event");
+
+  // Exercise the complete verified-deposit -> PostgreSQL -> PMS -> PostgreSQL
+  // lifecycle with a simulated provider adapter and CI-only credentials.
+  // This never contacts a real payment processor or hotel reservation system.
+  const bookingDId = await seedBooking(orgA, "D", "awaiting_payment");
+  await pool.query(
+    "INSERT INTO pms_connections(organization_id,provider,mode,status,encrypted_credentials,scopes,connected_at) VALUES($1,'mews','production','connected','ci-only-encrypted-credentials',ARRAY['booking:write'],now()) ON CONFLICT(organization_id,provider) DO UPDATE SET mode='production',status='connected',encrypted_credentials='ci-only-encrypted-credentials',scopes=ARRAY['booking:write'],connected_at=now()",
+    [orgA],
+  );
+  const verifiedWebhook = await paymentWebhook.processPaymentWebhook({
+    db: pool,
+    organizationId: orgA,
+    provider: "integrationpay",
+    headers: {},
+    rawBody: Buffer.from('{"event":"synthetic-ci-payment"}'),
+    secret: "ci-only-secret",
+    verify({ rawBody, secret }) {
+      assert.equal(secret, "ci-only-secret");
+      assert.equal(rawBody.toString(), '{"event":"synthetic-ci-payment"}');
+      return {
+        signatureVerified: true,
+        eventId: "full-lifecycle-event-" + tag,
+        bookingId: bookingDId,
+        paymentId: "full-lifecycle-payment-" + tag,
+        amountMinor: 125000,
+        currency: "THB",
+        status: "succeeded",
+      };
+    },
+  });
+  assert.equal(verifiedWebhook.state, "payment_verified");
+  let pmsCreateCalls = 0;
+  const orchestrateVerifiedDeposit = bookingService.createVerifiedDepositPmsOrchestrator({
+    db: pool,
+    vault: {
+      configured: true,
+      decrypt(value) {
+        assert.equal(value, "ci-only-encrypted-credentials");
+        return { accessToken: "ci-only-pms-token" };
+      },
+    },
+    pmsRegistry: {
+      async createBooking(provider, request, context) {
+        pmsCreateCalls += 1;
+        assert.equal(provider, "mews");
+        assert.equal(context.credentials.accessToken, "ci-only-pms-token");
+        assert.equal(request.idempotencyKey, "tenant-booking-" + tag + "-D");
+        return { bookingId: "ci-mews-reservation-" + tag, status: "confirmed" };
+      },
+    },
+  });
+  const lifecycleOutcome = await orchestrateVerifiedDeposit({
+    organizationId: orgA,
+    bookingId: bookingDId,
+  });
+  assert.equal(lifecycleOutcome.state, "confirmed");
+  assert.equal(lifecycleOutcome.confirmed, true);
+  assert.equal(pmsCreateCalls, 1);
+  const durableLifecycle = await pool.query(
+    "SELECT b.state,b.payment_provider,b.payment_provider_payment_id,b.pms_provider,b.pms_booking_id,a.status AS attempt_status,a.pms_booking_id AS attempt_booking_id FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
+    [bookingDId, orgA],
+  );
+  assert.equal(durableLifecycle.rowCount, 1);
+  assert.equal(durableLifecycle.rows[0].state, "confirmed");
+  assert.equal(durableLifecycle.rows[0].payment_provider, "integrationpay");
+  assert.equal(durableLifecycle.rows[0].payment_provider_payment_id, "full-lifecycle-payment-" + tag);
+  assert.equal(durableLifecycle.rows[0].pms_provider, "mews");
+  assert.equal(durableLifecycle.rows[0].pms_booking_id, "ci-mews-reservation-" + tag);
+  assert.equal(durableLifecycle.rows[0].attempt_status, "confirmed");
+  assert.equal(durableLifecycle.rows[0].attempt_booking_id, "ci-mews-reservation-" + tag);
+  const duplicateLifecycle = await orchestrateVerifiedDeposit({
+    organizationId: orgA,
+    bookingId: bookingDId,
+  });
+  assert.equal(duplicateLifecycle.state, "confirmed");
+  assert.equal(pmsCreateCalls, 1, "a repeated orchestration call must not create a second PMS reservation");
+
+  // A PMS timeout is ambiguous: persist booking_pending and never blindly
+  // submit a second reservation on webhook redelivery.
+  const bookingEId = await seedBooking(orgA, "E", "awaiting_payment");
+  const timeoutWebhook = await paymentWebhook.processPaymentWebhook({
+    db: pool,
+    organizationId: orgA,
+    provider: "integrationpay",
+    headers: {},
+    rawBody: Buffer.from('{"event":"synthetic-ci-timeout-payment"}'),
+    secret: "ci-only-secret",
+    verify() {
+      return {
+        signatureVerified: true,
+        eventId: "timeout-lifecycle-event-" + tag,
+        bookingId: bookingEId,
+        paymentId: "timeout-lifecycle-payment-" + tag,
+        amountMinor: 125000,
+        currency: "THB",
+        status: "succeeded",
+      };
+    },
+  });
+  assert.equal(timeoutWebhook.state, "payment_verified");
+  let timeoutPmsCalls = 0;
+  const orchestrateTimeout = bookingService.createVerifiedDepositPmsOrchestrator({
+    db: pool,
+    vault: {
+      configured: true,
+      decrypt: () => ({ accessToken: "ci-only-pms-token" }),
+    },
+    pmsRegistry: {
+      async createBooking() {
+        timeoutPmsCalls += 1;
+        throw Object.assign(new Error("synthetic provider timeout"), { code: "PROVIDER_TIMEOUT" });
+      },
+    },
+  });
+  const timeoutOutcome = await orchestrateTimeout({
+    organizationId: orgA,
+    bookingId: bookingEId,
+  });
+  assert.equal(timeoutOutcome.state, "booking_pending");
+  assert.equal(timeoutOutcome.confirmed, false);
+  assert.equal(timeoutOutcome.requiresStaffReview, true);
+  assert.equal(timeoutOutcome.reason, "pms_result_unknown");
+  assert.equal(timeoutPmsCalls, 1);
+  const pendingAfterTimeout = await pool.query(
+    "SELECT b.state,b.pms_booking_id,a.status AS attempt_status FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
+    [bookingEId, orgA],
+  );
+  assert.equal(pendingAfterTimeout.rowCount, 1);
+  assert.equal(pendingAfterTimeout.rows[0].state, "booking_pending");
+  assert.equal(pendingAfterTimeout.rows[0].pms_booking_id, null);
+  assert.equal(pendingAfterTimeout.rows[0].attempt_status, "pending");
+  const timeoutRedeliveryOutcome = await orchestrateTimeout({
+    organizationId: orgA,
+    bookingId: bookingEId,
+  });
+  assert.equal(timeoutRedeliveryOutcome.state, "booking_pending");
+  assert.equal(timeoutRedeliveryOutcome.confirmed, false);
+  assert.equal(timeoutPmsCalls, 1,
+    "an ambiguous PMS timeout must not trigger a second automatic reservation submission");
+
+  // Staff reconciliation must use authoritative provider lookups. A pending
+  // lookup stays pending; only an explicit confirmed result advances state.
+  const bookingFId = await seedBooking(orgA, "F", "booking_pending");
+  const storedReference = "ci-mews-existing-" + tag;
+  await pool.query(
+    "UPDATE hotel_bookings SET pms_provider='mews',pms_booking_id=$3 WHERE id=$1 AND organization_id=$2",
+    [bookingFId, orgA, storedReference],
+  );
+  await pool.query(
+    "INSERT INTO hotel_pms_booking_attempts(organization_id,booking_id,provider,status,pms_booking_id) VALUES($1,$2,'mews','pending',$3)",
+    [orgA, bookingFId, storedReference],
+  );
+  const reconciledF = await bookingRepository.recordReconciledPmsOutcome(
+    pool, orgA, bookingFId, "mews",
+    { status: "confirmed", bookingId: storedReference },
+  );
+  assert.deepEqual(reconciledF, { state: "confirmed", duplicate: false });
+  const confirmedF = await pool.query(
+    "SELECT state,pms_provider,pms_booking_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingFId, orgA],
+  );
+  assert.equal(confirmedF.rows[0].state, "confirmed");
+  assert.equal(confirmedF.rows[0].pms_booking_id, storedReference);
+
+  const bookingGId = await seedBooking(orgA, "G", "booking_pending");
+  const originalRequestKey = "tenant-booking-" + tag + "-G";
+  await pool.query(
+    "UPDATE hotel_bookings SET pms_provider='mews' WHERE id=$1 AND organization_id=$2",
+    [bookingGId, orgA],
+  );
+  await pool.query(
+    "INSERT INTO hotel_pms_booking_attempts(organization_id,booking_id,provider,status,pms_booking_id) VALUES($1,$2,'mews','pending',NULL)",
+    [orgA, bookingGId],
+  );
+  const discoveredReference = "ci-mews-discovered-" + tag;
+  const discoveredPending = await bookingRepository.recordReconciledPmsOutcomeByIdempotencyKey(
+    pool, orgA, bookingGId, "mews",
+    { status: "pending", bookingId: discoveredReference, idempotencyKey: originalRequestKey },
+  );
+  assert.deepEqual(discoveredPending, {
+    state: "booking_pending", duplicate: false, lookupStatus: "pending", referenceStored: true,
+  });
+  const stillPendingG = await pool.query(
+    "SELECT state,pms_booking_id,last_error_code FROM hotel_bookings WHERE id=$1 AND organization_id=$2",
+    [bookingGId, orgA],
+  );
+  assert.equal(stillPendingG.rows[0].state, "booking_pending");
+  assert.equal(stillPendingG.rows[0].pms_booking_id, discoveredReference);
+  const confirmedG = await bookingRepository.recordReconciledPmsOutcome(
+    pool, orgA, bookingGId, "mews",
+    { status: "confirmed", bookingId: discoveredReference },
+  );
+  assert.deepEqual(confirmedG, { state: "confirmed", duplicate: false });
+  const durableG = await pool.query(
+    "SELECT b.state,a.status AS attempt_status,a.pms_booking_id FROM hotel_bookings b JOIN hotel_pms_booking_attempts a ON a.organization_id=b.organization_id AND a.booking_id=b.id WHERE b.id=$1 AND b.organization_id=$2",
+    [bookingGId, orgA],
+  );
+  assert.equal(durableG.rows[0].state, "confirmed");
+  assert.equal(durableG.rows[0].attempt_status, "confirmed");
+  assert.equal(durableG.rows[0].pms_booking_id, discoveredReference);
+
+  await assert.rejects(
+    () => bookingRepository.recordReconciledPmsOutcome(
+      pool, orgB, bookingFId, "mews",
+      { status: "confirmed", bookingId: storedReference },
+    ),
+    error => error.code === "BOOKING_NOT_FOUND",
+    "a different hotel must not reconcile another hotel's PMS reservation",
+  );
+
+
+
+  const bookingsAResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieA } });
+  const bookingsBResponse = await fetch(baseUrl + "/api/admin/bookings", { headers: { cookie: cookieB } });
+  assert.equal(bookingsAResponse.status, 200, "tenant A staff can read its booking queue");
+  assert.equal(bookingsBResponse.status, 200, "tenant B staff can read its booking queue");
+  const bookingsABody = await bookingsAResponse.json();
+  const bookingsBBody = await bookingsBResponse.json();
+  assert.ok(bookingsABody.bookings.some(row => row.id === bookingAId), "tenant A must see its own booking");
+  assert.ok(!bookingsABody.bookings.some(row => row.id === bookingBId), "tenant A must not see tenant B's booking");
+  assert.ok(bookingsBBody.bookings.some(row => row.id === bookingBId), "tenant B must see its own booking");
+  assert.ok(!bookingsBBody.bookings.some(row => row.id === bookingAId), "tenant B must not see tenant A's booking");
+  assert.equal(JSON.stringify(bookingsABody).includes("Guest B"), false, "tenant A response must not expose tenant B guest details");
+  assert.equal(JSON.stringify(bookingsBBody).includes("Guest A"), false, "tenant B response must not expose tenant A guest details");
+  const filteredBookingsA = await fetch(baseUrl + "/api/admin/bookings?state=awaiting_payment&limit=1&offset=0", { headers: { cookie: cookieA } });
+  const filteredBookingsABody = await filteredBookingsA.json();
+  assert.equal(filteredBookingsA.status, 200, "tenant A can filter its own booking queue");
+  assert.equal(filteredBookingsABody.bookings.length, 1);
+  assert.equal(filteredBookingsABody.bookings[0].id, bookingCId, "the still-unpaid booking should remain in the awaiting-payment queue");
+  assert.equal(filteredBookingsABody.limit, 1);
+  assert.equal(filteredBookingsABody.offset, 0);
+  const filteredBookingsB = await fetch(baseUrl + "/api/admin/bookings?state=booking_pending", { headers: { cookie: cookieB } });
+  const filteredBookingsBBody = await filteredBookingsB.json();
+  assert.equal(filteredBookingsB.status, 200, "tenant B can filter its own booking queue");
+  assert.equal(filteredBookingsBBody.bookings.length, 1);
+  assert.equal(filteredBookingsBBody.bookings[0].id, bookingBId);
+  const invalidBookingState = await fetch(baseUrl + "/api/admin/bookings?state=not-a-real-state", { headers: { cookie: cookieA } });
+  assert.equal(invalidBookingState.status, 400, "invalid booking state filters must be rejected");
+  const invalidBookingLimit = await fetch(baseUrl + "/api/admin/bookings?limit=101", { headers: { cookie: cookieA } });
+  assert.equal(invalidBookingLimit.status, 400, "oversized booking page requests must be rejected");
   const webhookReceivedAt = new Date();
   const webhookEvent = {
     eventId: "tenant-isolation-event-" + tag,
@@ -429,7 +925,7 @@ try {
   const preservedB = await pool.query("SELECT id FROM knowledge_documents WHERE id=$1 AND organization_id=$2", [tenants[1].knowledgeId, orgB]);
   assert.equal(deletedA.rowCount, 0, "tenant A's selected document must be deleted");
   assert.equal(preservedB.rowCount, 1, "tenant A deletion must not affect tenant B's document");
-  console.log("PASS: tenant-scoped transcripts, knowledge, storage connections, revenue offers and sale attribution verified for two hotel workspaces.");
+  console.log("PASS: tenant-scoped transcripts, knowledge, storage connections, PMS connections, guest booking queues, revenue offers, sale attribution and webhook inbox verified for two hotel workspaces.");
 } finally {
   if (serverReady) {
     for (const tenant of tenants) {

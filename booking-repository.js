@@ -11,11 +11,18 @@ const BOOKING_SCHEMA = [
   "CREATE UNIQUE INDEX IF NOT EXISTS organization_payment_endpoint_token_idx ON organization_payment_connections(webhook_endpoint_token_hash) WHERE webhook_endpoint_token_hash IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS hotel_bookings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,quote_id UUID,idempotency_key TEXT NOT NULL,guest_name TEXT NOT NULL,guest_phone TEXT NOT NULL,guest_email TEXT,check_in DATE NOT NULL,check_out DATE NOT NULL,room_type_id TEXT NOT NULL,guest_count INTEGER NOT NULL CHECK(guest_count BETWEEN 1 AND 20),currency CHAR(3) NOT NULL,total_amount_minor BIGINT NOT NULL CHECK(total_amount_minor>0),deposit_amount_minor BIGINT NOT NULL CHECK(deposit_amount_minor>0),balance_amount_minor BIGINT NOT NULL CHECK(balance_amount_minor>=0),state TEXT NOT NULL DEFAULT 'awaiting_payment' CHECK(state IN ('awaiting_payment','payment_pending','payment_verified','booking_pending','confirmed','payment_failed','booking_failed','cancelled')),payment_provider TEXT,payment_provider_payment_id TEXT,payment_verified_at TIMESTAMPTZ,pms_provider TEXT,pms_booking_id TEXT,last_error_code TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,idempotency_key),CHECK(deposit_amount_minor+balance_amount_minor=total_amount_minor))",
   "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_id UUID",
+  "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_accepted_at TIMESTAMPTZ",
+  "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_acceptance_version TEXT",
   "CREATE UNIQUE INDEX IF NOT EXISTS hotel_bookings_quote_idx ON hotel_bookings(organization_id,quote_id) WHERE quote_id IS NOT NULL",
   "CREATE UNIQUE INDEX IF NOT EXISTS hotel_bookings_payment_reference_idx ON hotel_bookings(organization_id,payment_provider,payment_provider_payment_id) WHERE payment_provider_payment_id IS NOT NULL",
   "CREATE UNIQUE INDEX IF NOT EXISTS hotel_bookings_pms_reference_idx ON hotel_bookings(organization_id,pms_provider,pms_booking_id) WHERE pms_booking_id IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS hotel_bookings_org_state_time_idx ON hotel_bookings(organization_id,state,created_at DESC)",
+  "CREATE TABLE IF NOT EXISTS hotel_booking_change_requests(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,booking_id UUID NOT NULL REFERENCES hotel_bookings(id) ON DELETE CASCADE,request_type TEXT NOT NULL CHECK(request_type IN ('cancellation','modification')),reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 2000),proposed_check_in DATE,proposed_check_out DATE,proposed_room_type_id TEXT,status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('pending_review','reviewed','rejected')),staff_note TEXT NOT NULL DEFAULT '',created_by UUID REFERENCES users(id) ON DELETE SET NULL,reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,reviewed_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),CHECK((request_type='cancellation' AND proposed_check_in IS NULL AND proposed_check_out IS NULL AND proposed_room_type_id IS NULL) OR request_type='modification'))",
+  "CREATE UNIQUE INDEX IF NOT EXISTS hotel_booking_change_one_open_idx ON hotel_booking_change_requests(organization_id,booking_id,request_type) WHERE status='pending_review'",
   "CREATE TABLE IF NOT EXISTS hotel_pms_booking_attempts(organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,booking_id UUID NOT NULL REFERENCES hotel_bookings(id) ON DELETE CASCADE,provider TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'started' CHECK(status IN ('started','confirmed','pending')),pms_booking_id TEXT,started_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(organization_id,booking_id))",
+  "CREATE TABLE IF NOT EXISTS staff_booking_notification_outbox(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,booking_id UUID NOT NULL REFERENCES hotel_bookings(id) ON DELETE CASCADE,event_type TEXT NOT NULL DEFAULT 'booking_requested' CHECK(event_type='booking_requested'),status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','delivered','dead_letter')),attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),lease_expires_at TIMESTAMPTZ,lease_token UUID,last_attempt_at TIMESTAMPTZ,delivered_at TIMESTAMPTZ,last_error_code TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,booking_id,event_type))",
+  "ALTER TABLE staff_booking_notification_outbox ADD COLUMN IF NOT EXISTS lease_token UUID",
+  "CREATE INDEX IF NOT EXISTS staff_booking_notification_due_idx ON staff_booking_notification_outbox(status,next_attempt_at) WHERE status IN ('pending','processing')",
   "CREATE TABLE IF NOT EXISTS payment_webhook_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,external_event_id TEXT NOT NULL,payload_sha256 CHAR(64) NOT NULL,received_at TIMESTAMPTZ NOT NULL DEFAULT now(),status TEXT NOT NULL DEFAULT 'received' CHECK(status IN ('received','processed','ignored','failed')),processed_at TIMESTAMPTZ,UNIQUE(organization_id,provider,external_event_id))",
   "CREATE INDEX IF NOT EXISTS payment_webhook_events_org_time_idx ON payment_webhook_events(organization_id,received_at DESC)"
 ];
@@ -108,6 +115,7 @@ async function createBookingRecord(db, organizationId, input) {
  */
 async function createBookingRecordFromQuote(db, organizationId, input = {}) {
   if (typeof organizationId !== "string" || !organizationId) fail("INVALID_BOOKING_TENANT", "A hotel workspace is required.");
+  if (input.quoteAccepted !== true) fail("QUOTE_ACCEPTANCE_REQUIRED", "Review and accept the room quote before sending a booking request.", 400);
   const quoteId = typeof input.quoteId === "string" ? input.quoteId.trim() : "";
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(quoteId) ||
@@ -151,7 +159,7 @@ async function createBookingRecordFromQuote(db, organizationId, input = {}) {
     );
     if (!consumed.rowCount) fail("QUOTE_ALREADY_USED", "This room quote has already been used. Please check availability again.", 409);
     const inserted = await client.query(
-      "INSERT INTO hotel_bookings(organization_id,quote_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'awaiting_payment') RETURNING id,state",
+      "INSERT INTO hotel_bookings(organization_id,quote_id,idempotency_key,guest_name,guest_phone,guest_email,check_in,check_out,room_type_id,guest_count,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,state,quote_accepted_at,quote_acceptance_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'awaiting_payment',now(),'guest-quote-v1') RETURNING id,state",
       [organizationId,quoteId,idempotencyKey,guest.name,guest.phone,guest.email,quote.check_in,quote.check_out,quote.room_type_id,guestCount,currency,totalAmountMinor,amounts.depositAmountMinor,amounts.balanceAmountMinor]
     );
     return { created: true, bookingId: inserted.rows[0].id, state: inserted.rows[0].state, currency, totalAmountMinor, depositAmountMinor: amounts.depositAmountMinor, balanceAmountMinor: amounts.balanceAmountMinor };
@@ -225,7 +233,15 @@ async function claimPmsBookingAttempt(db, organizationId, bookingId, provider) {
       "INSERT INTO hotel_pms_booking_attempts(organization_id,booking_id,provider,status) VALUES($1,$2,$3,'started') ON CONFLICT(organization_id,booking_id) DO NOTHING RETURNING booking_id",
       [organizationId, bookingId, provider]
     );
-    return { claimed: Boolean(claimed.rowCount) };
+    if (!claimed.rowCount) return { claimed: false };
+    const markedPending = await client.query(
+      "UPDATE hotel_bookings SET state='booking_pending',pms_provider=$3,pms_booking_id=NULL,last_error_code='pms_submission_in_progress',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='payment_verified'",
+      [bookingId, organizationId, provider]
+    );
+    if (!markedPending.rowCount) {
+      fail("PMS_BOOKING_CLAIM_PERSISTENCE_FAILED", "The PMS submission could not be safely recorded before contacting the provider.", 409);
+    }
+    return { claimed: true };
   });
 }
 
@@ -260,7 +276,7 @@ async function recordPmsOutcome(db, organizationId, bookingId, provider, outcome
       }
       fail("BOOKING_ALREADY_CONFIRMED", "A confirmed reservation cannot be overwritten.", 409);
     }
-    if (current !== "payment_verified") {
+    if (current !== "booking_pending") {
       fail("PAYMENT_NOT_VERIFIED", "A verified deposit and active PMS attempt are required before storing a PMS outcome.", 409);
     }
     const attempt = await client.query(
@@ -270,26 +286,198 @@ async function recordPmsOutcome(db, organizationId, bookingId, provider, outcome
     if (!attempt.rowCount || attempt.rows[0].provider !== provider || attempt.rows[0].status !== "started") {
       fail("PMS_ATTEMPT_NOT_ACTIVE", "The matching PMS submission attempt is not active.", 409);
     }
+    const pendingMarker = await client.query(
+      "SELECT id FROM hotel_bookings WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL",
+      [bookingId, organizationId, provider]
+    );
+    if (!pendingMarker.rowCount) {
+      fail("PMS_ATTEMPT_NOT_ACTIVE", "The booking is not in the expected pre-submission pending state.", 409);
+    }
     if (outcome.state === "confirmed") {
-      await client.query(
+      const updatedBooking = await client.query(
         "UPDATE hotel_bookings SET state='confirmed',pms_provider=$3,pms_booking_id=$4,last_error_code='',updated_at=now() WHERE id=$1 AND organization_id=$2",
         [bookingId, organizationId, provider, pmsBookingId]
       );
-      await client.query(
+      if (!updatedBooking.rowCount) {
+        fail("PMS_BOOKING_PERSISTENCE_FAILED", "The PMS-confirmed booking could not be persisted.", 409);
+      }
+      const updatedAttempt = await client.query(
         "UPDATE hotel_pms_booking_attempts SET status='confirmed',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4",
         [organizationId, bookingId, pmsBookingId, provider]
       );
+      if (!updatedAttempt.rowCount) {
+        fail("PMS_ATTEMPT_PERSISTENCE_FAILED", "The PMS attempt confirmation could not be persisted.", 409);
+      }
       return { state: "confirmed", duplicate: false };
     }
-    await client.query(
+    const updatedBooking = await client.query(
       "UPDATE hotel_bookings SET state='booking_pending',pms_provider=$3,pms_booking_id=$4,last_error_code=$5,updated_at=now() WHERE id=$1 AND organization_id=$2",
       [bookingId, organizationId, provider, pmsBookingId || null, errorCode || "pms_pending"]
     );
-    await client.query(
+    if (!updatedBooking.rowCount) {
+      fail("PMS_BOOKING_PERSISTENCE_FAILED", "The pending PMS booking outcome could not be persisted.", 409);
+    }
+    const updatedAttempt = await client.query(
       "UPDATE hotel_pms_booking_attempts SET status='pending',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4",
       [organizationId, bookingId, pmsBookingId || null, provider]
     );
+    if (!updatedAttempt.rowCount) {
+      fail("PMS_ATTEMPT_PERSISTENCE_FAILED", "The pending PMS attempt could not be persisted.", 409);
+    }
     return { state: "booking_pending", duplicate: false };
+  });
+}
+
+/**
+ * Reconcile an uncertain PMS submission using an authoritative, normalized
+ * lookup result. This never creates or resubmits a provider reservation.
+ * The stored provider/reference must match the lookup result exactly.
+ */
+async function recordReconciledPmsOutcome(db, organizationId, bookingId, provider, lookup) {
+  if (typeof organizationId !== "string" || !organizationId ||
+      typeof bookingId !== "string" || !bookingId ||
+      !/^[a-z][a-z0-9_-]{1,39}$/.test(provider || "") ||
+      !lookup || typeof lookup.bookingId !== "string" ||
+      !lookup.bookingId.trim() || lookup.bookingId.length > 160 ||
+      !["confirmed", "pending", "not_found"].includes(lookup.status)) {
+    fail("INVALID_PMS_RECONCILIATION", "A valid authoritative PMS lookup result is required.");
+  }
+  const reference = lookup.bookingId.trim();
+  if (/[\x00-\x1f\x7f]/.test(reference)) {
+    fail("INVALID_PMS_REFERENCE", "The PMS reservation reference is invalid.");
+  }
+  return inTransaction(db, async client => {
+    const found = await client.query(
+      "SELECT id,state,pms_provider,pms_booking_id FROM hotel_bookings WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      [bookingId, organizationId]
+    );
+    if (!found.rowCount) fail("BOOKING_NOT_FOUND", "The booking was not found for this hotel.", 404);
+    const row = found.rows[0];
+    if (row.state === "confirmed") {
+      if (row.pms_provider === provider && row.pms_booking_id === reference && lookup.status === "confirmed") {
+        return { state: "confirmed", duplicate: true };
+      }
+      fail("BOOKING_ALREADY_CONFIRMED", "A confirmed reservation cannot be overwritten.", 409);
+    }
+    if (row.state !== "booking_pending" || row.pms_provider !== provider ||
+        row.pms_booking_id !== reference) {
+      fail("PMS_RECONCILIATION_MISMATCH", "The lookup does not match this booking's stored pending PMS reservation.", 409);
+    }
+    const attempt = await client.query(
+      "SELECT provider,status,pms_booking_id FROM hotel_pms_booking_attempts WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId]
+    );
+    if (!attempt.rowCount || attempt.rows[0].provider !== provider ||
+        attempt.rows[0].status !== "pending" || attempt.rows[0].pms_booking_id !== reference) {
+      fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The matching pending PMS attempt could not be verified.", 409);
+    }
+    if (lookup.status === "confirmed") {
+      const updatedBooking = await client.query(
+        "UPDATE hotel_bookings SET state='confirmed',last_error_code='',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id=$4",
+        [bookingId, organizationId, provider, reference]
+      );
+      if (!updatedBooking.rowCount) {
+        fail("PMS_RECONCILIATION_MISMATCH",
+          "The booking changed before its PMS confirmation could be stored.", 409);
+      }
+      const updatedAttempt = await client.query(
+        "UPDATE hotel_pms_booking_attempts SET status='confirmed',updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$3 AND status='pending' AND pms_booking_id=$4",
+        [organizationId, bookingId, provider, reference]
+      );
+      if (!updatedAttempt.rowCount) {
+        fail("PMS_ATTEMPT_NOT_RECONCILABLE",
+          "The PMS attempt changed before confirmation could be stored.", 409);
+      }
+      return { state: "confirmed", duplicate: false };
+    }
+    if (lookup.status === "not_found") {
+      await client.query(
+        "UPDATE hotel_bookings SET last_error_code='pms_lookup_not_found',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id=$4",
+        [bookingId, organizationId, provider, reference]
+      );
+    }
+    return { state: "booking_pending", duplicate: false, lookupStatus: lookup.status };
+  });
+}
+
+
+/**
+ * Reconcile a PMS submission when Veyra timed out before receiving a
+ * reservation reference. The original booking idempotency key is the only
+ * lookup key; this function never retries reservation creation.
+ */
+async function recordReconciledPmsOutcomeByIdempotencyKey(db, organizationId, bookingId, provider, lookup) {
+  const idempotencyKey = lookup && typeof lookup.idempotencyKey === "string" ? lookup.idempotencyKey.trim() : "";
+  const reference = lookup && typeof lookup.bookingId === "string" ? lookup.bookingId.trim() : "";
+  const status = lookup && lookup.status;
+  if (typeof organizationId !== "string" || !organizationId ||
+      typeof bookingId !== "string" || !bookingId ||
+      !/^[a-z][a-z0-9_-]{1,39}$/.test(provider || "") ||
+      !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey) ||
+      !lookup || !["confirmed", "pending", "not_found"].includes(status) ||
+      (status !== "not_found" && (!reference || reference.length > 160 || /[\x00-\x1f\x7f]/.test(reference)))) {
+    fail("INVALID_PMS_RECONCILIATION", "A valid idempotency-key PMS lookup result is required.");
+  }
+  return inTransaction(db, async client => {
+    const found = await client.query(
+      "SELECT id,state,pms_provider,pms_booking_id,idempotency_key FROM hotel_bookings WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      [bookingId, organizationId]
+    );
+    if (!found.rowCount) fail("BOOKING_NOT_FOUND", "The booking was not found for this hotel.", 404);
+    const row = found.rows[0];
+    // A second staff request may finish after the first one has committed.
+    // Treat the exact same confirmed PMS reservation as an idempotent replay.
+    if (row.state === "confirmed" && row.pms_provider === provider &&
+        row.pms_booking_id === reference && row.idempotency_key === idempotencyKey &&
+        status === "confirmed") {
+      return { state: "confirmed", duplicate: true, lookupStatus: status };
+    }
+    if (row.state !== "booking_pending" || row.pms_provider !== provider ||
+        row.pms_booking_id !== null ||
+        row.idempotency_key !== idempotencyKey) {
+      fail("PMS_RECONCILIATION_MISMATCH", "The idempotency-key lookup does not match this pending booking.", 409);
+    }
+    const attempt = await client.query(
+      "SELECT provider,status,pms_booking_id FROM hotel_pms_booking_attempts WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId]
+    );
+    if (!attempt.rowCount || attempt.rows[0].provider !== provider ||
+        !["started", "pending"].includes(attempt.rows[0].status) ||
+        attempt.rows[0].pms_booking_id !== null) {
+      fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The matching reference-free PMS attempt could not be verified.", 409);
+    }
+    if (status === "confirmed") {
+      const updatedBooking = await client.query(
+        "UPDATE hotel_bookings SET state='confirmed',pms_booking_id=$4,last_error_code='',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$5",
+        [bookingId, organizationId, provider, reference, idempotencyKey]
+      );
+      if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before its PMS confirmation could be stored.", 409);
+      const updatedAttempt = await client.query(
+        "UPDATE hotel_pms_booking_attempts SET status='confirmed',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status IN ('started','pending') AND pms_booking_id IS NULL",
+        [organizationId, bookingId, reference, provider]
+      );
+      if (!updatedAttempt.rowCount) fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The PMS attempt changed before confirmation could be stored.", 409);
+      return { state: "confirmed", duplicate: false, lookupStatus: status };
+    }
+    if (status === "pending") {
+      const updatedBooking = await client.query(
+        "UPDATE hotel_bookings SET pms_booking_id=$4,last_error_code='pms_lookup_pending_by_key',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$5",
+        [bookingId, organizationId, provider, reference, idempotencyKey]
+      );
+      if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before its PMS reference could be stored.", 409);
+      const updatedAttempt = await client.query(
+        "UPDATE hotel_pms_booking_attempts SET status='pending',pms_booking_id=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2 AND provider=$4 AND status IN ('started','pending') AND pms_booking_id IS NULL",
+        [organizationId, bookingId, reference, provider]
+      );
+      if (!updatedAttempt.rowCount) fail("PMS_ATTEMPT_NOT_RECONCILABLE", "The PMS attempt changed before its reference could be stored.", 409);
+      return { state: "booking_pending", duplicate: false, lookupStatus: status, referenceStored: true };
+    }
+    const updatedBooking = await client.query(
+      "UPDATE hotel_bookings SET last_error_code='pms_lookup_not_found_by_key',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='booking_pending' AND pms_provider=$3 AND pms_booking_id IS NULL AND idempotency_key=$4",
+      [bookingId, organizationId, provider, idempotencyKey]
+    );
+    if (!updatedBooking.rowCount) fail("PMS_RECONCILIATION_MISMATCH", "The booking changed before the not-found result could be stored.", 409);
+    return { state: "booking_pending", duplicate: false, lookupStatus: status, referenceStored: false };
   });
 }
 
@@ -360,14 +548,30 @@ async function recordVerifiedDeposit(db, organizationId, provider, event) {
     if (Number(booking.deposit_amount_minor) !== event.amountMinor || booking.currency.trim() !== normalizedCurrency) {
       fail("PAYMENT_AMOUNT_MISMATCH", "The payment does not match the exact deposit amount and currency.", 409);
     }
-    await client.query(
-      "UPDATE hotel_bookings SET state='payment_verified',payment_provider=$3,payment_provider_payment_id=$4,payment_verified_at=now(),updated_at=now() WHERE id=$1 AND organization_id=$2",
+    // A provider payment reference must never be attached to two bookings.
+    // The unique database index is the final concurrency guard; this scoped
+    // check returns a clear conflict for ordinary replay/reuse attempts.
+    const priorPayment = await client.query(
+      "SELECT id FROM hotel_bookings WHERE organization_id=$1 AND payment_provider=$2 AND payment_provider_payment_id=$3 AND id<>$4",
+      [organizationId,provider,paymentId,bookingId]
+    );
+    if (priorPayment.rowCount) {
+      fail("PAYMENT_REFERENCE_REUSED", "This provider payment is already associated with another booking.", 409);
+    }
+    const updatedBooking = await client.query(
+      "UPDATE hotel_bookings SET state='payment_verified',payment_provider=$3,payment_provider_payment_id=$4,payment_verified_at=now(),updated_at=now() WHERE id=$1 AND organization_id=$2 AND state IN ('awaiting_payment','payment_pending')",
       [bookingId,organizationId,provider,paymentId]
     );
-    await client.query(
+    if (!updatedBooking.rowCount) {
+      fail("PAYMENT_VERIFICATION_PERSISTENCE_FAILED", "The verified deposit could not be attached to the booking.", 409);
+    }
+    const updatedEvent = await client.query(
       "UPDATE payment_webhook_events SET status='processed',processed_at=now() WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
       [organizationId,provider,eventId]
     );
+    if (!updatedEvent.rowCount) {
+      fail("PAYMENT_EVENT_PERSISTENCE_FAILED", "The verified payment event could not be marked as processed.", 409);
+    }
     return { accepted:true,duplicate:false,state:"payment_verified" };
   });
 }
@@ -381,4 +585,6 @@ module.exports = {
   claimPmsBookingAttempt,
   recordVerifiedDeposit,
   recordPmsOutcome,
+  recordReconciledPmsOutcome,
+  recordReconciledPmsOutcomeByIdempotencyKey,
 };

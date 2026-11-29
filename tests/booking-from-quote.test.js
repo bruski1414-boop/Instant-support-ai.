@@ -2,13 +2,14 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBookingRecordFromQuote } = require("../booking-repository");
+const { BOOKING_SCHEMA, createBookingRecordFromQuote } = require("../booking-repository");
 
 const QUOTE_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_QUOTE = "22222222-2222-4222-8222-222222222222";
 const request = (overrides = {}) => ({
   quoteId: QUOTE_ID,
   idempotencyKey: "guest_booking_12345",
+  quoteAccepted: true,
   guest: { name: "Alex Guest", phone: "+66812345678", email: "alex@example.test" },
   ...overrides,
 });
@@ -71,7 +72,26 @@ function fixture({ quote = {}, tenant = "hotel-a" } = {}) {
   return { state, db: { async connect() { return client; } } };
 }
 
+test("booking schema upgrades existing hotel booking tables with quote acceptance evidence", () => {
+  const acceptanceTimestamp = BOOKING_SCHEMA.find(statement =>
+    statement === "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_accepted_at TIMESTAMPTZ"
+  );
+  const acceptanceVersion = BOOKING_SCHEMA.find(statement =>
+    statement === "ALTER TABLE hotel_bookings ADD COLUMN IF NOT EXISTS quote_acceptance_version TEXT"
+  );
+  assert.ok(acceptanceTimestamp, "existing bookings receive the quote acceptance timestamp column");
+  assert.ok(acceptanceVersion, "existing bookings receive the quote acceptance version column");
+  assert.ok(BOOKING_SCHEMA.indexOf(acceptanceTimestamp) > BOOKING_SCHEMA.findIndex(statement => statement.startsWith("CREATE TABLE IF NOT EXISTS hotel_bookings")));
+});
+
 test("creates a booking from the saved quote and ignores client-supplied commercial fields", async () => {
+  const notAccepted = fixture();
+  await assert.rejects(
+    () => createBookingRecordFromQuote(notAccepted.db, "hotel-a", request({ quoteAccepted: false })),
+    error => error.code === "QUOTE_ACCEPTANCE_REQUIRED"
+  );
+  assert.equal(notAccepted.state.calls.some(x => x.sql.startsWith("INSERT INTO hotel_bookings")), false);
+
   const f = fixture();
   const result = await createBookingRecordFromQuote(f.db, "hotel-a", request({
     roomTypeId: "attacker-room",
@@ -95,6 +115,8 @@ test("creates a booking from the saved quote and ignores client-supplied commerc
   assert.equal(insert.params[9], 2);
   assert.equal(insert.params[10], "THB");
   assert.equal(insert.params[11], 250001);
+  assert.match(insert.sql, /quote_accepted_at,quote_acceptance_version/);
+  assert.match(insert.sql, /now\(\),'guest-quote-v1'/);
 });
 
 test("scopes quote lookup to the hotel and rejects a quote from another tenant", async () => {

@@ -37,6 +37,8 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
  <nav class="nav">
   <button class="active" data-panel="overview">◫ Overview</button>
   <button data-panel="setup">⚙ Hotel setup</button><button data-panel="storage" id="storageNav">▤ Hotel storage</button>
+  <button data-panel="bookings" id="bookingsNav">▣ Bookings</button>
+  <button data-panel="integrations" id="integrationsNav">⇄ Integrations</button>
   <button data-panel="conversations">☷ Conversations</button>
   <button data-panel="insights">◷ Conversation insights</button><button data-panel="performance">▥ Performance report</button>
   <button data-panel="knowledge">✧ Knowledge base</button>
@@ -168,7 +170,61 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
    <div class="card" id="performanceRevenue"><div class="empty">Loading recorded sales…</div></div>
    <p class="muted" style="font-size:12px">Confirmed sales are recorded by hotel staff. They are not independently audited and should not be presented as proven incremental profit or revenue caused by Veyra.</p>
   </section>
-  <section id="panel-conversations" class="panel">
+  <section id="panel-bookings" class="panel">
+  <div class="sectionrow"><h2>Hotel booking queue</h2><span class="muted">Requests and reservation status · newest first</span></div>
+  <p class="muted" style="font-size:12px">This queue shows booking records for this hotel workspace only. A deposit is not a confirmed reservation: look for the confirmed status and PMS reference before telling a guest their stay is booked.</p>
+  <div class="card" style="margin:12px 0">
+   <div class="sectionrow"><strong>Staff notification delivery</strong><button class="btn" id="retryBookingNotifications" type="button">Process due retries</button></div>
+   <div id="bookingNotificationHealth" class="muted" role="status">Checking notification queue…</div>
+   <p class="muted" style="font-size:12px;margin:6px 0 0">Pending notifications retry automatically. Repeated failures are moved to the failed queue after eight attempts and need staff attention.</p>
+  </div>
+  <div class="formrow" style="align-items:end">
+   <div class="field"><label for="bookingStateFilter">Filter by booking status</label>
+    <select id="bookingStateFilter">
+     <option value="">All booking statuses</option>
+     <option value="awaiting_payment">Awaiting payment</option>
+     <option value="payment_pending">Payment pending</option>
+     <option value="payment_verified">Payment verified</option>
+     <option value="booking_pending">PMS confirmation pending</option>
+     <option value="confirmed">Confirmed in hotel system</option>
+     <option value="payment_failed">Payment failed</option>
+     <option value="booking_failed">Booking failed</option>
+     <option value="cancelled">Cancelled</option>
+    </select>
+   </div>
+   <div class="field"><label>Latest results</label><div id="bookingQueueCount" class="muted">Not loaded</div></div>
+  </div>
+  <div class="actions" style="margin:12px 0"><button class="btn" id="bookingPrevious" type="button" disabled>← Previous 50</button><button class="btn" id="bookingNext" type="button" disabled>Next 50 →</button></div>
+  <div class="card tablewrap"><table class="table"><thead><tr><th>GUEST</th><th>STAY</th><th>ROOM / GUESTS</th><th>TOTAL / 50% DEPOSIT</th><th>STATUS</th><th>QUOTE ACCEPTED</th><th>DEPOSIT</th><th>HOTEL SYSTEM</th><th>REQUESTED</th></tr></thead><tbody id="bookingRows"><tr><td colspan="9" class="empty">Select Bookings to load requests.</td></tr></tbody></table></div>
+   <div class="sectionrow" style="margin-top:22px"><h2>Cancellation & modification requests</h2><span class="muted">Hotel review queue</span></div>
+   <p class="muted" style="font-size:12px">Reviewing a request records the hotel decision only. It does not alter the reservation in the PMS or initiate a refund.</p>
+   <div class="card tablewrap"><table class="table"><thead><tr><th>GUEST / BOOKING</th><th>REQUEST</th><th>REASON</th><th>PROPOSED CHANGE</th><th>STATUS</th><th>RECEIVED</th><th>REVIEW / AUDIT DETAILS</th></tr></thead><tbody id="bookingChangeRows"><tr><td colspan="7" class="empty">Loading requests…</td></tr></tbody></table></div>
+ </section>
+ <section id="panel-integrations" class="panel">
+  <div class="sectionrow"><h2>Hotel system (PMS) integrations</h2><span class="muted">Live capability status</span></div>
+  <p class="muted">A sandbox adapter is for testing the integration contract only. It does not connect to a hotel's real inventory or create real reservations. Production availability and booking require a tested provider adapter and a hotel-authorized account.</p>
+  <div class="grid" id="pmsCapabilityCards"><div class="card muted">Loading PMS capabilities…</div></div>
+  <div class="card" style="margin-top:14px">
+   <strong>Connected hotel systems</strong>
+   <div id="pmsConnectionsList" class="muted" style="margin-top:8px">Loading connections…</div>
+  </div>
+  <div class="card" style="margin-top:14px">
+   <strong>Recent adapter checks</strong>
+   <div id="pmsAdapterTestsList" class="muted" style="margin-top:8px">Loading checks…</div>
+  </div>
+  <p class="muted" style="font-size:12px;margin-top:12px">A successful connection check alone does not prove live booking works. Before a hotel pilot, test real availability, booking creation, webhook verification and recovery from timeouts with the hotel's approval.</p>
+ </section>
+ <section id="panel-integrations" class="panel">
+  <div class="sectionrow"><h2>Payment integrations</h2><span class="muted">Live capability status</span></div>
+  <p class="muted">Veyra only enables payment providers after their signature verification, event mapping and booking flow have been implemented and tested. Do not enter live payment secrets while a provider is unsupported.</p>
+  <div class="grid" id="paymentCapabilityCards"><div class="card muted">Loading payment capabilities…</div></div>
+  <div class="card" style="margin-top:14px">
+   <strong>Connected payment accounts</strong>
+   <div id="paymentConnectionsList" class="muted" style="margin-top:8px">Loading connections…</div>
+  </div>
+  <p class="muted" style="font-size:12px;margin-top:12px">A verified deposit is only one step. A reservation is confirmed only after the hotel's PMS returns a confirmed reservation reference and Veyra persists it.</p>
+ </section>
+ <section id="panel-conversations" class="panel">
   <div class="sectionrow"><h2>Recent conversations</h2><span class="muted">Latest 20 · message previews</span></div>
   <div class="card tablewrap"><table class="table"><thead><tr><th>ID</th><th>LAST MESSAGE</th><th>STATUS</th><th>CHANNEL</th><th>STARTED</th><th>ACTION</th></tr></thead><tbody id="conversationRows"></tbody></table></div>
   <div id="conversationDetail" class="card hidden" style="margin-top:14px"></div>
@@ -301,6 +357,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
 let csrfToken="";
 let currentRole="";
 let activePanel="overview";
+let bookingOffset=0;
 const $=id=>document.getElementById(id);
 const safe=(v)=>String(v==null?"":v).replace(/[&<>"\']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","\'":"&#39;"}[c];});
 function showToast(s){const e=$("toast");e.textContent=s;e.classList.remove("hidden");setTimeout(()=>e.classList.add("hidden"),3200);}
@@ -320,7 +377,7 @@ function switchPanel(name){
  document.querySelectorAll(".panel").forEach(x=>x.classList.remove("active"));
  $("panel-"+name).classList.add("active");
  document.querySelectorAll("[data-panel]").forEach(x=>x.classList.toggle("active",x.dataset.panel===name));
- const labels={storage:["HOTEL STORAGE","Hotel storage","Connect hotel document repositories and choose source documents."],setup:["HOTEL SETUP","Hotel setup","Configure the hotel profile and review the real pre-pilot requirements."],team:["TEAM ACCESS","Team access","Invite employees and manage pending invitations."],overview:["OVERVIEW","Support overview","A live view of conversations and staff attention."],conversations:["CONVERSATIONS","Recent conversations","Review the latest guest interactions."],knowledge:["KNOWLEDGE BASE","Hotel knowledge","Control the facts the assistant is allowed to use."],offers:["REVENUE OFFERS","Revenue offers","Manage hotel-approved extras and verified availability."],revenue:["REVENUE TRACKING","Revenue attribution","Review guest enquiries and confirm actual completed sales."],insights:["CONVERSATION INSIGHTS","Guest conversation intelligence","Understand recurring topics and where staff support is needed."],performance:["PERFORMANCE REPORT","Hotel performance report","Review conversation activity and staff-confirmed offer outcomes."],escalations:["STAFF HANDOFFS","Staff handoff queue","Requests that need a member of your team."]};
+ const labels={bookings:["BOOKINGS","Hotel bookings","Review guest requests, deposit status and confirmed hotel-system references."],integrations:["INTEGRATIONS","Payment integrations","Review which payment capabilities are actually implemented and enabled."],storage:["HOTEL STORAGE","Hotel storage","Connect hotel document repositories and choose source documents."],setup:["HOTEL SETUP","Hotel setup","Configure the hotel profile and review the real pre-pilot requirements."],team:["TEAM ACCESS","Team access","Invite employees and manage pending invitations."],overview:["OVERVIEW","Support overview","A live view of conversations and staff attention."],conversations:["CONVERSATIONS","Recent conversations","Review the latest guest interactions."],knowledge:["KNOWLEDGE BASE","Hotel knowledge","Control the facts the assistant is allowed to use."],offers:["REVENUE OFFERS","Revenue offers","Manage hotel-approved extras and verified availability."],revenue:["REVENUE TRACKING","Revenue attribution","Review guest enquiries and confirm actual completed sales."],insights:["CONVERSATION INSIGHTS","Guest conversation intelligence","Understand recurring topics and where staff support is needed."],performance:["PERFORMANCE REPORT","Hotel performance report","Review conversation activity and staff-confirmed offer outcomes."],escalations:["STAFF HANDOFFS","Staff handoff queue","Requests that need a member of your team."]};
  $("crumb").textContent="WORKSPACE / "+labels[name][0];$("heading").textContent=labels[name][1];$("subheading").textContent=labels[name][2];
  loadPanel(name);
 }
@@ -494,17 +551,180 @@ async function loadEscalations(){
  }).join("");
  $("escalationRows").innerHTML=rows||'<tr><td colspan="6" class="empty">No handoffs match this filter.</td></tr>';
 }
+async function loadBookingNotificationHealth(){
+ const d=await api("/api/admin/booking-notifications");
+ const n=d.notifications||{};
+ const issues=Array.isArray(n.recent_issues)?n.recent_issues:[];
+ const summary="Pending: "+(n.pending||0)+" · Processing: "+(n.processing||0)+" · Delivered: "+(n.delivered||0)+" · Failed: "+(n.failed||0)+(n.last_attempt_at?" · Last attempt: "+date(n.last_attempt_at):"");
+ const issueRows=issues.map(x=>'<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)"><span><strong>'+safe(x.status)+'</strong> · '+safe(x.last_error_code||"delivery_issue")+' · '+safe(x.attempts)+' attempts</span>'+(x.status==="dead_letter"&&["owner","admin"].includes(currentRole)?'<button class="btn" data-retry-booking-notification="'+safe(x.id)+'">Retry this notification</button>':"")+'</div>').join("");
+ $("bookingNotificationHealth").innerHTML='<div>'+safe(summary)+'</div>'+(issues.length?'<div style="margin-top:8px"><strong>Recent issues</strong>'+issueRows+'</div>':"");
+}
+async function loadBookingChangeRequests(){
+ const d=await api("/api/admin/booking-change-requests");
+ const requests=d.requests||[];
+ const rows=requests.map(x=>{
+  const proposal=x.request_type==="cancellation"?"Cancellation requested":([x.proposed_check_in,x.proposed_check_out].filter(Boolean).join(" → ")+(x.proposed_room_type_id?" · Room: "+x.proposed_room_type_id:"")||"Details not supplied");
+  const decision=["owner","admin"].includes(currentRole)&&x.status==="pending_review"?'<button class="btn" data-change-review="reviewed" data-id="'+safe(x.id)+'">Mark reviewed</button> <button class="btn" data-change-review="rejected" data-id="'+safe(x.id)+'">Reject</button>':"—";
+  const reviewDetails=x.reviewed_at?'<strong>'+safe(x.status)+'</strong><div class="muted" style="font-size:12px">'+date(x.reviewed_at)+'</div><div class="muted" style="font-size:12px">Reviewer ID: '+safe((x.reviewed_by||"").slice(0,8)||"not recorded")+'</div>'+(x.staff_note?'<div class="muted" style="font-size:12px">Note: '+safe(x.staff_note)+'</div>':""):'<span class="muted">Awaiting staff review</span>';
+  return '<tr><td><strong>'+safe(x.guest_name)+'</strong><div class="muted" style="font-size:12px">'+safe(x.booking_id)+'</div><div class="muted" style="font-size:12px">Stay: '+safe(x.check_in)+' → '+safe(x.check_out)+'</div></td><td>'+safe(x.request_type)+'</td><td>'+safe(x.reason)+'</td><td>'+safe(proposal)+'</td><td>'+safe(x.status)+'</td><td>'+date(x.created_at)+'</td><td>'+reviewDetails+'<div style="margin-top:7px">'+decision+'</div></td></tr>';
+ }).join("");
+ $("bookingChangeRows").innerHTML=rows||'<tr><td colspan="7" class="empty">No cancellation or modification requests.</td></tr>';
+}
+async function loadHotelBookings(){
+  await Promise.all([loadBookingNotificationHealth(),loadBookingChangeRequests()]);
+ const filter=$("bookingStateFilter").value;
+ const query="?limit=50&offset="+bookingOffset+(filter?"&state="+encodeURIComponent(filter):"");
+ const d=await api("/api/admin/bookings"+query);
+ const bookings=d.bookings||[];
+ const pageSize=d.limit||50;
+ const first=bookings.length?bookingOffset+1:0;
+ const last=bookingOffset+bookings.length;
+ $("bookingQueueCount").textContent="Showing "+first+"–"+last+" · 50 per page";
+ $("bookingPrevious").disabled=bookingOffset===0;
+ $("bookingNext").disabled=bookings.length<pageSize;
+ const stateLabels={awaiting_payment:"Awaiting payment",payment_pending:"Payment pending",payment_verified:"Payment verified",booking_pending:"PMS confirmation pending",confirmed:"Confirmed",payment_failed:"Payment failed",booking_failed:"Booking failed",cancelled:"Cancelled"};
+ const money=(minor,currency)=>{
+  const digits=(()=>{try{return new Intl.NumberFormat("en",{style:"currency",currency}).resolvedOptions().maximumFractionDigits;}catch{return 2;}})();
+  const amount=Number(minor);
+  if(!Number.isFinite(amount))return safe(currency)+" —";
+  try{return new Intl.NumberFormat(undefined,{style:"currency",currency}).format(amount/Math.pow(10,digits));}
+  catch{return safe(currency)+" "+safe(minor);}
+ };
+ const rows=bookings.map(b=>{
+  const guest='<strong>'+safe(b.guest_name)+'</strong><div class="muted" style="font-size:12px">'+safe(b.guest_phone)+'</div>'+(b.guest_email?'<div class="muted" style="font-size:12px">'+safe(b.guest_email)+'</div>':'');
+  const stay=safe(b.check_in)+ ' → '+safe(b.check_out);
+  const room=safe(b.room_type_id)+'<div class="muted" style="font-size:12px">'+safe(b.guest_count)+' guest(s)</div>';
+  const amounts='<strong>'+money(b.total_amount_minor,b.currency)+'</strong><div class="muted" style="font-size:12px">Deposit: '+money(b.deposit_amount_minor,b.currency)+'</div>';
+  const status='<span class="tag '+(b.state==="confirmed"?"good":b.state==="payment_failed"||b.state==="booking_failed"||b.state==="cancelled"?"bad":"warn")+'">'+safe(stateLabels[b.state]||b.state)+'</span>';
+  const acceptance=b.quote_accepted_at?'<strong>Accepted</strong><div class="muted" style="font-size:12px">'+date(b.quote_accepted_at)+'</div><div class="muted" style="font-size:12px">Version: '+safe(b.quote_acceptance_version||"legacy")+'</div>':'<span class="muted">Not recorded</span>';
+  const deposit=b.payment_verified_at?'<strong>Verified</strong><div class="muted" style="font-size:12px">'+date(b.payment_verified_at)+'</div>':b.state==="payment_pending"?'<span class="muted">Awaiting verification</span>':b.state==="payment_failed"?'<span class="tag bad">Payment failed</span>':'<span class="muted">Not verified</span>';
+  const pms=b.pms_booking_id?'<strong>'+safe(b.pms_provider||"PMS")+'</strong><div class="muted" style="font-size:12px">Ref: '+safe(b.pms_booking_id)+'</div>': b.state==="booking_pending"?'<strong>Manual PMS investigation required</strong><div class="muted" style="font-size:12px">No reservation reference was returned. Contact the hotel system provider or hotel operations team; do not submit another reservation.</div>':'<span class="muted">No confirmed PMS reference</span>';
+  const reconcile=["owner","admin","staff"].includes(currentRole)&&b.state==="booking_pending"&&b.pms_provider&&b.pms_booking_id?'<div style="margin-top:7px"><button class="btn" data-action="reconcile-pms" data-id="'+safe(b.id)+'">Check PMS status</button></div>':"";
+  const reconcileByKey=["owner","admin","staff"].includes(currentRole)&&b.state==="booking_pending"&&b.pms_provider&&b.pms_booking_id===null&&b.pms_idempotency_lookup_available===true?'<div style="margin-top:7px"><button class="btn" data-action="reconcile-pms-by-key" data-id="'+safe(b.id)+'">Check original request key</button></div>':"";
+   const changeActions=["owner","admin","staff"].includes(currentRole)&&b.state==="confirmed"?'<div style="margin-top:7px"><button class="btn" data-change-request="cancellation" data-id="'+safe(b.id)+'">Log cancellation request</button> <button class="btn" data-change-request="modification" data-id="'+safe(b.id)+'">Log modification request</button></div>':"";
+  return '<tr><td>'+guest+'</td><td>'+stay+'</td><td>'+room+'</td><td>'+amounts+'</td><td>'+status+'</td><td>'+acceptance+'</td><td>'+deposit+'</td><td>'+pms+(b.last_error_code?'<div class="muted" style="font-size:12px">Issue: '+safe(b.last_error_code)+'</div>':'')+reconcile+reconcileByKey+changeActions+'</td><td>'+date(b.created_at)+'</td></tr>';
+ }).join("");
+ $("bookingRows").innerHTML=rows||'<tr><td colspan="9" class="empty">No booking records match this filter.</td></tr>';
+}
+async function loadPaymentIntegrations(){
+ const cards=$("paymentCapabilityCards"),list=$("paymentConnectionsList");
+ const pmsCards=$("pmsCapabilityCards"),pmsList=$("pmsConnectionsList"),pmsTests=$("pmsAdapterTestsList");
+ cards.textContent="Loading payment capabilities…";list.textContent="Loading connections…";
+ pmsCards.textContent="Loading PMS capabilities…";pmsList.textContent="Loading connections…";pmsTests.textContent="Loading checks…";
+ const [capResult,connResult,pmsResult]=await Promise.allSettled([
+  api("/api/admin/payment-provider-capabilities"),
+  api("/api/admin/payment-connections"),
+  api("/api/admin/integrations/pms")
+ ]);
+ if(capResult.status!=="fulfilled"){
+  cards.textContent="Payment capability status could not be loaded.";
+ }else{
+  const caps=capResult.value;
+  const providers=Array.isArray(caps.providers)?caps.providers:[];
+  cards.innerHTML='<div class="card"><strong>Live checkout</strong><div style="margin-top:8px">'+statusTag(caps.liveCheckoutAvailable?"enabled":"not available")+'</div><p class="muted">Guest checkout sessions are '+(caps.liveCheckoutAvailable?"available.":"not implemented yet.")+'</p></div><div class="card"><strong>Webhook verification</strong><div style="margin-top:8px">'+statusTag(caps.livePaymentWebhookAvailable?"enabled":"not available")+'</div><p class="muted">Only provider-specific verified adapters appear here.</p></div>'+
+   (providers.length?providers.map(p=>'<div class="card"><strong>'+safe(p.provider)+'</strong><div style="margin-top:8px">'+statusTag(p.webhookVerification?"webhook verification implemented":"not verified")+'</div></div>').join(""):'<div class="card"><strong>No supported payment providers yet</strong><p class="muted">The provider registry is intentionally empty. Veyra will reject connection attempts until a complete provider integration is tested.</p></div>');
+ }
+ if(connResult.status!=="fulfilled"){
+  list.textContent="Connected payment accounts could not be loaded.";
+ }else{
+  const connections=connResult.value.connections||[];
+  list.innerHTML=connections.length?connections.map(c=>'<div style="padding:8px 0;border-bottom:1px solid var(--line)"><strong>'+safe(c.provider)+'</strong> · '+statusTag(c.status)+'</div>').join(""):'No payment accounts connected.';
+ }
+ if(pmsResult.status!=="fulfilled"){
+  pmsCards.textContent="PMS capability status could not be loaded.";
+  pmsList.textContent="Connected hotel systems could not be loaded.";
+  pmsTests.textContent="Adapter checks could not be loaded.";
+ }else{
+  const pms=pmsResult.value||{};
+  const providers=Array.isArray(pms.providers)?pms.providers:[];
+  const connections=Array.isArray(pms.connections)?pms.connections:[];
+  const tests=Array.isArray(pms.tests)?pms.tests:[];
+  pmsCards.innerHTML='<div class="card"><strong>Production PMS ready</strong><div style="margin-top:8px">'+statusTag(pms.productionConnectionConfigured?"connection and recent adapter test recorded":"not ready")+'</div><p class="muted">'+safe(pms.notice||"Production readiness has not been established.")+'</p></div>'+
+   (providers.length?providers.map(p=>'<div class="card"><strong>'+safe(p.name||p.id)+'</strong><div style="margin-top:8px">'+statusTag(p.mode==="production"?"production adapter":"sandbox only")+'</div><p class="muted">Availability: '+(p.capabilities?.availability?"yes":"no")+' · Booking: '+(p.capabilities?.booking?"yes":"no")+' · Webhooks: '+(p.capabilities?.webhooks?"yes":"no")+'</p></div>').join(""):'<div class="card"><strong>No PMS adapters installed</strong><p class="muted">No provider adapter is registered.</p></div>');
+  pmsList.innerHTML=connections.length?connections.map(c=>'<div style="padding:8px 0;border-bottom:1px solid var(--line)"><strong>'+safe(c.provider)+'</strong> · '+safe(c.mode)+' · '+statusTag(c.status)+(c.has_error?' <span class="muted">· Last attempt reported an error</span>':'')+'</div>').join(""):'No hotel systems connected.';
+  pmsTests.innerHTML=tests.length?tests.map(t=>'<div style="padding:8px 0;border-bottom:1px solid var(--line)"><strong>'+safe(t.provider)+'</strong> · '+safe(t.mode)+' · '+statusTag(t.test_passed?"passed":"failed")+' <span class="muted">· '+date(t.tested_at)+'</span></div>').join(""):'No adapter checks recorded.';
+ }
+}
 async function loadPanel(name){
- try{if(name==="overview"||name==="conversations")await loadOverview();if(name==="overview")await loadNotificationCentre();if(name==="knowledge")await loadKnowledge();if(name==="offers")await loadOffers();if(name==="revenue")await loadRevenueAttributions();if(name==="insights")await loadConversationInsights();if(name==="performance")await loadPerformanceReport();if(name==="escalations")await loadEscalations();if(name==="team")await loadInvitations();if(name==="setup")await loadSetup();if(name==="storage")await loadStorage();$("globalNotice").classList.add("hidden");}
+ try{if(name==="overview"||name==="conversations")await loadOverview();if(name==="bookings")await loadHotelBookings();if(name==="integrations")await loadPaymentIntegrations();if(name==="overview")await loadNotificationCentre();if(name==="knowledge")await loadKnowledge();if(name==="offers")await loadOffers();if(name==="revenue")await loadRevenueAttributions();if(name==="insights")await loadConversationInsights();if(name==="performance")await loadPerformanceReport();if(name==="escalations")await loadEscalations();if(name==="team")await loadInvitations();if(name==="setup")await loadSetup();if(name==="storage")await loadStorage();$("globalNotice").classList.add("hidden");}
  catch(e){notice(e.message,"error");}
 }
 async function enterWorkspace(){
- try{const c=await api("/api/auth/csrf");csrfToken=c.csrfToken;const d=await api("/api/auth/me");currentRole=d.user.role;$("teamNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("offersNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("revenueNav").classList.toggle("hidden",!["owner","admin","staff"].includes(currentRole));$("storageNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("settingsForm").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("orgName").textContent=d.organization.name;$("userRole").textContent=d.user.role+" · "+d.user.email;$("login").classList.add("hidden");$("app").classList.remove("hidden");switchPanel("overview");}
+ try{const c=await api("/api/auth/csrf");csrfToken=c.csrfToken;const d=await api("/api/auth/me");currentRole=d.user.role;$("teamNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("offersNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("revenueNav").classList.toggle("hidden",!["owner","admin","staff"].includes(currentRole));$("bookingsNav").classList.toggle("hidden",!["owner","admin","staff"].includes(currentRole));$("integrationsNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("storageNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("settingsForm").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("orgName").textContent=d.organization.name;$("userRole").textContent=d.user.role+" · "+d.user.email;$("login").classList.add("hidden");$("app").classList.remove("hidden");switchPanel("overview");}
  catch(e){$("login").classList.remove("hidden");$("app").classList.add("hidden");}
 }
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();try{const d=await api("/api/auth/login",{method:"POST",body:JSON.stringify({organizationSlug:$("workspaceSlug").value.trim().toLowerCase(),email:$("email").value,password:$("password").value})});csrfToken=d.csrfToken;await enterWorkspace();}catch(err){loginError(err.message);}});
 $("logout").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch{}csrfToken="";$("app").classList.add("hidden");$("login").classList.remove("hidden");$("password").value="";});
 $("refresh").addEventListener("click",()=>loadPanel(activePanel));
+$("bookingRows").addEventListener("click",async e=>{
+  const change=e.target.closest("button[data-change-request]");
+  if(change){
+   const requestType=change.dataset.changeRequest;
+   const reason=prompt(requestType==="cancellation"?"Enter the guest cancellation request reason:":"Enter the guest modification request reason:");
+   if(reason===null)return;
+   const payload={requestType,reason};
+   if(requestType==="modification"){
+    const dates=prompt("Optional dates as YYYY-MM-DD,YYYY-MM-DD (blank if only changing room type):");
+    if(dates===null)return;
+    if(dates.trim()){const pair=dates.split(",").map(x=>x.trim());if(pair.length!==2){notice("Enter dates as YYYY-MM-DD,YYYY-MM-DD.","error");return;}payload.proposedCheckIn=pair[0];payload.proposedCheckOut=pair[1];}
+    const room=prompt("Optional proposed room type ID (blank if unchanged):");
+    if(room===null)return;
+    if(room.trim())payload.proposedRoomTypeId=room.trim();
+    if(!payload.proposedCheckIn&&!payload.proposedRoomTypeId){notice("Enter proposed dates or a room type change.","error");return;}
+   }
+   change.disabled=true;
+   try{const result=await api("/api/admin/bookings/"+encodeURIComponent(change.dataset.id)+"/change-requests",{method:"POST",body:JSON.stringify(payload)});showToast(result.notice||"Request recorded for hotel review.");await loadBookingChangeRequests();}
+   catch(err){notice(err.message,"error");change.disabled=false;}
+   return;
+  }
+ const b=e.target.closest('button[data-action]');
+ if(!b)return;
+ const byKey=b.dataset.action==="reconcile-pms-by-key";
+ if(!byKey&&b.dataset.action!=="reconcile-pms")return;
+ const prompt=byKey?"Ask the hotel's connected PMS to look up the original booking request key? This only checks for an existing reservation; Veyra will not create another one.":"Ask the hotel's connected PMS for the status of this existing reservation? Veyra will not create another reservation.";
+ if(!confirm(prompt))return;
+ b.disabled=true;
+ try{
+  const endpoint=byKey?"reconcile-pms-by-key":"reconcile-pms";
+  const result=await api("/api/admin/bookings/"+encodeURIComponent(b.dataset.id)+"/"+endpoint,{method:"POST",body:"{}"});
+  showToast(result.state==="confirmed"?"PMS confirmed the existing reservation.":result.providerStatus==="not_found"?"PMS did not find a matching reservation; staff investigation is required.":"PMS still reports the reservation as pending.");
+  await loadHotelBookings();
+ }catch(err){notice(err.message,"error");b.disabled=false;}
+});
+$("bookingChangeRows").addEventListener("click",async e=>{
+ const button=e.target.closest("button[data-change-review]");
+ if(!button)return;
+ const status=button.dataset.changeReview;
+ const staffNote=prompt(status==="rejected"?"Add a brief reason for rejecting this request:":"Optional staff review note:");
+ if(staffNote===null)return;
+ if(status==="rejected"&&!staffNote.trim()){notice("A reason is required when rejecting a request.","error");return;}
+ button.disabled=true;
+ try{
+  const result=await api("/api/admin/booking-change-requests/"+encodeURIComponent(button.dataset.id)+"/review",{method:"POST",body:JSON.stringify({status,staffNote})});
+  showToast(result.notice||"Review decision saved.");
+  await loadBookingChangeRequests();
+ }catch(err){notice(err.message,"error");button.disabled=false;}
+});
+$("bookingStateFilter").addEventListener("change",()=>{bookingOffset=0;loadHotelBookings();});
+$("bookingPrevious").addEventListener("click",()=>{bookingOffset=Math.max(0,bookingOffset-50);loadHotelBookings();});
+$("bookingNext").addEventListener("click",()=>{bookingOffset+=50;loadHotelBookings();});
+$("retryBookingNotifications").addEventListener("click",async()=>{
+ const button=$("retryBookingNotifications");
+ button.disabled=true;
+ try{await api("/api/admin/booking-notifications/process",{method:"POST",body:"{}"});await loadBookingNotificationHealth();notice("Due staff notifications have been processed.","success");}
+ catch(e){notice(e.message,"error");}
+ finally{button.disabled=false;}
+});
+$("bookingNotificationHealth").addEventListener("click",async event=>{
+ const button=event.target.closest("button[data-retry-booking-notification]");
+ if(!button)return;
+ button.disabled=true;
+ try{
+  await api("/api/admin/booking-notifications/"+encodeURIComponent(button.dataset.retryBookingNotification)+"/retry",{method:"POST",body:"{}"});
+  await Promise.all([loadBookingNotificationHealth(),loadBookingChangeRequests()]);
+  notice("Notification returned to the retry queue.","success");
+ }catch(e){notice(e.message,"error");button.disabled=false;}
+});
 document.querySelectorAll("[data-panel]").forEach(b=>b.addEventListener("click",()=>switchPanel(b.dataset.panel)));
 
 

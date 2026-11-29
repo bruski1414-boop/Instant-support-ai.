@@ -223,6 +223,8 @@ test("health endpoint cannot report pilot readiness with missing prerequisites",
     aiConfigured: false,
     guestDataStorageEnabled: false,
     staffWebhookConfigured: false,
+    productionPmsAdapterTested: false,
+    livePaymentProviderTested: false,
     durableBackupsVerified: false,
     tenantIsolationTestsPassed: false,
     providerOAuthTested: false,
@@ -539,6 +541,14 @@ test("staff handoff replies are tenant-scoped, audited and record first response
  assert.match(server,/percentile_cont\(0\.95\) WITHIN GROUP\(ORDER BY EXTRACT\(EPOCH FROM \(first_staff_response_at-created_at\)\)\*1000\)/);
 });
 
+test("booking dashboard exposes dead-letter notification details and owner retry", () => {
+  const dashboard = fs.readFileSync("dashboard.html", "utf8");
+  assert.match(dashboard, /recent_issues/);
+  assert.match(dashboard, /data-retry-booking-notification/);
+  assert.match(dashboard, /\["owner","admin"\]\.includes\(currentRole\)/);
+  assert.match(dashboard, /booking-notifications\/".*\/retry/);
+});
+
 test("public booking requests fail closed until guest-data privacy approval is enabled", () => {
   const server = fs.readFileSync("server.js", "utf8");
   const start = server.indexOf('app.post("/api/public/:slug/booking-requests"');
@@ -549,4 +559,79 @@ test("public booking requests fail closed until guest-data privacy approval is e
   const bookingWrite = route.indexOf("createBookingRecordFromQuote");
   assert.ok(privacyGate >= 0, "booking route enforces guest-data privacy gate");
   assert.ok(bookingWrite > privacyGate, "privacy gate runs before guest details are persisted");
+  const acceptanceGate = route.indexOf("q.body?.quoteAccepted!==true");
+  assert.ok(acceptanceGate > privacyGate && bookingWrite > acceptanceGate, "server requires explicit quote acceptance before creating a booking request");
+  assert.match(route, /QUOTE_ACCEPTANCE_REQUIRED/);
+  assert.match(route, /processBookingNotifications\(organization\.rows\[0\]\.id\)/, "public request dispatches only this hotel's queued notifications");
+  assert.match(route, /paymentStatus:"not_configured"/, "booking request must disclose that payment is not configured");
+  assert.match(route, /checkoutAvailable:false/, "guest checkout must remain disabled without a provider");
+  assert.match(route, /not confirmed\. The hotel team must contact you to arrange payment and confirm availability/, "guest must not be told a reservation is confirmed");
+});
+
+
+test("PMS reconciliation endpoint fails closed without a database", async () => {
+  const response = await fetch(`${baseUrl}/api/admin/bookings/123e4567-e89b-42d3-a456-426614174000/reconcile-pms`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}"
+  });
+  assert.equal(response.status, 503);
+});
+
+test("PMS reconciliation endpoint allows hotel staff and uses hotel-scoped stored credentials", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  assert.match(server, /reconcile-pms",requireDb,auth,role\("owner","admin","staff"\)/);
+  assert.match(server, /pmsCredentialVault\.decrypt\(connection\.rows\[0\]\.encrypted_credentials\)/);
+  assert.match(server, /includes\("booking:read"\)/);
+  assert.match(server, /pmsRegistry\.getBookingStatus/);
+  assert.match(server, /recordReconciledPmsOutcome/);
+  assert.match(server, /booking\.pms_reconciled/);
+});
+
+
+test("PMS reconciliation reports committed booking outcome even if its follow-up audit write fails", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  const start = server.indexOf('app.post("/api/admin/bookings/:id/reconcile-pms"');
+  const end = server.indexOf('app.get("/api/admin/bookings"', start);
+  assert.ok(start >= 0 && end > start, "PMS reconciliation route exists");
+  const route = server.slice(start, end);
+  const persisted = route.indexOf("recordReconciledPmsOutcome");
+  const auditTry = route.indexOf("try{await audit(q.actor,\"booking.pms_reconciled\"");
+  const response = route.indexOf("auditRecorded,notice:");
+  assert.ok(persisted >= 0 && auditTry > persisted, "booking outcome is persisted before the best-effort audit write");
+  assert.ok(response > auditTry, "API returns the committed outcome and audit status");
+  assert.match(route, /catch\(auditError\)\{auditRecorded=false;console\.error\("PMS reconciliation audit write failed\."\);\}/);
+});
+
+
+test("PMS idempotency-key recovery allows hotel staff, is tenant-scoped and lookup-only", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  const start = server.indexOf('app.post("/api/admin/bookings/:id/reconcile-pms-by-key"');
+  const end = server.indexOf('app.get("/api/admin/bookings"', start);
+  assert.ok(start >= 0 && end > start, "idempotency-key recovery route exists");
+  const route = server.slice(start, end);
+
+  assert.match(route, /requireDb,auth,role\("owner","admin","staff"\)/);
+  assert.match(route, /WHERE id=\$1 AND organization_id=\$2/);
+  assert.match(route, /row\.pms_booking_id!==null/);
+  assert.match(route, /row\.state!=="booking_pending"/);
+  assert.match(route, /includes\("booking:read"\)/);
+  assert.match(route, /pmsCredentialVault\.decrypt\(connection\.rows\[0\]\.encrypted_credentials\)/);
+  assert.match(route, /pmsRegistry\.getBookingByIdempotencyKey/);
+  assert.match(route, /recordReconciledPmsOutcomeByIdempotencyKey/);
+  assert.doesNotMatch(route, /pmsRegistry\.createBooking|createReservationFromStoredBooking|createAndPersistReservation/);
+  assert.match(route, /booking\.pms_reconciled_by_key/);
+});
+
+test("idempotency-key recovery is only offered when the booking has no stored PMS reference", () => {
+  const dashboard = fs.readFileSync("dashboard.html", "utf8");
+  assert.match(dashboard, /pms_idempotency_lookup_available/);
+  assert.match(dashboard, /pms_booking_id===null/);
+  assert.match(dashboard, /reconcile-pms-by-key/);
+});
+
+test("booking-enabled pilot readiness requires a production PMS recovery lookup capability", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  assert.match(server, /item\.capabilities\.bookingLookup\|\|item\.capabilities\.bookingLookupByIdempotencyKey/);
+  assert.match(server, /item\.capabilities\.availability&&item\.capabilities\.booking&&\(item\.capabilities\.bookingLookup\|\|item\.capabilities\.bookingLookupByIdempotencyKey\)&&item\.capabilities\.webhooks/);
 });

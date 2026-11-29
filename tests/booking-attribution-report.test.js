@@ -167,5 +167,5 @@ test("revenue dashboard labels provider-confirmed booking value as quote value, 
   assert.match(dashboard, /bookingAttributionConfirmed/);
   assert.match(dashboard, /bookingAttributionLinked/);
   assert.match(dashboard, /loadBookingAttributionReport/);
-  assert.match(dashboard, /paymentRevenue\.status/);
+  assert.match(dashboard, /paymentRevenue\?\.status/);
 });

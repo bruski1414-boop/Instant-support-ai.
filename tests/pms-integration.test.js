@@ -540,3 +540,32 @@ test("PMS registry returns an explicit not-found lookup without accepting it as 
     credentials: { token: "test-token" },
   }), { bookingId: "reservation-404", status: "not_found" });
 });
+
+test("idempotency-key reconciliation lookup cannot run with booking:write alone", async () => {
+  let lookupCalls = 0;
+  const registry = createPmsRegistry([{
+    id: "writeonlylookup",
+    name: "Write-only lookup provider",
+    mode: "production",
+    capabilities: { bookingLookupByIdempotencyKey: true, booking: true },
+    async validateCredentials(credentials) {
+      return { credentials, scopes: ["booking:write"] };
+    },
+    async testConnection() { return { ok: true }; },
+    async getBookingByIdempotencyKey() {
+      lookupCalls += 1;
+      return { bookingId: "must-not-be-read", status: "confirmed" };
+    },
+    async createBooking() {
+      throw new Error("lookup must never fall back to a create");
+    },
+  }]);
+
+  await assert.rejects(
+    () => registry.getBookingByIdempotencyKey("writeonlylookup", {
+      idempotencyKey: "booking_req_12345",
+    }, { credentials: { token: "write-only-token" } }),
+    error => error.code === "PROVIDER_SCOPE_MISSING" && error.status === 403
+  );
+  assert.equal(lookupCalls, 0);
+});

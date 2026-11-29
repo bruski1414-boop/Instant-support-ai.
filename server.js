@@ -22,6 +22,7 @@ const {createPaymentWebhookRequestHandler}=require("./payment-webhook");
 const {PAYMENT_PROVIDER_ADAPTERS,listPaymentProviderCapabilities,hasPaymentProviderAdapter}=require("./payment-provider-registry");
 const {BOOKING_SCHEMA,createBookingRecordFromQuote,recordReconciledPmsOutcome,recordReconciledPmsOutcomeByIdempotencyKey}=require("./booking-repository");
 const {listHotelBookings,parseBookingListQuery}=require("./booking-admin");
+const {createBookingChangeRequest,listBookingChangeRequests}=require("./booking-change-requests");
 const {createVerifiedDepositPmsOrchestrator}=require("./booking-service");
 const {AVAILABILITY_QUOTE_SCHEMA,createAvailabilityQuotes}=require("./availability-quotes");
 const {deliverStaffEscalation,deliverStaffBookingNotification}=require("./staff-notifications");
@@ -409,6 +410,19 @@ app.get("/api/admin/bookings",requireDb,auth,role("owner","admin","staff"),async
   r.json({...result,bookings:result.bookings.map(item=>({...item,pms_idempotency_lookup_available:keyLookupProviders.has(item.pms_provider)}))});
  }catch(e){
   if(e&&["INVALID_BOOKING_STATE_FILTER","INVALID_BOOKING_PAGINATION"].includes(e.code))return r.status(400).json({error:e.message});
+  n(e);
+ }
+});
+app.get("/api/admin/booking-change-requests",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{
+ try{const requests=await listBookingChangeRequests(db,q.actor.organization_id);r.json({requests});}catch(e){n(e);}
+});
+app.post("/api/admin/bookings/:id/change-requests",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{
+ try{
+  const result=await createBookingChangeRequest(db,{organizationId:q.actor.organization_id,bookingId:q.params.id,requestType:q.body?.requestType,reason:q.body?.reason,proposedCheckIn:q.body?.proposedCheckIn,proposedCheckOut:q.body?.proposedCheckOut,proposedRoomTypeId:q.body?.proposedRoomTypeId,createdBy:q.actor.user_id});
+  await audit(q.actor,"booking.change_requested","booking_change_request",result.id);
+  r.status(201).json({request:result,notice:"Request recorded for hotel review. The existing reservation remains unchanged; no cancellation, modification or refund has been sent to the PMS or payment provider."});
+ }catch(e){
+  if(e&&e.code&&["INVALID_BOOKING_CHANGE_REQUEST","BOOKING_NOT_FOUND","BOOKING_NOT_CONFIRMED","BOOKING_CHANGE_ALREADY_OPEN"].includes(e.code))return r.status(e.status||400).json({error:e.message,code:e.code});
   n(e);
  }
 });

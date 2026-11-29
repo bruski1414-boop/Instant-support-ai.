@@ -186,6 +186,7 @@ function createPmsRegistry(adapters = []) {
     if (!adapter || typeof adapter !== "object" || !PROVIDER_KEY.test(adapter.id || "") ||
         typeof adapter.name !== "string" || !adapter.name.trim() ||
         !adapter.capabilities || typeof adapter.capabilities !== "object" ||
+        (adapter.mode !== "sandbox" && adapter.mode !== "production") ||
         typeof adapter.testConnection !== "function") {
       throw new PmsIntegrationError("INVALID_ADAPTER", "PMS adapter does not implement the required contract.");
     }
@@ -196,7 +197,7 @@ function createPmsRegistry(adapters = []) {
     registered.set(adapter.id, Object.freeze({
       id: adapter.id,
       name: adapter.name.trim(),
-      mode: adapter.mode === "sandbox" ? "sandbox" : "production",
+      mode: adapter.mode,
       validateCredentials: adapter.validateCredentials,
       capabilities: Object.freeze({
         availability: adapter.capabilities.availability === true && typeof adapter.getAvailability === "function",

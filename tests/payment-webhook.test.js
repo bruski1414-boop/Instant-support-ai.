@@ -1,6 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const { processPaymentWebhook, createPaymentWebhookRequestHandler } = require("../payment-webhook");
 
 const request = {
@@ -46,6 +47,13 @@ test("rejects missing tenant or raw body before verification", async () => {
   assert.equal(verified, 0);
 });
 
+test("default payment persistence fails closed when booking storage is unavailable", async () => {
+  await assert.rejects(
+    () => processPaymentWebhook({ ...request, db: {}, recordDeposit: undefined }),
+    error => ["BOOKING_REPOSITORY_UNAVAILABLE", "DATABASE_UNAVAILABLE"].includes(error.code) && error.status === 503
+  );
+});
+
 test("endpoint handler derives tenant and provider only from the opaque token mapping", async () => {
   let lookupArgs;
   let recordArgs;
@@ -58,21 +66,29 @@ test("endpoint handler derives tenant and provider only from the opaque token ma
     }) },
     async recordDeposit(...args) { recordArgs = args; return { accepted: true, duplicate: false, state: "payment_verified" }; },
   });
-  const credentialModule = require("../payment-credential-vault");
-  const original = credentialModule.loadPaymentConnectionByEndpointToken;
-  // The request handler uses a module dependency; exercise the resolver through
-  // a real fake database row and a vault decrypt stub.
+  // Inject the tenant resolver so this boundary test does not depend on the separately stacked credential-vault implementation.
   const crypto = require("node:crypto");
   const token = "A".repeat(43);
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const db = { async query(sql, params) {
     lookupArgs = params;
-    assert.match(sql, /webhook_endpoint_token_hash/);
+    assert.match(sql, /payment_connections/);
     assert.equal(params[0], tokenHash);
-    return { rowCount: 1, rows: [{ organization_id: "tenant-from-token", provider: "testpay", encrypted_webhook_secret: "ciphertext" }] };
+    return { rowCount: 1, rows: [{ organization_id: "tenant-from-token", provider: "testpay" }] };
   }};
   const routed = createPaymentWebhookRequestHandler({
     db, vault: { configured: true, decrypt: () => "secret-long-enough-for-test" },
+    loadConnection: async ({ endpointToken, db: resolverDb }) => {
+      assert.equal(endpointToken, token);
+      assert.equal(resolverDb, db);
+      const tokenHash = crypto.createHash("sha256").update(endpointToken).digest("hex");
+      const lookup = await resolverDb.query("SELECT organization_id,provider FROM payment_connections WHERE token_hash=$1", [tokenHash]);
+      return lookup.rowCount ? {
+        organizationId: lookup.rows[0].organization_id,
+        provider: lookup.rows[0].provider,
+        secret: "secret-long-enough-for-test",
+      } : null;
+    },
     providerVerifiers: { testpay: () => ({
       signatureVerified: true, eventId: "evt_1", bookingId: "booking_1",
       paymentId: "pay_1", amountMinor: 5000, currency: "THB", status: "succeeded",
@@ -84,24 +100,21 @@ test("endpoint handler derives tenant and provider only from the opaque token ma
   assert.equal(recordArgs[1], "tenant-from-token");
   assert.equal(recordArgs[2], "testpay");
   assert.equal(lookupArgs[0], tokenHash);
-  void original;
 });
 
 test("endpoint handler fails closed for unknown tokens and unregistered providers", async () => {
   const missing = createPaymentWebhookRequestHandler({
-    db: { async query() { return { rowCount: 0, rows: [] }; } },
-    vault: { configured: true }, providerVerifiers: {},
+    db: {}, vault: { configured: true }, providerVerifiers: {},
+    loadConnection: async () => null,
   });
   assert.equal((await missing({ endpointToken: "A".repeat(43), headers: {}, rawBody: Buffer.from("{}") })).status, 404);
   const token = "B".repeat(43);
-  const crypto = require("node:crypto");
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const unregistered = createPaymentWebhookRequestHandler({
-    db: { async query(sql, params) {
-      assert.equal(params[0], tokenHash);
-      return { rowCount: 1, rows: [{ organization_id: "tenant-a", provider: "futurepay", encrypted_webhook_secret: "ciphertext" }] };
-    }},
-    vault: { configured: true, decrypt: () => "secret-long-enough-for-test" },
+    db: {}, vault: { configured: true, decrypt: () => "secret-long-enough-for-test" },
+    loadConnection: async ({ endpointToken }) => {
+      assert.equal(endpointToken, token);
+      return { organizationId: "tenant-a", provider: "futurepay", secret: "secret-long-enough-for-test" };
+    },
     providerVerifiers: {},
   });
   assert.equal((await unregistered({ endpointToken: token, headers: {}, rawBody: Buffer.from("{}") })).status, 503);

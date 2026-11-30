@@ -22,6 +22,7 @@ const {createPaymentWebhookRequestHandler}=require("./payment-webhook");
 const {PAYMENT_PROVIDER_ADAPTERS,listPaymentProviderCapabilities,hasPaymentProviderAdapter}=require("./payment-provider-registry");
 const {BOOKING_SCHEMA,createBookingRecordFromQuote,recordReconciledPmsOutcome,recordReconciledPmsOutcomeByIdempotencyKey}=require("./booking-repository");
 const {listHotelBookings,parseBookingListQuery}=require("./booking-admin");
+const {getBookingAttributionReport}=require("./booking-attribution-report");
 const {createBookingChangeRequest,reviewBookingChangeRequest,listBookingChangeRequests}=require("./booking-change-requests");
 const {createVerifiedDepositPmsOrchestrator}=require("./booking-service");
 const {AVAILABILITY_QUOTE_SCHEMA,createAvailabilityQuotes}=require("./availability-quotes");
@@ -413,6 +414,15 @@ app.get("/api/admin/bookings",requireDb,auth,role("owner","admin","staff"),async
   n(e);
  }
 });
+app.get("/api/admin/booking-attribution",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+  try{
+   const report=await getBookingAttributionReport({db,organizationId:q.actor.organization_id});
+   r.json(report);
+  }catch(e){
+   if(e&&["BOOKING_ATTRIBUTION_NOT_CONFIGURED","INVALID_BOOKING_ATTRIBUTION_TENANT","INVALID_BOOKING_ATTRIBUTION_TIME","INVALID_BOOKING_ATTRIBUTION_RESULT"].includes(e.code))return r.status(e.status||500).json({error:e.message,code:e.code});
+   n(e);
+  }
+ });
 app.post("/api/admin/booking-change-requests/:id/review",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
  try{
   const result=await reviewBookingChangeRequest(db,{organizationId:q.actor.organization_id,requestId:q.params.id,status:q.body?.status,staffNote:q.body?.staffNote,reviewedBy:q.actor.user_id});

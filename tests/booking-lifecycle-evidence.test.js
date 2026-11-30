@@ -281,3 +281,67 @@ test("summary does not invent zero counts when no provider evidence is supplied"
   assert.equal(report.providerConfirmedReservations, null);
   assert.equal(report.cancelledReservations, null);
 });
+
+
+test("rejects a different reservation reference even within the same hotel", async () => {
+  const booking = fixture.bookings[0];
+  const current = await snapshot(booking, booking.snapshots[0]);
+  const otherReservation = await createVerifiedBookingLifecycleEvidence({
+    organizationId: fixture.organizationId,
+    bookingId: booking.bookingId,
+    provider: booking.provider,
+    reservationReference: "DEMO-RESERVATION-OTHER",
+    status: "cancelled",
+    providerUpdatedAt: "2026-11-29T12:00:00Z",
+    observedAt: "2026-11-29T12:01:00Z",
+    source: "read_only_lookup",
+    verify: verifyLookup,
+  });
+  assert.throws(
+    () => resolveBookingLifecycleEvidence(current, otherReservation),
+    error => error.code === "BOOKING_LIFECYCLE_IDENTITY_MISMATCH",
+  );
+});
+
+test("summary reports same-time conflicts as ambiguous instead of choosing a status", async () => {
+  const booking = fixture.bookings[0];
+  const confirmed = await snapshot(booking, booking.snapshots[0]);
+  const cancelledAtSameTime = await snapshot(booking, {
+    status: "cancelled",
+    providerUpdatedAt: booking.snapshots[0].providerUpdatedAt,
+    observedAt: "2026-11-28T10:02:00Z",
+  });
+  const report = summarizeBookingLifecycleEvidence({
+    snapshots: [confirmed, cancelledAtSameTime],
+    organizationId: fixture.organizationId,
+    windowStart: "2026-11-28T00:00:00Z",
+    windowEnd: "2026-12-01T00:00:00Z",
+  });
+  assert.equal(report.status, "partial_ambiguous");
+  assert.equal(report.trackedReservations, 1);
+  assert.equal(report.ambiguousReservations, 1);
+  assert.equal(report.providerConfirmedReservations, 0);
+  assert.equal(report.cancelledReservations, 0);
+});
+
+test("summary uses an inclusive start and exclusive end for provider status events", async () => {
+  const booking = fixture.bookings[0];
+  const atStart = await snapshot(booking, {
+    status: "confirmed",
+    providerUpdatedAt: "2026-11-28T00:00:00Z",
+    observedAt: "2026-11-28T00:01:00Z",
+  });
+  const atEnd = await snapshot(booking, {
+    status: "cancelled",
+    providerUpdatedAt: "2026-12-01T00:00:00Z",
+    observedAt: "2026-12-01T00:01:00Z",
+  });
+  const report = summarizeBookingLifecycleEvidence({
+    snapshots: [atStart, atEnd],
+    organizationId: fixture.organizationId,
+    windowStart: "2026-11-28T00:00:00Z",
+    windowEnd: "2026-12-01T00:00:00Z",
+  });
+  assert.equal(report.providerStatusEventsInWindow, 1);
+  assert.equal(report.cancelledReservations, 1);
+});

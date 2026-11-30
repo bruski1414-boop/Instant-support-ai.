@@ -115,12 +115,19 @@ async function createVerifiedBookingLifecycleEvidence(input = {}) {
     fail("BOOKING_LIFECYCLE_VERIFICATION_FAILED", "The PMS lifecycle evidence did not pass the required provider verification.");
   }
 
-  const canonical = JSON.stringify(claim);
-  const payloadSha256 = createHash("sha256").update(canonical).digest("hex");
+  // Status identity excludes local observation time and webhook event identity.
+  // Re-reading the same provider state later must not manufacture a new status.
+  const statusIdentity = {
+    organizationId, bookingId, provider, reservationReference, status, providerUpdatedAt,
+  };
+  const statusFingerprint = createHash("sha256").update(JSON.stringify(statusIdentity)).digest("hex");
+  const payloadIdentity = { ...statusIdentity, source, sourceEventId };
+  const payloadSha256 = createHash("sha256").update(JSON.stringify(payloadIdentity)).digest("hex");
   const evidence = Object.freeze({
     ...claim,
+    statusFingerprint,
     payloadSha256,
-    evidenceKey: sourceEventId ? "event:" + sourceEventId : "snapshot:" + payloadSha256,
+    evidenceKey: sourceEventId ? "event:" + sourceEventId : "snapshot:" + statusFingerprint,
     evidenceStatus: "provider_verified",
   });
   VERIFIED.add(evidence);
@@ -129,8 +136,8 @@ async function createVerifiedBookingLifecycleEvidence(input = {}) {
 
 /**
  * Resolve two provider snapshots without relying on arrival order.
- * Equal timestamps with different payloads are ambiguous and never overwrite
- * the existing current status.
+ * Equal timestamps with different provider states are ambiguous and never
+ * overwrite the existing current status.
  */
 function resolveBookingLifecycleEvidence(current, incoming) {
   if (!VERIFIED.has(incoming)) {
@@ -151,7 +158,7 @@ function resolveBookingLifecycleEvidence(current, incoming) {
   const incomingTime = Date.parse(incoming.providerUpdatedAt);
   if (incomingTime < currentTime) return Object.freeze({ outcome: "stale", current });
   if (incomingTime === currentTime) {
-    if (current.payloadSha256 === incoming.payloadSha256) {
+    if (current.statusFingerprint === incoming.statusFingerprint) {
       return Object.freeze({ outcome: "duplicate", current });
     }
     return Object.freeze({
@@ -208,7 +215,6 @@ function summarizeBookingLifecycleEvidence({ snapshots, organizationId, windowSt
   const eventKeysInWindow = new Set();
   let duplicateSnapshotCount = 0;
   let staleSnapshotCount = 0;
-  let ambiguousReservationCount = 0;
 
   for (const snapshot of snapshots) {
     if (!VERIFIED.has(snapshot)) {
@@ -219,19 +225,35 @@ function summarizeBookingLifecycleEvidence({ snapshots, organizationId, windowSt
     }
     if (Date.parse(snapshot.providerUpdatedAt) >= Date.parse(start) &&
         Date.parse(snapshot.providerUpdatedAt) < Date.parse(end)) {
-      eventKeysInWindow.add(snapshot.payloadSha256);
+      eventKeysInWindow.add(snapshot.evidenceKey);
     }
-    const previous = grouped.get(snapshot.bookingId);
-    const result = resolveBookingLifecycleEvidence(previous || null, snapshot);
+    const entry = grouped.get(snapshot.bookingId) || { current: null, ambiguousAt: null };
+    if (entry.ambiguousAt) {
+      const incomingTime = Date.parse(snapshot.providerUpdatedAt);
+      if (incomingTime <= entry.ambiguousAt) {
+        staleSnapshotCount += 1;
+      } else {
+        entry.current = snapshot;
+        entry.ambiguousAt = null;
+      }
+      grouped.set(snapshot.bookingId, entry);
+      continue;
+    }
+    if (!entry.current) {
+      entry.current = snapshot;
+      grouped.set(snapshot.bookingId, entry);
+      continue;
+    }
+    const result = resolveBookingLifecycleEvidence(entry.current, snapshot);
     if (result.outcome === "duplicate") duplicateSnapshotCount += 1;
     else if (result.outcome === "stale") staleSnapshotCount += 1;
     else if (result.outcome === "ambiguous") {
-      ambiguousReservationCount += 1;
-      grouped.set(snapshot.bookingId, null);
-    } else if (result.outcome === "applied") {
-      if (previous === null && grouped.has(snapshot.bookingId)) continue;
-      grouped.set(snapshot.bookingId, result.current);
+      entry.current = null;
+      entry.ambiguousAt = Date.parse(snapshot.providerUpdatedAt);
+    } else {
+      entry.current = result.current;
     }
+    grouped.set(snapshot.bookingId, entry);
   }
 
   const counts = {
@@ -242,7 +264,13 @@ function summarizeBookingLifecycleEvidence({ snapshots, organizationId, windowSt
     cancelledReservations: 0,
     noShowReservations: 0,
   };
-  for (const snapshot of grouped.values()) {
+  let ambiguousReservations = 0;
+  for (const entry of grouped.values()) {
+    if (entry.ambiguousAt) {
+      ambiguousReservations += 1;
+      continue;
+    }
+    const snapshot = entry.current;
     if (!snapshot) continue;
     const classification = classifyBookingLifecycleStatus(snapshot.status);
     if (classification.countsAsProviderConfirmedReservation) counts.providerConfirmedReservations += 1;
@@ -253,15 +281,15 @@ function summarizeBookingLifecycleEvidence({ snapshots, organizationId, windowSt
   }
 
   return Object.freeze({
-    status: ambiguousReservationCount ? "partial_ambiguous" : "available",
+    status: ambiguousReservations ? "partial_ambiguous" : "available",
     windowStart: start,
     windowEnd: end,
     providerStatusEventsInWindow: eventKeysInWindow.size,
     ...counts,
-    ambiguousReservations: ambiguousReservationCount,
+    ambiguousReservations,
     duplicateSnapshotCount,
     staleSnapshotCount,
-    note: "Current status is derived from the newest verified provider timestamp across the supplied snapshots. Equal-time conflicts are excluded. This summary is not payment settlement, incremental revenue or proof of Veyra causation.",
+    note: "Current status is derived from the newest verified provider timestamp across the supplied snapshots. Equal-time conflicts are excluded unless a later provider timestamp resolves them. This summary is not payment settlement, incremental revenue or proof of Veyra causation.",
   });
 }
 

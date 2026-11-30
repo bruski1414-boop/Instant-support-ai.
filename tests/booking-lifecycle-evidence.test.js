@@ -165,12 +165,22 @@ test("older snapshots are retained as stale evidence and cannot overwrite a newe
   assert.equal(result.current.status, "cancelled");
 });
 
-test("identical provider snapshots are idempotent and same-time conflicts are ambiguous", async () => {
+test("identical provider snapshots are idempotent across repeated read-only observations", async () => {
   const booking = fixture.bookings[0];
   const first = await snapshot(booking, booking.snapshots[0]);
-  const replay = await snapshot(booking, booking.snapshots[0]);
+  const replay = await snapshot(booking, {
+    ...booking.snapshots[0],
+    observedAt: "2026-11-28T10:05:00Z",
+  });
   const duplicate = resolveBookingLifecycleEvidence(first, replay);
   assert.equal(duplicate.outcome, "duplicate");
+  assert.equal(first.statusFingerprint, replay.statusFingerprint);
+  assert.equal(first.payloadSha256, replay.payloadSha256);
+});
+
+test("same-time conflicting provider statuses are ambiguous and never overwrite current status", async () => {
+  const booking = fixture.bookings[0];
+  const first = await snapshot(booking, booking.snapshots[0]);
   const conflict = await snapshot(booking, {
     status: "cancelled",
     providerUpdatedAt: booking.snapshots[0].providerUpdatedAt,
@@ -207,6 +217,30 @@ test("classifies checked-in and checked-out reservations without treating them a
   assert.equal(classifyBookingLifecycleStatus("checked_out").countsAsProviderConfirmedReservation, true);
   assert.equal(classifyBookingLifecycleStatus("checked_out").countsAsCurrentStay, false);
   assert.equal(classifyBookingLifecycleStatus("no_show").countsAsProviderConfirmedReservation, false);
+});
+
+test("a newer provider event resolves an earlier same-timestamp ambiguity", async () => {
+  const booking = fixture.bookings[0];
+  const first = await snapshot(booking, booking.snapshots[0]);
+  const conflict = await snapshot(booking, {
+    status: "cancelled",
+    providerUpdatedAt: booking.snapshots[0].providerUpdatedAt,
+    observedAt: "2026-11-28T10:02:00Z",
+  });
+  const later = await snapshot(booking, {
+    status: "cancelled",
+    providerUpdatedAt: "2026-11-29T12:00:00Z",
+    observedAt: "2026-11-29T12:01:00Z",
+  });
+  const report = summarizeBookingLifecycleEvidence({
+    snapshots: [first, conflict, later],
+    organizationId: fixture.organizationId,
+    windowStart: "2026-11-28T00:00:00Z",
+    windowEnd: "2026-12-01T00:00:00Z",
+  });
+  assert.equal(report.status, "available");
+  assert.equal(report.ambiguousReservations, 0);
+  assert.equal(report.cancelledReservations, 1);
 });
 
 test("summary uses latest provider timestamps and excludes ambiguous reservations", async () => {

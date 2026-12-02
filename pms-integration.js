@@ -39,14 +39,14 @@ function normalizeAvailability(value) {
   const roomTypeId = typeof value.roomTypeId === "string" ? value.roomTypeId.trim() : "";
   const roomTypeName = typeof value.roomTypeName === "string" ? value.roomTypeName.trim() : "";
   const currency = typeof value.currency === "string" ? value.currency.trim().toUpperCase() : "";
-  const amountMinor = value.amountMinor;
+  const totalAmountMinor = value.totalAmountMinor;
   const availableUnits = value.availableUnits;
   if (!roomTypeId || roomTypeId.length > 120 || !roomTypeName || roomTypeName.length > 160 ||
-      !CURRENCIES.test(currency) || !Number.isSafeInteger(amountMinor) || amountMinor < 0 ||
+      !CURRENCIES.test(currency) || !Number.isSafeInteger(totalAmountMinor) || totalAmountMinor <= 0 ||
       !Number.isSafeInteger(availableUnits) || availableUnits < 0) {
     throw new PmsIntegrationError("INVALID_PROVIDER_RESPONSE", "Provider returned incomplete or unsafe availability fields.", 502);
   }
-  return { roomTypeId, roomTypeName, currency, amountMinor, availableUnits };
+  return { roomTypeId, roomTypeName, currency, totalAmountMinor, availableUnits };
 }
 
 function normalizeBookingRequest(input = {}) {

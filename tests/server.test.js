@@ -535,3 +535,12 @@ test("staff handoff replies are tenant-scoped, audited and record first response
 
  assert.match(server,/percentile_cont\(0\.95\) WITHIN GROUP\(ORDER BY EXTRACT\(EPOCH FROM \(first_staff_response_at-created_at\)\)\*1000\)/);
 });
+test("hotel storage imports validate provider identity and commit document history atomically", () => {
+  const storage = fs.readFileSync("storage-integrations.js", "utf8");
+  assert.match(storage, /meta\.id !== fileId/);
+  assert.match(storage, /pg_advisory_xact_lock\(hashtext\(\$1\), hashtext\(\$2\)\)/);
+  assert.match(storage, /FOR UPDATE/);
+  assert.match(storage, /await client\.query\("BEGIN"\)/);
+  assert.match(storage, /await client\.query\("ROLLBACK"\)/);
+  assert.match(storage, /INSERT INTO audit_logs\(organization_id,actor_user_id,action,target_type,target_id\)/);
+});

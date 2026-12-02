@@ -103,14 +103,20 @@ async function persistVerifiedPaymentEvent({ db, organizationId, provider, event
 
     const nextBookingState = event.status === "succeeded" ? "payment_verified" : "payment_failed";
     const nextCheckoutState = event.status === "succeeded" ? "completed" : "failed";
-    await client.query(
+    const bookingUpdate = await client.query(
       "UPDATE booking_intents SET state=$1,payment_provider=$2,payment_reference=$3,updated_at=now() WHERE id=$4 AND organization_id=$5 AND state='payment_pending'",
       [nextBookingState, provider, event.checkoutId, event.bookingIntentId, organizationId],
     );
-    await client.query(
+    if (bookingUpdate.rowCount !== 1) {
+      throw new PaymentPersistenceError("PAYMENT_STATE_RACE", "The booking payment state changed before the verified event could be applied.", 409);
+    }
+    const checkoutUpdate = await client.query(
       "UPDATE payment_checkout_attempts SET status=$1,updated_at=now() WHERE id=$2 AND organization_id=$3 AND status='pending'",
       [nextCheckoutState, row.checkout_attempt_id, organizationId],
     );
+    if (checkoutUpdate.rowCount !== 1) {
+      throw new PaymentPersistenceError("CHECKOUT_STATE_RACE", "The checkout state changed before the verified event could be applied.", 409);
+    }
     await client.query(
       "INSERT INTO audit_logs(organization_id,action,target_type,target_id) VALUES($1,$2,'booking_intent',$3)",
       [organizationId, "booking.payment_" + event.status, event.bookingIntentId],

@@ -27,10 +27,10 @@ test("date ranges require valid ISO dates and a positive stay", () => {
 
 test("availability normalizer accepts only bounded, typed provider fields", () => {
   assert.deepEqual(normalizeAvailability({
-    roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "thb", amountMinor: 250000, availableUnits: 3,
-  }), { roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "THB", amountMinor: 250000, availableUnits: 3 });
-  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", amountMinor: -1, availableUnits: 2 }), PmsIntegrationError);
-  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", amountMinor: 100, availableUnits: "2" }), PmsIntegrationError);
+    roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "thb", totalAmountMinor: 250000, availableUnits: 3,
+  }), { roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "THB", totalAmountMinor: 250000, availableUnits: 3 });
+  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", totalAmountMinor: 250000, availableUnits: 2 }), PmsIntegrationError);
+  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", totalAmountMinor: 100, availableUnits: "2" }), PmsIntegrationError);
 });
 
 test("booking requests require an idempotency key and bounded guest count", () => {

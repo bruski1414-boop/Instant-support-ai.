@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const { persistBookingIntent } = require("../booking-intent-persistence");
-const now = new Date("2026-12-02T12:00:00.000Z");
+const now = new Date();
 const input = {
   checkIn: "2027-01-10", checkOut: "2027-01-13",
   guest: { name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test" },
@@ -12,7 +12,7 @@ const input = {
 };
 const quote = {
   roomTypeId: "deluxe-king", currency: "EUR", totalAmountMinor: 120000,
-  available: true, checkedAt: "2026-12-02T11:59:30.000Z",
+  available: true, checkedAt: new Date(now.getTime() - 30000).toISOString(),
 };
 function makeDb(existing = null) {
   const calls = [];
@@ -81,7 +81,7 @@ test("rejects an idempotency key reused for different details", async () => {
 test("rejects stale availability and missing guest confirmation before database access", async () => {
   const fake = makeDb();
   await assert.rejects(
-    persistBookingIntent({ db: fake.db, organizationId: "hotel-a", provider: "sandbox", idempotencyKey: input.idempotencyKey, input, verifiedQuote: { ...quote, checkedAt: "2026-12-02T11:00:00.000Z" }, now }),
+    persistBookingIntent({ db: fake.db, organizationId: "hotel-a", provider: "sandbox", idempotencyKey: input.idempotencyKey, input, verifiedQuote: { ...quote, checkedAt: new Date(now.getTime() - 3600000).toISOString() }, now }),
     error => error.code === "AVAILABILITY_NOT_VERIFIED",
   );
   await assert.rejects(

@@ -15,7 +15,7 @@ function safeResult(row, duplicate) {
   };
 }
 
-async function persistBookingIntent({ db, organizationId, provider, idempotencyKey, input, verifiedQuote, now = new Date() }) {
+async function persistBookingIntent({ db, organizationId, actorUserId = null, provider, idempotencyKey, input, verifiedQuote, now = new Date() }) {
   if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" || !organizationId ||
       !PROVIDER_KEY.test(provider || "") || !IDEMPOTENCY_KEY.test(idempotencyKey || "")) {
     throw new PmsIntegrationError("INVALID_BOOKING_CONTEXT", "Booking persistence context is incomplete.");
@@ -71,8 +71,8 @@ async function persistBookingIntent({ db, organizationId, provider, idempotencyK
     );
     if (inserted.rowCount !== 1) throw new Error("Booking intent was not persisted.");
     await client.query(
-      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,NULL,'booking.intent_created','booking_intent',$2)",
-      [organizationId, inserted.rows[0].id],
+      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,'booking.intent_created','booking_intent',$3)",
+      [organizationId, actorUserId, inserted.rows[0].id],
     );
     await client.query("COMMIT");
     return safeResult(inserted.rows[0], false);

@@ -95,3 +95,15 @@ test("rejects missing cryptographically verified evidence before database access
   );
   assert.equal(fake.calls.length, 0);
 });
+
+test("rejects reuse of an event ID with a different raw-body digest", async () => {
+  const fake = fakeDb({ duplicate: true });
+  await assert.rejects(
+    persistVerifiedPaymentEvent({
+      db: fake.db, organizationId: "hotel-a", provider: "paydemo",
+      event, rawBody: Buffer.from('{"synthetic":false}'),
+    }),
+    error => error instanceof PaymentPersistenceError && error.code === "PAYMENT_EVENT_CONFLICT",
+  );
+  assert.ok(fake.calls.some(x => x.sql === "ROLLBACK"));
+});

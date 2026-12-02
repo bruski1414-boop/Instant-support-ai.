@@ -240,7 +240,8 @@ function createStorageRouter({ db, auth, role, audit }) {
       try {
         await client.query("BEGIN");
         // Serialize imports for this hotel/source, including first imports with no row to lock.
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [req.actor.organization_id, source]);
+        const lockKey = provider + ":" + siteId + ":" + fileId;
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [req.actor.organization_id, lockKey]);
         const existing = await client.query(
           "SELECT * FROM knowledge_documents WHERE organization_id=$1 AND (source_reference=$2 OR ($3='microsoft' AND $4='' AND source_reference=$5)) FOR UPDATE",
           [req.actor.organization_id, source, provider, siteId, provider + ":" + fileId]

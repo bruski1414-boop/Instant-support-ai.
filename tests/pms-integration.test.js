@@ -29,7 +29,7 @@ test("availability normalizer accepts only bounded, typed provider fields", () =
   assert.deepEqual(normalizeAvailability({
     roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "thb", totalAmountMinor: 250000, availableUnits: 3,
   }), { roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "THB", totalAmountMinor: 250000, availableUnits: 3 });
-  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", totalAmountMinor: 250000, availableUnits: 2 }), PmsIntegrationError);
+  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", totalAmountMinor: 0, availableUnits: 2 }), PmsIntegrationError);
   assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", totalAmountMinor: 100, availableUnits: "2" }), PmsIntegrationError);
 });
 

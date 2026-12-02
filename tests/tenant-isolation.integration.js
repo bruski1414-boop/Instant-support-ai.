@@ -6,6 +6,8 @@ import knowledgeLoader from "../hotel-knowledge.js";
 const { loadApprovedKnowledge } = knowledgeLoader;
 import pmsIntegration from "../pms-integration.js";
 const { recordWebhookEvent } = pmsIntegration;
+import bookingPersistence from "../booking-intent-persistence.js";
+const { persistBookingIntent } = bookingPersistence;
 const { Pool } = pg;
 
 if (process.env.CI !== "true" || process.env.VEYRA_TENANT_TEST_DATABASE !== "true") {
@@ -141,6 +143,40 @@ async function seedOffer(tenant) {
   );
   tenant.offerId = inserted.rows[0].id;
 }
+async function seedBookingIntent(tenant) {
+  const org = await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenant.slug]);
+  const user = await pool.query("SELECT id FROM users WHERE organization_id=$1 AND email=$2", [org.rows[0].id, tenant.email]);
+  const idempotencyKey = "tenant-booking-" + tag;
+  const input = {
+    checkIn: "2027-01-10",
+    checkOut: "2027-01-12",
+    guest: { name: "Synthetic Guest " + tenant.name, phone: "+447700900123", email: tenant.email },
+    roomTypeId: "integration-suite",
+    guestCount: 1,
+    currency: "EUR",
+    idempotencyKey,
+    guestConfirmed: true,
+  };
+  const verifiedQuote = {
+    roomTypeId: "integration-suite",
+    currency: "EUR",
+    totalAmountMinor: 150000,
+    available: true,
+    checkedAt: new Date().toISOString(),
+  };
+  const result = await persistBookingIntent({
+    db: pool,
+    organizationId: org.rows[0].id,
+    actorUserId: user.rows[0].id,
+    provider: "integrationtest",
+    idempotencyKey,
+    input,
+    verifiedQuote,
+  });
+  tenant.bookingIntentId = result.id;
+  tenant.bookingIntentKey = idempotencyKey;
+  return result;
+}
 async function seedOfferAttribution(tenant) {
   const inserted = await pool.query(
     "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status) VALUES((SELECT id FROM organizations WHERE slug=$1),$2,$3,'enquiry') RETURNING id",
@@ -220,6 +256,19 @@ try {
   await Promise.all(tenants.map(seedKnowledge));
   await Promise.all(tenants.map(seedOffer));
   await Promise.all(tenants.map(seedOfferAttribution));
+  const bookingIntentResults = await Promise.all(tenants.map(seedBookingIntent));
+  assert.notEqual(bookingIntentResults[0].id, bookingIntentResults[1].id, "the same idempotency key must be isolated between hotel workspaces");
+  const bookingRetry = await seedBookingIntent(tenants[0]);
+  assert.equal(bookingRetry.id, tenants[0].bookingIntentId, "an identical retry must return the original tenant booking intent");
+  assert.equal(bookingRetry.duplicate, true, "an identical retry must be identified as a duplicate");
+  const bookingRowsA = await pool.query("SELECT id,booking_details FROM booking_intents WHERE organization_id=(SELECT id FROM organizations WHERE slug=$1)", [tenants[0].slug]);
+  const bookingRowsB = await pool.query("SELECT id,booking_details FROM booking_intents WHERE organization_id=(SELECT id FROM organizations WHERE slug=$1)", [tenants[1].slug]);
+  assert.equal(bookingRowsA.rowCount, 1, "tenant A must have only its own booking intent");
+  assert.equal(bookingRowsB.rowCount, 1, "tenant B must have only its own booking intent");
+  assert.equal(bookingRowsA.rows[0].id, tenants[0].bookingIntentId);
+  assert.equal(bookingRowsB.rows[0].id, tenants[1].bookingIntentId);
+  assert.equal(bookingRowsA.rows[0].booking_details.guest.name.includes(tenants[1].name), false, "tenant A booking details must not contain tenant B guest data");
+
   await Promise.all([
     seedStorageConnection(tenants[0], "google"),
     seedStorageConnection(tenants[0], "microsoft"),

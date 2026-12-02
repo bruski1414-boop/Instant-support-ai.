@@ -227,7 +227,22 @@ function summarizeBookingLifecycleEvidence({ snapshots, organizationId, windowSt
         Date.parse(snapshot.providerUpdatedAt) < Date.parse(end)) {
       eventKeysInWindow.add(snapshot.evidenceKey);
     }
-    const entry = grouped.get(snapshot.bookingId) || { current: null, ambiguousAt: null };
+    const identity = {
+      organizationId: snapshot.organizationId,
+      bookingId: snapshot.bookingId,
+      provider: snapshot.provider,
+      reservationReference: snapshot.reservationReference,
+    };
+    const entry = grouped.get(snapshot.bookingId) || { current: null, ambiguousAt: null, identity };
+    // Preserve and enforce reservation identity even while a timestamp
+    // conflict has temporarily cleared entry.current. Otherwise a later
+    // snapshot for a different provider reservation could bypass the
+    // identity checks in resolveBookingLifecycleEvidence during recovery.
+    for (const field of ["organizationId", "bookingId", "provider", "reservationReference"]) {
+      if (entry.identity[field] !== identity[field]) {
+        fail("BOOKING_LIFECYCLE_IDENTITY_MISMATCH", "Lifecycle snapshots must refer to the same tenant, booking and provider reservation.");
+      }
+    }
     if (entry.ambiguousAt) {
       const incomingTime = Date.parse(snapshot.providerUpdatedAt);
       if (incomingTime <= entry.ambiguousAt) {

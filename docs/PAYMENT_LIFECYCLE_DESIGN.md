@@ -1,0 +1,80 @@
+# Payment lifecycle design
+
+Status: design only. This document does not enable payment processing.
+
+## Current repository findings
+
+- Booking intents are introduced by the dependent booking-intent branch and begin in `awaiting_payment`.
+- The existing root `payment-webhook.js` on the default branch imports `booking-repository.js` and `payment-credential-vault.js`, but those modules are not present in the default-branch repository tree. It is therefore not a usable integration for the new booking-intent table as-is.
+- The booking-intent table currently has payment summary columns, but no durable checkout-attempt table or payment-webhook-event table.
+- The HTTP server already captures the original JSON request bytes as `req.rawBody`; any future provider verifier must receive those exact bytes, not a re-serialized object.
+- No real payment provider is configured or approved. The sandbox PMS adapter is not a payment provider.
+
+## Required architecture
+
+### 1. Tenant-owned payment connection
+
+Store each hotel's provider account identity and encrypted webhook secret under its own organization. Resolve an inbound webhook endpoint using a high-entropy opaque endpoint token whose hash is stored in the database. Never accept an organization ID, provider account ID, booking ID, or payment status as authoritative merely because it appears in the request body.
+
+### 2. Checkout creation
+
+A server-side checkout service must:
+1. Load the booking intent using both its ID and the authenticated organization's ID.
+2. Lock the intent and require `awaiting_payment`.
+3. Calculate the expected deposit from persisted integer minor units; never accept an amount or currency from the browser.
+4. Ask a registered provider adapter to create a hosted checkout session for exactly that amount and currency.
+5. Persist a tenant-scoped checkout attempt with provider session reference, expected amount/currency, status, and timestamps.
+6. Transition to `payment_pending` in the same database transaction where possible; use a recoverable attempt state if the external provider call succeeds but persistence fails.
+7. Return only the hosted checkout URL and a non-sensitive attempt identifier.
+
+Never collect or store card numbers, security codes, or bank credentials in Veyra.
+
+### 3. Webhook verification and persistence
+
+A provider adapter must expose a narrow contract:
+- `createCheckout({ amountMinor, currency, bookingReference, idempotencyKey, accountContext })`
+- `verifyWebhook({ headers, rawBody, secret, receivedAt })`
+
+The verifier must validate the provider's documented signature scheme, timestamp/replay window, event type, event ID, merchant/account identity, amount, currency, and provider checkout reference. It must return a normalized evidence object only after cryptographic verification. A boolean supplied by the client is never evidence.
+
+Persist each event under a unique tenant/provider/event key together with a digest of the raw body. Same-event/same-digest retries are idempotent. Same-event/different-digest retries are rejected and audited. Do not store the full raw payload unless a documented legal and security review establishes a need.
+
+### 4. Atomic booking-intent transition
+
+In one PostgreSQL transaction:
+1. Lock the matching booking intent with `FOR UPDATE` and the exact `organization_id`.
+2. Lock or insert the tenant-scoped webhook event.
+3. Match the event's provider checkout reference to a checkout attempt belonging to that same organization and booking intent.
+4. Match verified amount and currency to the persisted expected deposit and match merchant/account identity to the hotel's configured provider connection.
+5. Permit only `payment_pending -> payment_verified` or `payment_pending -> payment_failed`. A repeated identical verified event returns the existing result; conflicting or out-of-order events do not mutate state.
+6. Record a minimal audit event and commit.
+
+Never transition to `confirmed` here. Payment verification is not a PMS reservation confirmation.
+
+### 5. PMS handoff
+
+Only after the verified payment transaction commits may a separate orchestration step request PMS booking creation. It must use the exact tenant's PMS credentials, be idempotent, and persist the provider booking reference and outcome. A timeout or ambiguous provider response must enter a staff-review state rather than retrying blindly or telling the guest the reservation is confirmed.
+
+## Required database constraints
+
+- Checkout attempts: foreign key to booking intent, organization ID, provider, unique (organization_id, provider, provider_checkout_id), expected amount/currency, state, timestamps.
+- Payment events: organization ID, provider, provider event ID, raw-body SHA-256, event type, received/processed timestamps, processing result, unique (organization_id, provider, provider_event_id).
+- Add composite tenant-safe foreign keys or equivalent constraints so a checkout attempt cannot reference another organization's booking intent.
+- Add indexes for tenant + booking intent and tenant + event time.
+- Keep amounts as safe integer minor units; validate currency against the provider's supported currency list.
+
+## Test gates before any provider can be enabled
+
+- Invalid signature and stale timestamp cause zero writes.
+- Wrong merchant/account, booking reference, amount, or currency cause no payment-state transition.
+- Same event and same digest is idempotent; same event ID with a different digest is rejected.
+- Duplicate webhook delivery under concurrent transactions produces one transition.
+- Cross-tenant booking/checkout/event references are rejected.
+- A database failure rolls back event and booking-state writes together.
+- Client-supplied `payment_verified`, amount, currency, provider event ID, and payment reference are ignored/rejected.
+- Provider adapter contract tests use synthetic fixtures or an official sandbox only.
+- No card data, live money, or real guest data in CI.
+
+## Release boundary
+
+This design is not a payment integration and must not be presented as one. No live provider credentials, checkout creation, payment processing, or PMS booking automation should be enabled until a hotel operator and a responsible adult approve the provider, privacy/legal terms, fees, operational ownership, and support process. Payment verification alone must never be described as a confirmed booking.

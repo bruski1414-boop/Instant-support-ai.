@@ -245,7 +245,7 @@ test("production provider operations require validated server-side hotel credent
     async testConnection(context) { calls.push(["test", context.credentials]); return { ok: true }; },
     async getAvailability(_dates, context) {
       calls.push(["availability", context.credentials]);
-      return [{ roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR", amountMinor: 12000, availableUnits: 1 }];
+      return [{ roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR", totalAmountMinor: 12000, availableUnits: 1 }];
     },
     async createBooking(_request, context) {
       calls.push(["booking", context.credentials]);

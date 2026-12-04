@@ -53,6 +53,7 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       assert.equal(first?.durable, true);
       await assert.rejects(
         journal.append({ ...event, targetId: "different-target" }, event.eventId),
+        error => error instanceof Error,
         "provider must reject reuse of an idempotency key for different event content",
       );
     } finally {

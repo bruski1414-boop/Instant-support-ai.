@@ -143,7 +143,7 @@ test("journaled deletion never mutates the database when durable append fails", 
   let mutations = 0;
   await assert.rejects(
     executeJournaledDeletion({
-      journal: { async append() { return { position: 1, durable: false }; } },
+      journal: { async append() { return { position: 1, durable: false }; }, async markApplied() { return { durable: true }; } },
       intent: {
         eventId: "delete-no-write",
         organizationId: "hotel-a",
@@ -162,6 +162,7 @@ test("journaled deletion leaves the durable intent pending when database mutatio
   let appended = false;
   const journal = {
     async append() { appended = true; return { position: 3, durable: true }; },
+    async markApplied() { return { durable: true }; },
   };
   await assert.rejects(
     executeJournaledDeletion({

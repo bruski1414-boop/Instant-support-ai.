@@ -23,7 +23,7 @@ test("append requires an independent journal and a durable position receipt", as
   const journal = {
     async append(payload, key) {
       calls.push({ payload, key });
-      return { position: 7 };
+      return { position: 7, durable: true };
     },
   };
   const result = await appendDeletionIntent({
@@ -45,22 +45,36 @@ test("append requires an independent journal and a durable position receipt", as
   );
 });
 
-test("append rejects unsupported event types before writing", async () => {
+test("append fails closed when the provider cannot confirm durability", async () => {
+  for (const response of [{ position: 1 }, { position: 1, durable: false }, { position: 0, durable: true }]) {
+    await assert.rejects(
+      appendDeletionIntent({
+        journal: { async append() { return response; } },
+        intent: {
+          eventId: "delete-1", organizationId: "hotel-a", actorId: "owner-a",
+          type: "conversation.delete", targetId: "conversation-a",
+        },
+      }),
+      /durable storage and a valid position/,
+    );
+  }
+});
+
+test("append rejects unsupported types, malformed timestamps and unsafe identifiers before writing", async () => {
   let writes = 0;
-  await assert.rejects(
-    appendDeletionIntent({
-      journal: { async append() { writes += 1; return { position: 1 }; } },
-      intent: {
-        eventId: "bad-1", organizationId: "hotel-a", actorId: "owner-a",
-        type: "delete-everything", targetId: "x",
-      },
-    }),
-    /incomplete or unsupported/,
-  );
+  const journal = { async append() { writes += 1; return { position: 1, durable: true }; } };
+  const invalid = [
+    { eventId: "bad-1", organizationId: "hotel-a", actorId: "owner-a", type: "delete-everything", targetId: "x" },
+    { eventId: "bad-2", organizationId: "hotel-a", actorId: "owner-a", type: "conversation.delete", targetId: "x", requestedAt: "yesterday" },
+    { eventId: "bad-3\n", organizationId: "hotel-a", actorId: "owner-a", type: "conversation.delete", targetId: "x" },
+  ];
+  for (const intent of invalid) {
+    await assert.rejects(appendDeletionIntent({ journal, intent }), /incomplete or unsupported/);
+  }
   assert.equal(writes, 0);
 });
 
-test("replay applies ordered events and records a receipt for each", async () => {
+test("replay applies ordered events and records durable receipts", async () => {
   const entries = [event("delete-1", 1), event("delete-2", 2, { targetId: "conversation-b" })];
   const receipts = [];
   const applied = [];
@@ -68,14 +82,15 @@ test("replay applies ordered events and records a receipt for each", async () =>
     async readAfter(position) {
       return { events: entries.filter(item => item.position > position), hasMore: false };
     },
-    async markApplied(id, receipt) { receipts.push({ id, receipt }); },
+    async markApplied(id, receipt) { receipts.push({ id, receipt }); return { durable: true }; },
   };
   const result = await replayDeletionIntents({
     journal,
-    applyDeletion: async intent => applied.push(intent.targetId),
+    applyDeletion: async intent => applied.push(intent),
   });
   assert.deepEqual(result, { applied: 2, lastPosition: 2 });
-  assert.deepEqual(applied, ["conversation-a", "conversation-b"]);
+  assert.deepEqual(applied.map(item => item.targetId), ["conversation-a", "conversation-b"]);
+  assert.equal(applied[0].journalPosition, 1);
   assert.deepEqual(receipts.map(item => item.id), ["delete-1", "delete-2"]);
 });
 
@@ -83,7 +98,7 @@ test("replay stops on a sequence gap without applying later events", async () =>
   let calls = 0;
   const journal = {
     async readAfter() { return { events: [event("delete-2", 2)], hasMore: false }; },
-    async markApplied() { throw new Error("must not mark a gap as applied"); },
+    async markApplied() { return { durable: true }; },
   };
   await assert.rejects(
     replayDeletionIntents({ journal, applyDeletion: async () => { calls += 1; } }),
@@ -92,21 +107,65 @@ test("replay stops on a sequence gap without applying later events", async () =>
   assert.equal(calls, 0);
 });
 
-test("replay remains incomplete if deletion application or receipt persistence fails", async () => {
+test("replay rejects oversized pages, invalid pagination flags and duplicate event IDs", async () => {
+  const base = {
+    async markApplied() { return { durable: true }; },
+  };
+  await assert.rejects(
+    replayDeletionIntents({
+      journal: { ...base, async readAfter() { return { events: [event("a", 1), event("b", 2)], hasMore: false }; } },
+      batchSize: 1,
+      applyDeletion: async () => {},
+    }),
+    /invalid page/,
+  );
+  await assert.rejects(
+    replayDeletionIntents({
+      journal: { ...base, async readAfter() { return { events: [], hasMore: "no" }; } },
+      applyDeletion: async () => {},
+    }),
+    /invalid page/,
+  );
+  let reads = 0;
+  await assert.rejects(
+    replayDeletionIntents({
+      journal: {
+        ...base,
+        async readAfter(position) {
+          reads += 1;
+          return position === 0
+            ? { events: [event("same-id", 1)], hasMore: true }
+            : { events: [event("same-id", 2)], hasMore: false };
+        },
+      },
+      applyDeletion: async () => {},
+    }),
+    /duplicate event ID/,
+  );
+});
+
+test("replay remains incomplete if deletion application or durable receipt persistence fails", async () => {
   const journal = {
     async readAfter() { return { events: [event("delete-1", 1)], hasMore: false }; },
-    async markApplied() { throw new Error("receipt store unavailable"); },
+    async markApplied() { return { durable: false }; },
   };
   await assert.rejects(
     replayDeletionIntents({ journal, applyDeletion: async () => {} }),
-    /receipt store unavailable/,
+    /durable application receipt/,
+  );
+  await assert.rejects(
+    replayDeletionIntents({
+      journal: { ...journal, async markApplied() { return { durable: true }; } },
+      applyDeletion: async () => { throw new Error("database unavailable"); },
+    }),
+    /database unavailable/,
   );
 });
 
 test("replay validates batch limits and tenant-bearing event schema", async () => {
   const journal = {
     async readAfter() { return { events: [event("delete-1", 1, { organizationId: "" })], hasMore: false }; },
-    async markApplied() {},
+    async markApplied() { return { durable: true }; },
   };
   await assert.rejects(
     replayDeletionIntents({ journal, batchSize: 251, applyDeletion: async () => {} }),

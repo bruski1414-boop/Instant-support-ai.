@@ -89,7 +89,7 @@ async function restoreIntoQuarantine({
     let replayed = 0;
     const seen = new Set();
     while (cursor < head.position) {
-      const page = await journal.readAfter(cursor, batchSize);
+      const page = await journal.readAfter(cursor, batchSize, head.position);
       if (!page || !Array.isArray(page.events) ||
           typeof page.hasMore !== "boolean" ||
           page.events.length === 0 || page.events.length > batchSize) {

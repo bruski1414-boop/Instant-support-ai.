@@ -22,7 +22,7 @@ async function cleanupExpiredConversations({ db, organizationId, userId }) {
     }
 
     const deleted = await client.query(
-      "DELETE FROM conversations c WHERE c.organization_id=$1 AND c.status='resolved' AND c.last_message_at<now()-($2::int*interval '1 day') AND NOT EXISTS(SELECT 1 FROM escalations e WHERE e.conversation_id=c.id AND e.status<>'resolved') RETURNING c.id",
+      "DELETE FROM conversations c WHERE c.organization_id=$1 AND c.status='resolved' AND c.last_message_at<now()-($2::int*interval '1 day') AND NOT EXISTS(SELECT 1 FROM escalations e WHERE e.organization_id=$1 AND e.conversation_id=c.id AND e.status<>'resolved') RETURNING c.id",
       [organizationId, retentionDays],
     );
     await client.query(

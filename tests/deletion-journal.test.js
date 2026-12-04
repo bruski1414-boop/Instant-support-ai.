@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { appendDeletionIntent, replayDeletionIntents } = require("../deletion-journal");
+const { appendDeletionIntent, executeJournaledDeletion, replayDeletionIntents } = require("../deletion-journal");
 
 function event(eventId, position, overrides = {}) {
   return {
@@ -72,6 +72,82 @@ test("append rejects unsupported types, malformed timestamps and unsafe identifi
     await assert.rejects(appendDeletionIntent({ journal, intent }), /incomplete or unsupported/);
   }
   assert.equal(writes, 0);
+});
+
+test("journaled deletion durably appends before invoking the database mutation", async () => {
+  const order = [];
+  let received;
+  const journal = {
+    async append(payload, key) {
+      order.push("append");
+      assert.equal(key, payload.eventId);
+      return { position: 9, durable: true };
+    },
+  };
+  const result = await executeJournaledDeletion({
+    journal,
+    intent: {
+      eventId: "delete-before-mutate",
+      organizationId: "hotel-a",
+      actorId: "owner-a",
+      type: "conversation.delete",
+      targetId: "conversation-a",
+    },
+    async applyDeletion(event) {
+      order.push("database-delete");
+      received = event;
+      return { deleted: true };
+    },
+  });
+  assert.deepEqual(order, ["append", "database-delete"]);
+  assert.equal(received.journalPosition, 9);
+  assert.equal(received.requestedAt, result.result ? received.requestedAt : undefined);
+  assert.deepEqual(result, {
+    eventId: "delete-before-mutate",
+    position: 9,
+    result: { deleted: true },
+  });
+});
+
+test("journaled deletion never mutates the database when durable append fails", async () => {
+  let mutations = 0;
+  await assert.rejects(
+    executeJournaledDeletion({
+      journal: { async append() { return { position: 1, durable: false }; } },
+      intent: {
+        eventId: "delete-no-write",
+        organizationId: "hotel-a",
+        actorId: "owner-a",
+        type: "conversation.delete",
+        targetId: "conversation-a",
+      },
+      async applyDeletion() { mutations += 1; },
+    }),
+    /durable storage and a valid position/,
+  );
+  assert.equal(mutations, 0);
+});
+
+test("journaled deletion leaves the durable intent pending when database mutation fails", async () => {
+  let appended = false;
+  const journal = {
+    async append() { appended = true; return { position: 3, durable: true }; },
+  };
+  await assert.rejects(
+    executeJournaledDeletion({
+      journal,
+      intent: {
+        eventId: "delete-retry",
+        organizationId: "hotel-a",
+        actorId: "owner-a",
+        type: "conversation.delete",
+        targetId: "conversation-a",
+      },
+      async applyDeletion() { throw new Error("database unavailable"); },
+    }),
+    /database unavailable/,
+  );
+  assert.equal(appended, true);
 });
 
 test("replay applies ordered events and records durable receipts", async () => {

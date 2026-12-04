@@ -6,14 +6,33 @@ const EVENT_TYPES = new Set([
   "storage.microsoft.imports.purge",
 ]);
 const MAX_BATCH_SIZE = 250;
+const MAX_IDENTIFIER_LENGTH = 256;
+const MAX_EVENT_ID_LENGTH = 200;
+
+function validIdentifier(value, maxLength = MAX_IDENTIFIER_LENGTH) {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    value.trim() === value &&
+    !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function validTimestamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+    return false;
+  }
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString() === value;
+}
 
 function validateDeletionIntent(intent) {
   if (!intent || typeof intent !== "object" || Array.isArray(intent) ||
-      typeof intent.eventId !== "string" || !intent.eventId.trim() ||
-      typeof intent.organizationId !== "string" || !intent.organizationId.trim() ||
-      typeof intent.actorId !== "string" || !intent.actorId.trim() ||
+      !validIdentifier(intent.eventId, MAX_EVENT_ID_LENGTH) ||
+      !validIdentifier(intent.organizationId) ||
+      !validIdentifier(intent.actorId) ||
       !EVENT_TYPES.has(intent.type) ||
-      typeof intent.targetId !== "string" || !intent.targetId.trim()) {
+      !validIdentifier(intent.targetId) ||
+      (intent.requestedAt !== undefined && !validTimestamp(intent.requestedAt))) {
     throw new TypeError("Deletion journal intent is incomplete or unsupported.");
   }
   return Object.freeze({
@@ -33,8 +52,9 @@ async function appendDeletionIntent({ journal, intent }) {
   }
   const event = validateDeletionIntent(intent);
   const result = await journal.append(event, event.eventId);
-  if (!result || !Number.isSafeInteger(result.position) || result.position < 1) {
-    throw new Error("Deletion journal did not return a valid durable position.");
+  if (!result || result.durable !== true ||
+      !Number.isSafeInteger(result.position) || result.position < 1) {
+    throw new Error("Deletion journal did not confirm durable storage and a valid position.");
   }
   return { eventId: event.eventId, position: result.position };
 }
@@ -50,9 +70,12 @@ async function replayDeletionIntents({ journal, afterPosition = 0, applyDeletion
 
   let cursor = afterPosition;
   let applied = 0;
+  const seenEventIds = new Set();
   for (;;) {
     const page = await journal.readAfter(cursor, batchSize);
-    if (!page || !Array.isArray(page.events)) {
+    if (!page || !Array.isArray(page.events) ||
+        typeof page.hasMore !== "boolean" ||
+        page.events.length > batchSize) {
       throw new Error("Deletion journal returned an invalid page.");
     }
     if (page.events.length === 0) {
@@ -66,11 +89,18 @@ async function replayDeletionIntents({ journal, afterPosition = 0, applyDeletion
         throw new Error("Deletion journal sequence gap or unsupported event schema.");
       }
       const normalized = validateDeletionIntent(event);
-      await applyDeletion(normalized);
-      await journal.markApplied(event.eventId, {
+      if (seenEventIds.has(normalized.eventId)) {
+        throw new Error("Deletion journal contains a duplicate event ID.");
+      }
+      seenEventIds.add(normalized.eventId);
+      await applyDeletion({ ...normalized, journalPosition: event.position });
+      const receipt = await journal.markApplied(event.eventId, {
         position: event.position,
         appliedAt: new Date().toISOString(),
       });
+      if (!receipt || receipt.durable !== true) {
+        throw new Error("Deletion journal did not confirm durable application receipt.");
+      }
       cursor = event.position;
       applied += 1;
     }

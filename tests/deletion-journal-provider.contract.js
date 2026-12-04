@@ -243,9 +243,12 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       const second = await journal.append(secondEvent, secondEvent.eventId);
       assert.equal(first?.durable, true);
       assert.equal(second?.durable, true);
-      const gap = await journal.verifyContinuity(first.position, second.position);
+      const complete = await journal.verifyContinuity(first.position - 1, second.position);
+      assert.equal(complete?.valid, true,
+        "the interval immediately before the first event through the second event must be complete");
+      const gap = await journal.verifyContinuity(first.position, second.position + 1);
       assert.equal(gap?.valid, false,
-        "an interval starting after the first event must not claim that missing event was covered");
+        "an interval extending beyond the journal head must not claim the missing position was covered");
     } finally {
       await cleanup?.();
     }

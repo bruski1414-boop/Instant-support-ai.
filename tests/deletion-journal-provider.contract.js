@@ -205,6 +205,52 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
     }
   });
 
+  test("provider contract: a restore receipt cannot be rebound to different content", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      const event = makeEvent(namespace, "restore-receipt-conflict");
+      const appended = await journal.append(event, event.eventId);
+      assert.equal(appended?.durable, true);
+      const restoreId = "restore-" + namespace;
+      const original = {
+        position: appended.position,
+        appliedAt: "2026-12-04T00:04:00.000Z",
+      };
+      const first = await journal.recordRestoreReceipt(restoreId, event.eventId, original);
+      assert.equal(first?.durable, true);
+      await assert.rejects(
+        journal.recordRestoreReceipt(restoreId, event.eventId, {
+          ...original,
+          position: original.position + 1,
+        }),
+        error => error instanceof Error,
+        "provider must reject conflicting content for an existing restore receipt",
+      );
+    } finally {
+      await cleanup?.();
+    }
+  });
+
+  test("provider contract: continuity verification rejects a missing journal position", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      assert.equal(typeof journal.verifyContinuity, "function");
+      const firstEvent = makeEvent(namespace, "gap-one");
+      const secondEvent = makeEvent(namespace, "gap-two");
+      const first = await journal.append(firstEvent, firstEvent.eventId);
+      const second = await journal.append(secondEvent, secondEvent.eventId);
+      assert.equal(first?.durable, true);
+      assert.equal(second?.durable, true);
+      const gap = await journal.verifyContinuity(first.position, second.position);
+      assert.equal(gap?.valid, false,
+        "an interval starting after the first event must not claim that missing event was covered");
+    } finally {
+      await cleanup?.();
+    }
+  });
+
   test("provider contract: an application receipt cannot be rebound to another position", async () => {
     const namespace = randomUUID();
     const { journal, cleanup } = await createIsolatedJournal({ namespace });

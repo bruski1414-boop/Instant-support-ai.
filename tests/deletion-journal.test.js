@@ -101,7 +101,7 @@ test("journaled deletion durably appends before invoking the database mutation",
   });
   assert.deepEqual(order, ["append", "database-delete"]);
   assert.equal(received.journalPosition, 9);
-  assert.equal(received.requestedAt, result.result ? received.requestedAt : undefined);
+  assert.match(received.requestedAt, /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/);
   assert.deepEqual(result, {
     eventId: "delete-before-mutate",
     position: 9,

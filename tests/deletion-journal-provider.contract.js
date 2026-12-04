@@ -121,31 +121,31 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       await cleanup?.();
     }
   });
+
+  test("provider contract: an application receipt cannot be rebound to another position", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      const event = makeEvent(namespace, "receipt-collision");
+      const appended = await journal.append(event, event.eventId);
+      assert.equal(appended?.durable, true);
+      const first = await journal.markApplied(event.eventId, {
+        position: appended.position,
+        appliedAt: "2026-12-04T00:01:00.000Z",
+      });
+      assert.equal(first?.durable, true);
+      await assert.rejects(
+        journal.markApplied(event.eventId, {
+          position: appended.position + 1,
+          appliedAt: "2026-12-04T00:02:00.000Z",
+        }),
+        error => error instanceof Error,
+        "provider must reject a conflicting receipt for an already-applied event",
+      );
+    } finally {
+      await cleanup?.();
+    }
+  });
 }
 
 module.exports = { registerDeletionJournalProviderContract };
-
-test("provider contract: an application receipt cannot be rebound to another position", async () => {
-  const namespace = randomUUID();
-  const { journal, cleanup } = await createIsolatedJournal({ namespace });
-  try {
-    const event = makeEvent(namespace, "receipt-collision");
-    const appended = await journal.append(event, event.eventId);
-    assert.equal(appended?.durable, true);
-    const first = await journal.markApplied(event.eventId, {
-      position: appended.position,
-      appliedAt: "2026-12-04T00:01:00.000Z",
-    });
-    assert.equal(first?.durable, true);
-    await assert.rejects(
-      journal.markApplied(event.eventId, {
-        position: appended.position + 1,
-        appliedAt: "2026-12-04T00:02:00.000Z",
-      }),
-      error => error instanceof Error,
-      "provider must reject a conflicting receipt for an already-applied event",
-    );
-  } finally {
-    await cleanup?.();
-  }
-});

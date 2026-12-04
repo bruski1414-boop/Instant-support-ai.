@@ -319,10 +319,13 @@ test("provider import purge requires explicit confirmation and deletes only this
   const storage = fs.readFileSync("storage-integrations.js", "utf8");
   assert.match(storage, /router\.delete\("\/imports\/:provider", auth, role\("owner", "admin"\)/);
   assert.match(storage, /req\.body\?\.confirm !== true/);
-  assert.match(storage, /WHERE organization_id=\$1 AND source_reference LIKE \$2 FOR UPDATE/);
-  assert.match(storage, /DELETE FROM knowledge_document_versions WHERE organization_id=\$1 AND document_id=ANY\(\$2::uuid\[\]\)/);
-  assert.match(storage, /DELETE FROM knowledge_documents WHERE organization_id=\$1 AND id=ANY\(\$2::uuid\[\]\)/);
-  assert.match(storage, /storage\." \+ provider \+ "\.imported_copies_purged/);
+  assert.match(storage, /require\("\.\/storage-import-purge"\)/);
+  assert.match(storage, /purgeImportedCopies\(\{/);
+  const purge = fs.readFileSync("storage-import-purge.js", "utf8");
+  assert.match(purge, /left\(source_reference,length\(\$2\)\)=\$2 FOR UPDATE/);
+  assert.match(purge, /DELETE FROM knowledge_document_versions WHERE organization_id=\$1 AND document_id=ANY\(\$2::uuid\[\]\)/);
+  assert.match(purge, /DELETE FROM knowledge_documents WHERE organization_id=\$1 AND id=ANY\(\$2::uuid\[\]\)/);
+  assert.match(purge, /storage\." \+ provider \+ "\.imported_copies_purged/);
 });
 
 

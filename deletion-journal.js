@@ -88,6 +88,9 @@ async function replayDeletionIntents({ journal, afterPosition = 0, applyDeletion
           event.position !== cursor + 1 || event.schemaVersion !== 1) {
         throw new Error("Deletion journal sequence gap or unsupported event schema.");
       }
+      if (!validTimestamp(event.requestedAt)) {
+        throw new Error("Deletion journal event is missing a canonical request timestamp.");
+      }
       const normalized = validateDeletionIntent(event);
       if (seenEventIds.has(normalized.eventId)) {
         throw new Error("Deletion journal contains a duplicate event ID.");

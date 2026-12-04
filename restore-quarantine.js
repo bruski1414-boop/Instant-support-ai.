@@ -95,10 +95,11 @@ async function restoreIntoQuarantine({
       }
 
       for (const event of page.events) {
-        if (event.position > head.position) break;
-        if (event.position !== cursor + 1 || event.schemaVersion !== 1 ||
+        if (!event || !Number.isSafeInteger(event.position) ||
+            event.position > head.position ||
+            event.position !== cursor + 1 || event.schemaVersion !== 1 ||
             !validTimestamp(event.requestedAt)) {
-          throw new Error("Journal sequence gap or malformed event; restore remains quarantined.");
+          throw new Error("Journal sequence gap, out-of-range position, or malformed event; restore remains quarantined.");
         }
         const normalized = validateDeletionIntent(event);
         if (seen.has(normalized.eventId)) {

@@ -23,9 +23,10 @@ The current code does **not** support retention-run replay, arbitrary knowledge 
 1. **Independent durable journal.** Store events in a separately administered append-only service or object store. A second table/schema in the same database is not independent.
 2. **Write-ahead acknowledgement.** Before reporting a deletion as successful, append an idempotent event to the independent journal. If append is unavailable or cannot explicitly confirm durable storage, fail closed and do not begin destructive database work.
 3. **Apply to the active database.** Apply tenant-scoped deletion and its normal audit event in one PostgreSQL transaction. If that transaction fails after append, leave the journal event pending for retry.
-4. **Reconciliation.** Retry pending events until the scoped deletion is confirmed. Handlers must be idempotent and must verify tenant ownership on every attempt.
-5. **Restore quarantine.** A restored database must remain unavailable to guest traffic until an authorized operator has replayed all events newer than a verified backup watermark and recorded a new restore watermark.
-6. **Evidence.** Record event IDs, tenant IDs, resource type and opaque resource IDs, request timestamp, actor reference, journal sequence, application result, replay result, and operator verification. Do not record deleted content.
+4. **Record application completion.** After the database transaction commits, append a durable `markApplied` receipt for the same event ID and journal position. If receipt persistence fails, report the operation as incomplete and leave the original intent available for idempotent reconciliation; never remove or rewrite it.
+5. **Reconciliation.** Retry pending events until the scoped deletion and durable application receipt are confirmed. Handlers must be idempotent and must verify tenant ownership on every attempt.
+6. **Restore quarantine.** A restored database must remain unavailable to guest traffic until an authorized operator has replayed all events newer than a verified backup watermark and recorded a new restore watermark.
+7. **Evidence.** Record event IDs, tenant IDs, resource type and opaque resource IDs, request timestamp, actor reference, journal sequence, application result, replay result, and operator verification. Do not record deleted content.
 
 ## Adapter contract
 

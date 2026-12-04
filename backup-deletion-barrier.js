@@ -5,7 +5,10 @@ function validId(value) {
     value.length > 0 &&
     value.length <= 200 &&
     value.trim() === value &&
-    !/[\\u0000-\\u001f\\u007f]/.test(value);
+    !Array.from(value).some(character => {
+      const code = character.charCodeAt(0);
+      return code < 32 || code === 127;
+    });
 }
 
 async function createBackupWithDeletionBarrier({
@@ -40,7 +43,9 @@ async function createBackupWithDeletionBarrier({
 
     const createdAt = now();
     if (typeof createdAt !== "string" ||
-        !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(createdAt) ||
+        createdAt.length !== 24 ||
+        !createdAt.endsWith("Z") ||
+        !Number.isFinite(Date.parse(createdAt)) ||
         new Date(createdAt).toISOString() !== createdAt) {
       throw new TypeError("Backup barrier timestamp must be canonical UTC.");
     }

@@ -57,6 +57,10 @@ function setup(overrides = {}) {
       calls.push(["verify", input.journalPosition, input.guestTrafficEnabled]);
       return { valid: true };
     },
+    async recordRestoreWatermark(input) {
+      calls.push(["watermark", input.journalPosition]);
+      return { durable: true };
+    },
     async authorizePromotion() {
       calls.push("authorize");
       return { authorized: true, operatorId: "adult-operator-001" };
@@ -75,7 +79,7 @@ test("restore replays through a stable journal head and promotes only after veri
   const result = await restoreIntoQuarantine(deps);
   assert.deepEqual(calls.map(item => Array.isArray(item) ? item[0] : item), [
     "acquire", "head", "continuity", "quarantine", "read", "apply",
-    "receipt", "verify", "authorize", "promote", "release",
+    "receipt", "verify", "watermark", "authorize", "promote", "release",
   ]);
   assert.equal(result.replayed, 1);
   assert.equal(result.journalPosition, 11);
@@ -192,4 +196,17 @@ test("a page cannot contain a non-integer journal position", async () => {
   });
   await assert.rejects(restoreIntoQuarantine(deps), /out-of-range position/);
   assert.equal(calls.includes("promote"), false);
+});
+
+
+test("a non-durable final restore watermark prevents promotion", async () => {
+  const { deps, calls } = setup({
+    async recordRestoreWatermark() {
+      calls.push(["watermark", "failed"]);
+      return { durable: false };
+    },
+  });
+  await assert.rejects(restoreIntoQuarantine(deps), /watermark was not durably recorded/);
+  assert.equal(calls.includes("promote"), false);
+  assert.equal(calls.at(-1), "release");
 });

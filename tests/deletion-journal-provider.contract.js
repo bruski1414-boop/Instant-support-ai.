@@ -122,6 +122,89 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
     }
   });
 
+  test("provider contract: restore reads expose a stable head and verifiable contiguous interval", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      assert.equal(typeof journal.getHead, "function");
+      assert.equal(typeof journal.verifyContinuity, "function");
+      const firstEvent = makeEvent(namespace, "restore-one");
+      const secondEvent = makeEvent(namespace, "restore-two");
+      const first = await journal.append(firstEvent, firstEvent.eventId);
+      const second = await journal.append(secondEvent, secondEvent.eventId);
+      assert.equal(first?.durable, true);
+      assert.equal(second?.durable, true);
+      const head = await journal.getHead();
+      assert.ok(Number.isSafeInteger(head?.position));
+      assert.ok(head.position >= second.position);
+      const continuity = await journal.verifyContinuity(first.position - 1, second.position);
+      assert.equal(continuity?.valid, true);
+      const page = await journal.readAfter(first.position - 1, 10);
+      assert.deepEqual(page.events.map(event => event.position), [
+        first.position, second.position,
+      ]);
+    } finally {
+      await cleanup?.();
+    }
+  });
+
+  test("provider contract: restore receipts are durable, idempotent and isolated from primary application receipts", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      assert.equal(typeof journal.recordRestoreReceipt, "function");
+      const event = makeEvent(namespace, "restore-receipt");
+      const appended = await journal.append(event, event.eventId);
+      assert.equal(appended?.durable, true);
+      const payload = {
+        restoreId: "restore-" + namespace,
+        position: appended.position,
+        appliedAt: "2026-12-04T00:03:00.000Z",
+      };
+      const first = await journal.recordRestoreReceipt(
+        payload.restoreId, event.eventId, payload,
+      );
+      assert.equal(first?.durable, true);
+      const retry = await journal.recordRestoreReceipt(
+        payload.restoreId, event.eventId, payload,
+      );
+      assert.deepEqual(retry, first);
+      const primary = await journal.readAfter(appended.position - 1, 1);
+      assert.deepEqual(primary.events[0], event,
+        "restore receipt must not mutate the original event");
+    } finally {
+      await cleanup?.();
+    }
+  });
+
+  test("provider contract: final restore watermark is durable and cannot be rebound", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      assert.equal(typeof journal.recordRestoreWatermark, "function");
+      const restoreId = "restore-" + namespace;
+      const watermark = {
+        backupId: "backup-" + namespace,
+        journalPosition: 25,
+        verificationDigest: "sha256:contract-verification",
+      };
+      const first = await journal.recordRestoreWatermark(restoreId, watermark);
+      assert.equal(first?.durable, true);
+      const retry = await journal.recordRestoreWatermark(restoreId, watermark);
+      assert.deepEqual(retry, first);
+      await assert.rejects(
+        journal.recordRestoreWatermark(restoreId, {
+          ...watermark,
+          journalPosition: watermark.journalPosition + 1,
+        }),
+        error => error instanceof Error,
+        "restore watermark must be immutable for a restore ID",
+      );
+    } finally {
+      await cleanup?.();
+    }
+  });
+
   test("provider contract: an application receipt cannot be rebound to another position", async () => {
     const namespace = randomUUID();
     const { journal, cleanup } = await createIsolatedJournal({ namespace });

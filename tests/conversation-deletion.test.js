@@ -47,6 +47,12 @@ function setup({ found = true, failAudit = false, failAppend = false } = {}) {
       if (failAppend) return { position: 4, durable: false };
       return { position: 4, durable: true };
     },
+    async markApplied(eventId, receipt) {
+      order.push("journal-applied");
+      assert.equal(eventId, ids.eventId);
+      assert.equal(receipt.position, 4);
+      return { durable: true };
+    },
   };
   return { db, journal, order, queries, released: () => released };
 }
@@ -54,7 +60,7 @@ function setup({ found = true, failAudit = false, failAppend = false } = {}) {
 test("conversation deletion durably journals before opening the database transaction", async () => {
   const ctx = setup();
   const result = await deleteConversationWithJournal({ ...ids, ...ctx });
-  assert.deepEqual(ctx.order, ["journal-append", "connect", "begin", "tenant-lock", "delete", "audit", "commit"]);
+  assert.deepEqual(ctx.order, ["journal-append", "connect", "begin", "tenant-lock", "delete", "audit", "commit", "journal-applied"]);
   assert.deepEqual(result, {
     eventId: ids.eventId,
     position: 4,
@@ -80,7 +86,7 @@ test("conversation deletion does not touch the database if journal durability is
 test("conversation deletion is tenant scoped and treats an absent target as a safe no-op", async () => {
   const ctx = setup({ found: false });
   const result = await deleteConversationWithJournal({ ...ids, ...ctx });
-  assert.deepEqual(ctx.order, ["journal-append", "connect", "begin", "tenant-lock", "commit"]);
+  assert.deepEqual(ctx.order, ["journal-append", "connect", "begin", "tenant-lock", "commit", "journal-applied"]);
   assert.deepEqual(result.result, { deleted: false });
   assert.equal(ctx.queries.some(q => q.sql.startsWith("DELETE FROM conversations")), false);
   assert.equal(ctx.queries.some(q => q.sql.startsWith("INSERT INTO audit_logs")), false);

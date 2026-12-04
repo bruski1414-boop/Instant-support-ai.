@@ -87,7 +87,7 @@ test("journaled deletion durably appends before invoking the database mutation",
       order.push("mark-applied");
       assert.equal(eventId, "delete-before-mutate");
       assert.equal(receipt.position, 9);
-      assert.match(receipt.appliedAt, /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/);
+      assert.match(receipt.appliedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
       return { durable: true };
     },
   };

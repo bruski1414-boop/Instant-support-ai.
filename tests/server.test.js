@@ -204,8 +204,10 @@ test("retention policy is tenant-controlled, disabled by default and requires ex
   assert.match(server, /app\.put\("\/api\/admin\/retention",requireDb,auth,role\("owner","admin"\)/);
   assert.match(server, /app\.post\("\/api\/admin\/retention\/cleanup",requireDb,auth,role\("owner","admin"\)/);
   assert.match(server, /q\.body\?\.confirm!==true/);
-  assert.match(server, /c\.status='resolved'/);
-  assert.match(server, /e\.status<>'resolved'/);
+  const retention = fs.readFileSync("conversation-retention.js", "utf8");
+  assert.match(retention, /c\.status='resolved'/);
+  assert.match(retention, /e\.status<>'resolved'/);
+  assert.match(retention, /FOR UPDATE/);
   assert.match(dashboard, /id="retentionDays"/);
   assert.match(dashboard, /id="runRetention"/);
   assert.match(dashboard, /Permanently delete eligible resolved conversations/);

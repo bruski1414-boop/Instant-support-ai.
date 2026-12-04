@@ -166,15 +166,21 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       assert.equal(later?.durable, true);
       assert.ok(later.position > capturedHead.position);
 
-      const bounded = await journal.readAfter(
-        first.position - 1, 10, capturedHead.position,
+      const firstPage = await journal.readAfter(
+        first.position - 1, 1, capturedHead.position,
       );
-      assert.deepEqual(
-        bounded.events.map(event => event.position),
-        [first.position, second.position],
-        "restore pagination must not include events appended after its captured head",
+      assert.deepEqual(firstPage.events.map(event => event.position), [first.position]);
+      assert.equal(firstPage.hasMore, true,
+        "hasMore must describe remaining events inside the captured bound");
+
+      const finalPage = await journal.readAfter(
+        firstPage.events[0].position, 1, capturedHead.position,
       );
-      assert.equal(bounded.hasMore, false);
+      assert.deepEqual(finalPage.events.map(event => event.position), [second.position]);
+      assert.equal(finalPage.hasMore, false,
+        "hasMore must be false once the captured head is reached");
+      assert.ok(finalPage.events.every(event => event.position <= capturedHead.position),
+        "restore pagination must exclude events appended after its captured head");
     } finally {
       await cleanup?.();
     }

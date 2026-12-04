@@ -144,6 +144,51 @@ test("replay rejects oversized pages, invalid pagination flags and duplicate eve
   );
 });
 
+test("replay rejects journal events that omit or corrupt their original request timestamp", async () => {
+  for (const requestedAt of [undefined, "last Tuesday", "2026-02-30T00:00:00.000Z"]) {
+    const journal = {
+      async readAfter() {
+        const item = event("timestamp-check", 1);
+        if (requestedAt === undefined) delete item.requestedAt;
+        else item.requestedAt = requestedAt;
+        return { events: [item], hasMore: false };
+      },
+      async markApplied() { return { durable: true }; },
+    };
+    let applied = false;
+    await assert.rejects(
+      replayDeletionIntents({
+        journal,
+        applyDeletion: async () => { applied = true; },
+      }),
+      /canonical request timestamp/,
+    );
+    assert.equal(applied, false);
+  }
+});
+
+test("replay follows multiple bounded pages without skipping positions", async () => {
+  const entries = [event("page-1", 1), event("page-2", 2), event("page-3", 3)];
+  const reads = [];
+  const applied = [];
+  const journal = {
+    async readAfter(position, limit) {
+      reads.push({ position, limit });
+      const events = entries.filter(item => item.position > position).slice(0, limit);
+      return { events, hasMore: position + events.length < entries.length };
+    },
+    async markApplied() { return { durable: true }; },
+  };
+  const result = await replayDeletionIntents({
+    journal,
+    batchSize: 2,
+    applyDeletion: async item => applied.push(item.journalPosition),
+  });
+  assert.deepEqual(result, { applied: 3, lastPosition: 3 });
+  assert.deepEqual(applied, [1, 2, 3]);
+  assert.deepEqual(reads, [{ position: 0, limit: 2 }, { position: 2, limit: 2 }]);
+});
+
 test("replay remains incomplete if deletion application or durable receipt persistence fails", async () => {
   const journal = {
     async readAfter() { return { events: [event("delete-1", 1)], hasMore: false }; },

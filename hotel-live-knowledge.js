@@ -53,6 +53,8 @@ async function resolveLiveApprovedKnowledge({ db, organizationId, documents, rea
       return;
     }
 
+    if (typeof live.content !== "string" || !live.content.trim() || Buffer.byteLength(live.content, "utf8") > 12000) return;
+
     if (!live.version || live.version !== expectedVersion) {
       await invalidate(document, expectedVersion);
       return;

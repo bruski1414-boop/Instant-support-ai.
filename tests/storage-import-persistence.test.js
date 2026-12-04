@@ -56,7 +56,9 @@ test("first storage import inserts an unapproved document and history in one tra
   assert.equal(document.approved, false);
   const sql = fake.calls.map(call => call.sql);
   assert.equal(sql[0], "BEGIN");
-  assert.ok(sql.some(statement => statement.includes("pg_advisory_xact_lock")));
+  assert.equal(fake.calls.filter(call => call.sql.includes("pg_advisory_xact_lock")).length, 2);
+  assert.deepEqual(fake.calls[1].params, [context.organizationId, "storage:microsoft"]);
+  assert.deepEqual(fake.calls[2].params, [context.organizationId, "microsoft:" + context.siteId + ":" + context.fileId]);
   assert.ok(sql.some(statement => statement.startsWith("INSERT INTO knowledge_documents(")));
   assert.ok(sql.some(statement => statement.startsWith("INSERT INTO knowledge_document_versions(")));
   assert.ok(sql.some(statement => statement.startsWith("INSERT INTO audit_logs(")));

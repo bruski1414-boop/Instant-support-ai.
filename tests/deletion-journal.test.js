@@ -83,6 +83,13 @@ test("journaled deletion durably appends before invoking the database mutation",
       assert.equal(key, payload.eventId);
       return { position: 9, durable: true };
     },
+    async markApplied(eventId, receipt) {
+      order.push("mark-applied");
+      assert.equal(eventId, "delete-before-mutate");
+      assert.equal(receipt.position, 9);
+      assert.match(receipt.appliedAt, /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/);
+      return { durable: true };
+    },
   };
   const result = await executeJournaledDeletion({
     journal,
@@ -99,14 +106,37 @@ test("journaled deletion durably appends before invoking the database mutation",
       return { deleted: true };
     },
   });
-  assert.deepEqual(order, ["append", "database-delete"]);
+  assert.deepEqual(order, ["append", "database-delete", "mark-applied"]);
   assert.equal(received.journalPosition, 9);
   assert.match(received.requestedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   assert.deepEqual(result, {
     eventId: "delete-before-mutate",
     position: 9,
     result: { deleted: true },
+    applied: true,
   });
+});
+
+test("journaled deletion leaves a pending intent when the database succeeds but the durable application receipt fails", async () => {
+  const order = [];
+  await assert.rejects(
+    executeJournaledDeletion({
+      journal: {
+        async append() { order.push("append"); return { position: 10, durable: true }; },
+        async markApplied() { order.push("mark-applied"); return { durable: false }; },
+      },
+      intent: {
+        eventId: "delete-receipt-failure",
+        organizationId: "hotel-a",
+        actorId: "owner-a",
+        type: "conversation.delete",
+        targetId: "conversation-a",
+      },
+      async applyDeletion() { order.push("database-delete"); return { deleted: true }; },
+    }),
+    /durable application receipt/,
+  );
+  assert.deepEqual(order, ["append", "database-delete", "mark-applied"]);
 });
 
 test("journaled deletion never mutates the database when durable append fails", async () => {

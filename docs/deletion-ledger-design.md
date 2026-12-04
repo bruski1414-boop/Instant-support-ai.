@@ -34,6 +34,9 @@ The application-facing adapter must provide:
 - `append(event, idempotencyKey)`: append an immutable schema-versioned event and return `{ position, durable: true }` only after the provider confirms durable storage. The provider must guarantee that retrying the same key cannot create a different logical event.
 - `readAfter(position, limit)`: return ordered events after a position, no more than `limit`, with an explicit boolean `hasMore`. Missing positions, malformed pages, duplicate event IDs, or unsupported schemas stop replay.
 - `markApplied(eventId, receipt)`: append a separate immutable application receipt and return `{ durable: true }` only after that receipt is durable. Never mutate or erase the original intent.
+- `recordRestoreReceipt(restoreId, eventId, receipt)`: append an immutable, idempotent receipt scoped to a particular restore attempt; it must not alter the primary database's application receipt.
+- `recordRestoreWatermark(restoreId, metadata)`: durably record the fully reconciled journal position and verification evidence for a quarantined restore before promotion.
+- `getHead()`: return a stable captured journal head position for one restore reconciliation pass.
 - `writeBarrier(metadata)`: append a backup barrier marker with a unique backup ID.
 - `verifyContinuity(from, to)`: verify sequence continuity and integrity for the restore interval.
 

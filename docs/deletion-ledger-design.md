@@ -89,3 +89,17 @@ The adapter must authenticate using a dedicated server-side identity, enforce le
 - Event sequence gap or missing page: restore remains quarantined.
 - Application receipt missing after a successful database transaction: replay safely checks the target state and records an idempotent receipt.
 - Journal provider reports success before data is durable: provider selection fails its durability review; the application must not rely on an unverified acknowledgement.
+
+
+## Prototype code status (2026-12-04)
+
+The branch now contains `deletion-journal.js` and unit tests in `tests/deletion-journal.test.js`. The module provides:
+
+- schema-versioned, allowlisted deletion intents;
+- append-before-mutation through an injected journal adapter, with no PostgreSQL fallback;
+- ordered replay with strict sequence-gap rejection;
+- application receipts written only after the deletion callback succeeds.
+
+This is an adapter core, **not a production deletion ledger**. No independent storage provider is configured, no destructive endpoint is wired to append intents, and no restore command or quarantine gate invokes replay. The caller-provided `applyDeletion` function must enforce tenant scope and be idempotent, because a crash after the database deletion but before the journal receipt can cause the same event to be replayed. Production enablement remains blocked until a real provider, authenticated deployment configuration, backup-barrier integration, tenant-scoped deletion handlers, and restore drills are implemented and reviewed.
+
+The journal must contain only the minimum metadata needed to repeat the deletion. Do not put guest message bodies, uploaded documents, access tokens, or other source content in journal events.

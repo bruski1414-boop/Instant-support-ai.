@@ -65,6 +65,7 @@ test("conversation deletion durably journals before opening the database transac
     eventId: ids.eventId,
     position: 4,
     result: { deleted: true },
+    applied: true,
   });
   assert.equal(ctx.released(), true);
   const lock = ctx.queries.find(q => q.sql.startsWith("SELECT id FROM conversations"));

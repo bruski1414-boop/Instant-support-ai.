@@ -267,12 +267,13 @@ test("guest chat uses current source-backed knowledge and fails closed when no v
   const server = fs.readFileSync("server.js", "utf8");
   const resolver = fs.readFileSync("hotel-live-knowledge.js", "utf8");
   const storage = fs.readFileSync("storage-integrations.js", "utf8");
+  const persistence = fs.readFileSync("storage-import-persistence.js", "utf8");
   assert.match(server, /resolveLiveApprovedKnowledge\(\{db,organizationId:org\.id,documents:docs\.rows,reader:storageKnowledgeReader\}\)/);
   assert.match(server, /liveDocuments\.map\(d=>/);
   assert.match(resolver, /live\.version !== expectedVersion/);
   assert.match(resolver, /Never fall back to an imported copy/);
   assert.match(resolver, /knowledge\.source_changed_requires_review/);
-  assert.match(storage, /source_version/);
+  assert.match(persistence, /source_version/);
   assert.match(storage, /meta\.modifiedTime \|\| meta\.md5Checksum/);
   assert.match(storage, /meta\.eTag \|\| meta\.lastModifiedDateTime/);
 });
@@ -534,4 +535,15 @@ test("staff handoff replies are tenant-scoped, audited and record first response
  assert.match(dashboardHtml,/api\("\/api\/admin\/escalations\/".*\/reply/);
 
  assert.match(server,/percentile_cont\(0\.95\) WITHIN GROUP\(ORDER BY EXTRACT\(EPOCH FROM \(first_staff_response_at-created_at\)\)\*1000\)/);
+});
+test("hotel storage imports validate provider identity and delegate atomic persistence", () => {
+  const storage = fs.readFileSync("storage-integrations.js", "utf8");
+  const persistence = fs.readFileSync("storage-import-persistence.js", "utf8");
+  assert.match(storage, /meta\.id !== fileId/);
+  assert.match(storage, /persistImportedDocument\(/);
+  assert.match(persistence, /pg_advisory_xact_lock\(hashtext\(\$1\), hashtext\(\$2\)\)/);
+  assert.match(persistence, /FOR UPDATE/);
+  assert.match(persistence, /await client\.query\("BEGIN"\)/);
+  assert.match(persistence, /await client\.query\("ROLLBACK"\)/);
+  assert.match(persistence, /INSERT INTO audit_logs\(organization_id,actor_user_id,action,target_type,target_id\)/);
 });

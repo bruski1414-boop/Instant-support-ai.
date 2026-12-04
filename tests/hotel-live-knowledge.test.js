@@ -200,3 +200,17 @@ test("manually maintained approved knowledge does not require an external source
   assert.deepEqual(result, [document]);
   assert.equal(db.calls.length, 0);
 });
+
+test("matching source version with empty or oversized live content is excluded", async () => {
+  for (const content of ["", "   ", "x".repeat(12001)]) {
+    const db = makeDb();
+    const result = await resolveLiveApprovedKnowledge({
+      db,
+      organizationId: "hotel-zeta",
+      documents: [sourceDocument({ id: "doc-invalid-live-content" })],
+      reader: { async read() { return { content, version: "etag-old" }; } },
+    });
+    assert.deepEqual(result, []);
+    assert.equal(db.calls.length, 0);
+  }
+});

@@ -114,7 +114,13 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       const receipt = await journal.markApplied(event.eventId, receiptPayload);
       assert.equal(receipt?.durable, true, "application receipt must be durable before replay advances");
       const receiptRetry = await journal.markApplied(event.eventId, receiptPayload);
-      assert.equal(receiptRetry?.durable, true, "receipt retries must be idempotent");
+      assert.deepEqual(receiptRetry, receipt, "receipt retries must return the original durable receipt");
+      const retryWithNewAttemptTime = await journal.markApplied(event.eventId, {
+        ...receiptPayload,
+        appliedAt: "2026-12-04T00:09:00.000Z",
+      });
+      assert.deepEqual(retryWithNewAttemptTime, receipt,
+        "same event and position must retain the first application timestamp across retries");
       const after = await journal.readAfter(appended.position - 1, 1);
       assert.deepEqual(after.events[0], before.events[0], "markApplied must not mutate the original intent");
     } finally {

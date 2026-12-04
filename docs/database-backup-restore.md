@@ -77,6 +77,28 @@ Perform this on a separate, empty local PostgreSQL 18 database or a separate dis
 - Once the project is approved for a paid database, confirm the exact Render plan's recovery window and logical-export options. Render documents 3 days of PITR for Hobby workspaces and 7 days for Pro-or-higher workspaces on paid Postgres. Logical exports are retained by Render for 7 days after creation. These are not a substitute for an independently retained archive.
 - A Free Render Postgres database has no managed backups and expires after 30 days. After expiry there is a 14-day upgrade grace period before deletion. Do not rely on that grace period as a backup strategy.
 
+## D. Deletion, retention, and backup boundaries
+
+Application deletion and backup deletion are separate operations. Never tell a hotel that a record has been erased from every copy just because an application endpoint returned success.
+
+| Data location | Application behavior | What still needs separate verification |
+| --- | --- | --- |
+| Guest conversations and messages | The hotel can delete a conversation; configured retention cleanup deletes eligible resolved conversations and cascaded child records. | Whether older database backup archives still contain the deleted records. |
+| Imported Google Drive / Microsoft knowledge copies | The hotel can explicitly purge the selected provider's imported documents and version history from the active Veyra database. | Whether any database backup contains an earlier copy. The source file in the hotel's own provider account is not deleted. |
+| Provider OAuth credentials | Disconnect removes the stored Veyra connection/token records and pending OAuth state. | Revoke Veyra's app consent separately in the hotel's Google or Microsoft account if the hotel wants to withdraw provider authorization there too. |
+| Database backup archives | The application does not delete backup files. | The authorized backup operator must apply and document the backup location's own expiry/deletion policy. |
+
+### Required operator procedure after a deletion request
+
+1. Identify the hotel, data category, deletion request date, and authorized requester without copying guest content into the ticket.
+2. Run the relevant tenant-scoped application deletion or provider-import purge, and retain the resulting audit event.
+3. Record the backup archive dates that may predate the deletion. Do not claim those archives have been purged.
+4. Apply the independently managed backup-retention schedule. If a backup is retained for disaster recovery, restrict access and allow it to expire under the documented schedule; record the actual expiry evidence.
+5. If a pre-deletion backup is restored, treat it as potentially containing previously deleted records. Do not return it to service until the operator has reviewed post-backup deletion records and re-applied the required deletions. The current prototype does not yet provide an independent deletion ledger that guarantees this replay automatically.
+6. If the request includes deletion at Google or Microsoft, the hotel owner must separately manage the source file and revoke the relevant Veyra app authorization in that provider's account.
+
+**Known limitation:** the current conversation-retention setting controls active application records, not backup archive lifetime. Provider-import purge controls active Veyra copies, not the hotel's original source files or older database backups. This distinction must be disclosed in the hotel's privacy and deletion process.
+
 ## Release gate
 
 Do not mark `durableBackupsVerified` or `DURABLE_BACKUPS_VERIFIED=true` until all of the following evidence exists:

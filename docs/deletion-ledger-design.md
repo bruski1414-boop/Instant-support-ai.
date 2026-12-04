@@ -25,6 +25,9 @@ The current code does **not** support retention-run replay, arbitrary knowledge 
 3. **Apply to the active database.** Apply tenant-scoped deletion and its normal audit event in one PostgreSQL transaction. If that transaction fails after append, leave the journal event pending for retry.
 4. **Record application completion.** After the database transaction commits, append a durable `markApplied` receipt for the same event ID and journal position. If receipt persistence fails, report the operation as incomplete and leave the original intent available for idempotent reconciliation; never remove or rewrite it.
 5. **Reconciliation.** Retry pending events until the scoped deletion and durable application receipt are confirmed. Handlers must be idempotent and must verify tenant ownership on every attempt.
+
+For idempotent retries, a repeated receipt for the same event ID and journal position must return the original receipt and its first `appliedAt` timestamp even if the retry supplies a later timestamp. A different journal position is a conflict.
+
 6. **Restore quarantine.** A restored database must remain unavailable to guest traffic until an authorized operator has replayed all events newer than a verified backup watermark and recorded a new restore watermark.
 7. **Evidence.** Record event IDs, tenant IDs, resource type and opaque resource IDs, request timestamp, actor reference, journal sequence, application result, replay result, and operator verification. Do not record deleted content.
 

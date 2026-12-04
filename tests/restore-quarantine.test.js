@@ -163,3 +163,33 @@ test("a journal that ends before its captured head cannot be promoted", async ()
   await assert.rejects(restoreIntoQuarantine(deps), /ended before the captured restore head/);
   assert.equal(calls.includes("promote"), false);
 });
+
+
+test("an event beyond the captured journal head fails closed instead of looping", async () => {
+  const { deps, calls } = setup({
+    journal: {
+      async getHead() { return { position: 12 }; },
+      async verifyContinuity() { return { valid: true }; },
+      async readAfter() {
+        return { events: [{ ...event, position: 13 }], hasMore: true };
+      },
+    },
+  });
+  await assert.rejects(restoreIntoQuarantine(deps), /out-of-range position/);
+  assert.equal(calls.includes("promote"), false);
+  assert.equal(calls.at(-1), "release");
+});
+
+test("a page cannot contain a non-integer journal position", async () => {
+  const { deps, calls } = setup({
+    journal: {
+      async getHead() { return { position: 11 }; },
+      async verifyContinuity() { return { valid: true }; },
+      async readAfter() {
+        return { events: [{ ...event, position: "11" }], hasMore: false };
+      },
+    },
+  });
+  await assert.rejects(restoreIntoQuarantine(deps), /out-of-range position/);
+  assert.equal(calls.includes("promote"), false);
+});

@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { deleteConversationWithJournal } = require("../conversation-deletion");
+const { applyConversationDeletion, deleteConversationWithJournal } = require("../conversation-deletion");
 
 const ids = {
   organizationId: "123e4567-e89b-42d3-a456-426614174000",
@@ -105,4 +105,32 @@ test("conversation deletion rejects malformed tenant, actor, target and event id
     );
     assert.deepEqual(ctx.order, []);
   }
+});
+
+test("replay applies an existing journal event without appending another intent", async () => {
+  const ctx = setup();
+  const result = await applyConversationDeletion(ctx.db, {
+    eventId: ids.eventId,
+    organizationId: ids.organizationId,
+    actorId: ids.userId,
+    type: "conversation.delete",
+    targetId: ids.conversationId,
+    requestedAt: "2026-12-04T06:00:00.000Z",
+  });
+  assert.deepEqual(ctx.order, ["connect", "begin", "tenant-lock", "delete", "audit", "commit"]);
+  assert.deepEqual(result, { deleted: true });
+});
+
+test("replay rejects events for another deletion type before database access", async () => {
+  const ctx = setup();
+  await assert.rejects(
+    applyConversationDeletion(ctx.db, {
+      organizationId: ids.organizationId,
+      actorId: ids.userId,
+      type: "storage.google.imports.purge",
+      targetId: ids.conversationId,
+    }),
+    /replay conversation deletion context is incomplete/,
+  );
+  assert.deepEqual(ctx.order, []);
 });

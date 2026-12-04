@@ -148,6 +148,38 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
     }
   });
 
+  test("provider contract: restore reads remain bounded by a captured head during concurrent appends", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      const firstEvent = makeEvent(namespace, "bounded-one");
+      const secondEvent = makeEvent(namespace, "bounded-two");
+      const first = await journal.append(firstEvent, firstEvent.eventId);
+      const second = await journal.append(secondEvent, secondEvent.eventId);
+      assert.equal(first?.durable, true);
+      assert.equal(second?.durable, true);
+      const capturedHead = await journal.getHead();
+      assert.equal(capturedHead.position, second.position);
+
+      const laterEvent = makeEvent(namespace, "after-captured-head");
+      const later = await journal.append(laterEvent, laterEvent.eventId);
+      assert.equal(later?.durable, true);
+      assert.ok(later.position > capturedHead.position);
+
+      const bounded = await journal.readAfter(
+        first.position - 1, 10, capturedHead.position,
+      );
+      assert.deepEqual(
+        bounded.events.map(event => event.position),
+        [first.position, second.position],
+        "restore pagination must not include events appended after its captured head",
+      );
+      assert.equal(bounded.hasMore, false);
+    } finally {
+      await cleanup?.();
+    }
+  });
+
   test("provider contract: restore receipts are durable, idempotent and isolated from primary application receipts", async () => {
     const namespace = randomUUID();
     const { journal, cleanup } = await createIsolatedJournal({ namespace });

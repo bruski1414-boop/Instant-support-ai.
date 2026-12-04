@@ -41,7 +41,7 @@ The adapter must authenticate with a dedicated server-side identity, enforce lea
 
 ## Replay safety rules
 
-- The current helper validates schema version, allowlisted type, bounded identifiers, canonical UTC timestamps, contiguous positions, page size, pagination flags, and duplicate event IDs within a replay.
+- The current helper validates schema version, allowlisted type, bounded identifiers, canonical UTC timestamps, contiguous positions, page size, pagination flags, and duplicate event IDs within a replay. Replay requires the original request timestamp to be present and canonical; it must never invent a replacement timestamp for a malformed stored event.
 - The deletion callback receives the journal position and must enforce tenant scope and idempotency. The helper cannot prove that an injected callback is safe.
 - A missing/failed durable application receipt leaves replay incomplete. If the database deletion succeeded immediately before a crash, the callback must safely recognize the already-deleted target and permit the receipt to be written on retry.
 - A journal sequence gap, malformed page, unsupported event, provider outage, or failed receipt must stop replay. Restore remains quarantined.
@@ -89,3 +89,25 @@ Do not describe deletion as durable across backup restores until all of the foll
 ## Data minimization
 
 Journal events must contain only the minimum metadata needed to repeat the deletion. Do not put guest message bodies, uploaded documents, access tokens, provider file contents, or other source content in journal events.
+
+
+## Independent provider selection checklist
+
+Do not select a provider based only on a low headline price or a marketing claim of "durability." Before an adult account owner approves a provider, record evidence for each item below:
+
+| Area | Required evidence |
+|---|---|
+| Independence | Separate account/administrative boundary from the application database and its backups; document who controls each account. |
+| Durability | Published durability model plus a tested acknowledgement that means the event is durably committed, not merely accepted into a process queue. |
+| Ordering | Stable monotonic positions or an equivalent verifiable ordering mechanism, including behavior under concurrent writers. |
+| Idempotency | Atomic uniqueness for event IDs/idempotency keys; retries return the original logical event rather than a second event. |
+| Immutability | Original intents cannot be overwritten or silently deleted by the application's normal service identity. |
+| Read consistency | Document when a newly acknowledged event becomes visible to replay and how pagination behaves during concurrent appends. |
+| Access control | Dedicated service identity, least privilege, credential rotation, and a documented emergency access path. |
+| Encryption | Transport encryption and encryption at rest, with key ownership and rotation documented. |
+| Recovery | Provider outage, account lockout, accidental deletion, and provider-side recovery procedures tested. |
+| Monitoring | Alerts for append failures, replay lag, sequence gaps, receipt failures, and approaching retention limits. |
+| Cost and limits | Written estimate for event volume, reads, storage, retention, egress, and restore drills; confirm quotas and rate limits. |
+| Privacy | Metadata-only schema reviewed for data minimization, retention, jurisdiction, and access logging. |
+
+A provider passes only when the exact adapter semantics used by this repository are demonstrated by automated contract tests and a recovery exercise. A separate vendor name or separate bucket alone is not sufficient proof of independence or durability.

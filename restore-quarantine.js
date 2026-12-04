@@ -25,6 +25,7 @@ async function restoreIntoQuarantine({
   restoreSnapshotToQuarantine,
   applyDeletion,
   recordRestoreReceipt,
+  recordRestoreWatermark,
   verifyRestoredDatabase,
   authorizePromotion,
   promoteQuarantinedDatabase,
@@ -44,6 +45,7 @@ async function restoreIntoQuarantine({
       typeof restoreSnapshotToQuarantine !== "function" ||
       typeof applyDeletion !== "function" ||
       typeof recordRestoreReceipt !== "function" ||
+      typeof recordRestoreWatermark !== "function" ||
       typeof verifyRestoredDatabase !== "function" ||
       typeof authorizePromotion !== "function" ||
       typeof promoteQuarantinedDatabase !== "function" ||
@@ -139,6 +141,17 @@ async function restoreIntoQuarantine({
     });
     if (!verification || verification.valid !== true) {
       throw new Error("Restored database verification failed; restore remains quarantined.");
+    }
+
+    const watermark = await recordRestoreWatermark({
+      restoreId,
+      quarantineId: quarantine.quarantineId,
+      backupId: backupMetadata.backupId,
+      journalPosition: head.position,
+      verification,
+    });
+    if (!watermark || watermark.durable !== true) {
+      throw new Error("Restore watermark was not durably recorded; restore remains quarantined.");
     }
 
     const authorization = await authorizePromotion({

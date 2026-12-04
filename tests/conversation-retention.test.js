@@ -34,6 +34,7 @@ test("cleanup uses the locked tenant retention policy and audits the deletion co
   assert.deepEqual(fake.calls[1].params, ["hotel-a"]);
   assert.match(fake.calls[1].sql, /FOR UPDATE/);
   assert.deepEqual(fake.calls[2].params, ["hotel-a", 30]);
+  assert.match(fake.calls[2].sql, /e\.organization_id=\$1 AND e\.conversation_id=c\.id/);
   assert.deepEqual(fake.calls[3].params, ["hotel-a", "owner-a", "2"]);
   assert.equal(fake.calls.at(-1).sql, "COMMIT");
   assert.equal(fake.released, true);

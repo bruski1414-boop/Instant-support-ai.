@@ -84,7 +84,7 @@ Do not describe deletion as durable across backup restores until all of the foll
 - Journal monitoring and its own backup/recovery process are tested.
 - An authorized adult/operator reviews privacy, legal and operational implications before real hotel or guest data is used.
 
-**Current limitation:** this repository contains a tested adapter core, not a working independent deletion ledger. No provider is configured, no destructive endpoint is wired to append intents, and no restore command/quarantine gate invokes replay. Do not claim automatic deletion recovery or production-grade deletion protection.
+**Current limitation:** this repository contains a tested adapter core and a separately tested tenant-scoped conversation-deletion helper (`conversation-deletion.js`), not a working independent deletion ledger. No provider is configured, the live HTTP deletion endpoint is not yet wired to the helper, and no restore command/quarantine gate invokes replay. The helper tests use a mock journal and prove ordering and tenant-scoped SQL behavior only; they do not prove provider durability. Do not claim automatic deletion recovery or production-grade deletion protection.
 
 ## Data minimization
 

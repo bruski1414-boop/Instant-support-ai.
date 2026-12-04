@@ -19,7 +19,12 @@ async function persistImportedDocument({
   let document;
   try {
     await client.query("BEGIN");
-    // Lock the exact provider file identity, including first imports with no row to lock.
+    // Share the provider lock with disconnect and purge so neither can race a new import.
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))",
+      [organizationId, "storage:" + provider],
+    );
+    // Also serialize concurrent refreshes of the same provider file.
     const lockKey = provider + ":" + siteId + ":" + fileId;
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))",

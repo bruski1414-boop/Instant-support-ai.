@@ -3,6 +3,8 @@ const crypto = require("node:crypto");
 const { createTokenCipher, readTextLimited, fetchMicrosoftDownload } = require("./storage-security");
 const { encodeMicrosoftSourceReference } = require("./storage-live-reader");
 const { persistImportedDocument } = require("./storage-import-persistence");
+const { disconnectStorage } = require("./storage-disconnect");
+const { purgeImportedCopies } = require("./storage-import-purge");
 
 const PROVIDERS = {
   google: {
@@ -93,6 +95,7 @@ function createStorageRouter({ db, auth, role, audit }) {
       if (!found.rowCount) { await client.query("ROLLBACK"); return res.redirect("/dashboard.html?storage=invalid"); }
       const context = found.rows[0];
       const provider = context.provider;
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [context.organization_id, "storage:" + provider]);
       const actor = await client.query("SELECT u.active,u.role,o.status AS organization_status FROM users u JOIN organizations o ON o.id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2", [context.user_id, context.organization_id]);
       if (!actor.rowCount || !actor.rows[0].active || !["owner", "admin"].includes(actor.rows[0].role) || actor.rows[0].organization_status === "suspended") {
         await client.query("ROLLBACK");
@@ -256,45 +259,30 @@ function createStorageRouter({ db, auth, role, audit }) {
     const provider = req.params.provider;
     if (!providerValid(provider)) return safeError(res, "Unsupported storage provider.");
     if (req.body?.confirm !== true) return safeError(res, "Explicit confirmation is required to delete imported copies.", 400);
-    const client = await db.connect();
     try {
-      await client.query("BEGIN");
-      const documents = await client.query(
-        "SELECT id FROM knowledge_documents WHERE organization_id=$1 AND source_reference LIKE $2 FOR UPDATE",
-        [req.actor.organization_id, provider + ":%"]
-      );
-      const ids = documents.rows.map(row => row.id);
-      if (ids.length) {
-        await client.query(
-          "DELETE FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=ANY($2::uuid[])",
-          [req.actor.organization_id, ids]
-        );
-        await client.query(
-          "DELETE FROM knowledge_documents WHERE organization_id=$1 AND id=ANY($2::uuid[])",
-          [req.actor.organization_id, ids]
-        );
-      }
-      await client.query(
-        "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type) VALUES($1,$2,$3,'storage_imports')",
-        [req.actor.organization_id, req.actor.user_id, "storage." + provider + ".imported_copies_purged"]
-      );
-      await client.query("COMMIT");
-      res.json({ deletedDocuments: ids.length, provider, purged: true });
+      const result = await purgeImportedCopies({
+        db,
+        organizationId: req.actor.organization_id,
+        userId: req.actor.user_id,
+        provider,
+      });
+      res.json(result);
     } catch (e) {
-      await client.query("ROLLBACK").catch(() => {});
       res.status(500).json({ error: "Could not delete imported copies." });
-    } finally { client.release(); }
+    }
   });
 
   router.delete("/connections/:provider", auth, role("owner", "admin"), async (req, res) => {
     const provider = req.params.provider;
     if (!providerValid(provider)) return safeError(res, "Unsupported storage provider.");
     try {
-      const result = await db.query("DELETE FROM storage_connections WHERE organization_id=$1 AND provider=$2 RETURNING provider", [req.actor.organization_id, provider]);
-      await db.query("DELETE FROM organization_storage_connections WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider === "google" ? "google_drive" : "microsoft_sharepoint"]);
-      await db.query("DELETE FROM storage_oauth_states WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider]);
-      await audit(req.actor, "storage." + provider + ".disconnected", "storage_connection");
-      res.json({ disconnected: Boolean(result.rowCount) });
+      const result = await disconnectStorage({
+        db,
+        organizationId: req.actor.organization_id,
+        userId: req.actor.user_id,
+        provider,
+      });
+      res.json(result);
     } catch (e) { res.status(500).json({ error: "Could not disconnect storage." }); }
   });
 

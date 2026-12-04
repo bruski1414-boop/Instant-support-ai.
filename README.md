@@ -34,6 +34,9 @@ The web service and database are currently on Render's free plans. The database 
 - Public file allowlist so source files, tests and internal documentation are not served as website assets.
 - Baseline browser security headers (content-type sniffing, framing, referrer and permissions policies).
 - Tenant-scoped owner/admin conversation deletion from active database records (backup/provider retention may differ) with an audit record.
+- Hotel-configured conversation retention and explicit cleanup for eligible resolved conversations; this does not set the lifetime of database backup archives.
+- Provider-import purge removes the selected provider's imported Veyra copies and version history from the active database, not the hotel's original Drive/SharePoint files or older database backups. Disconnecting also does not itself revoke app consent in the provider account.
+- Restore caveat: a backup made before a deletion can reintroduce deleted records. The prototype does not yet maintain an independent deletion ledger that automatically replays deletions after restore; operators must review and reapply them before returning a restored database to service.
 - Tenant-scoped, read-only Google Drive and Microsoft OneDrive/SharePoint OAuth connectors. OAuth tokens are encrypted at rest with AES-256-GCM; each workspace stores its own provider connection; OAuth state is single-use and expires after ten minutes.
 - Hotel owners/admins can browse plain-text documents and Google Docs, choose individual files, and import them into that hotel's knowledge base. Imports are unapproved by default and must be manager-verified before guest use. SharePoint site discovery and site-root text-file browsing are included.
 - AI answer generation constrained to each hotel's approved knowledge, with conservative escalation for uncertain or sensitive requests.

@@ -4,16 +4,39 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { resolveLiveApprovedKnowledge } = require("../hotel-live-knowledge");
 
-function makeDb({ rowCount = 0 } = {}) {
+function makeDb({ rowCount = 0, failOnAudit = false } = {}) {
   const calls = [];
+  let released = false;
+  const client = {
+    async query(sql, params = []) {
+      calls.push({ sql, params });
+      if (sql.startsWith("UPDATE knowledge_documents SET approved=false")) {
+        return { rowCount, rows: rowCount ? [{ id: params[0] }] : [] };
+      }
+      if (failOnAudit && sql.startsWith("INSERT INTO audit_logs(")) {
+        throw new Error("simulated audit insert failure");
+      }
+      return { rowCount: 1, rows: [] };
+    },
+    release() { released = true; },
+  };
   return {
     calls,
-    async query(sql, params) {
-      calls.push({ sql, params });
-      return { rowCount, rows: [] };
-    },
+    get released() { return released; },
+    async query() { throw new Error("Invalidation must use its transaction client."); },
+    async connect() { return client; },
   };
 }
+
+const sourceDocument = (overrides = {}) => ({
+  id: "doc-2",
+  title: "Pool hours",
+  category: "facilities",
+  content: "Old pool hours.",
+  source_reference: "microsoft:item-2",
+  source_version: "etag-old",
+  ...overrides,
+});
 
 test("source-backed approved knowledge uses current provider content when its reviewed version matches", async () => {
   const db = makeDb();
@@ -44,28 +67,60 @@ test("source-backed approved knowledge uses current provider content when its re
   assert.equal(db.calls.length, 0);
 });
 
-test("changed provider version invalidates approval and never returns the stale imported copy", async () => {
+test("changed provider version invalidates approval and audits it in one transaction", async () => {
   const db = makeDb({ rowCount: 1 });
   const result = await resolveLiveApprovedKnowledge({
     db,
     organizationId: "hotel-alpha",
-    documents: [{
-      id: "doc-2",
-      title: "Pool hours",
-      category: "facilities",
-      content: "Old pool hours.",
-      source_reference: "microsoft:item-2",
-      source_version: "etag-old",
-    }],
+    documents: [sourceDocument()],
     reader: { async read() { return { content: "New pool hours.", version: "etag-new" }; } },
   });
   assert.deepEqual(result, []);
-  assert.equal(db.calls.length, 2);
-  assert.match(db.calls[0].sql, /UPDATE knowledge_documents SET approved=false/);
-  assert.match(db.calls[0].sql, /id=\$1 AND organization_id=\$2/);
-  assert.deepEqual(db.calls[0].params, ["doc-2", "hotel-alpha", "microsoft:item-2", "etag-old"]);
-  assert.match(db.calls[1].sql, /knowledge\.source_changed_requires_review/);
-  assert.deepEqual(db.calls[1].params, ["hotel-alpha", "doc-2"]);
+  assert.deepEqual(db.calls.map(call => call.sql), [
+    "BEGIN",
+    "UPDATE knowledge_documents SET approved=false,reviewed_at=NULL,updated_at=now() WHERE id=$1 AND organization_id=$2 AND source_reference=$3 AND source_version=$4 AND approved=true RETURNING id",
+    "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,NULL,'knowledge.source_changed_requires_review','knowledge_document',$2)",
+    "COMMIT",
+  ]);
+  assert.deepEqual(db.calls[1].params, ["doc-2", "hotel-alpha", "microsoft:item-2", "etag-old"]);
+  assert.deepEqual(db.calls[2].params, ["hotel-alpha", "doc-2"]);
+  assert.equal(db.released, true);
+});
+
+test("failed audit write rolls back the approval change", async () => {
+  const db = makeDb({ rowCount: 1, failOnAudit: true });
+  await assert.rejects(
+    resolveLiveApprovedKnowledge({
+      db,
+      organizationId: "hotel-alpha",
+      documents: [sourceDocument()],
+      reader: { async read() { return { content: "New pool hours.", version: "etag-new" }; } },
+    }),
+    /simulated audit insert failure/,
+  );
+  const sql = db.calls.map(call => call.sql);
+  assert.equal(sql[0], "BEGIN");
+  assert.ok(sql.some(statement => statement.startsWith("UPDATE knowledge_documents SET approved=false")));
+  assert.ok(sql.some(statement => statement.startsWith("INSERT INTO audit_logs(")));
+  assert.equal(sql.at(-1), "ROLLBACK");
+  assert.equal(sql.includes("COMMIT"), false);
+  assert.equal(db.released, true);
+});
+
+test("concurrent document change does not create a false invalidation audit event", async () => {
+  const db = makeDb({ rowCount: 0 });
+  const result = await resolveLiveApprovedKnowledge({
+    db,
+    organizationId: "hotel-alpha",
+    documents: [sourceDocument()],
+    reader: { async read() { return { content: "New pool hours.", version: "etag-new" }; } },
+  });
+  assert.deepEqual(result, []);
+  assert.equal(db.calls.length, 3);
+  assert.equal(db.calls[0].sql, "BEGIN");
+  assert.match(db.calls[1].sql, /source_version=\$4 AND approved=true RETURNING id/);
+  assert.equal(db.calls[2].sql, "COMMIT");
+  assert.equal(db.released, true);
 });
 
 test("legacy source-backed copies without a recorded source version fail closed", async () => {
@@ -74,19 +129,13 @@ test("legacy source-backed copies without a recorded source version fail closed"
   const result = await resolveLiveApprovedKnowledge({
     db,
     organizationId: "hotel-beta",
-    documents: [{
-      id: "doc-3",
-      title: "Wi-Fi details",
-      category: "general",
-      content: "Imported copy.",
-      source_reference: "google:file-3",
-      source_version: "",
-    }],
+    documents: [sourceDocument({ id: "doc-3", title: "Wi-Fi details", source_reference: "google:file-3", source_version: "" })],
     reader: { async read() { reads += 1; return { content: "Provider says Wi-Fi is available.", version: "v3" }; } },
   });
-  assert.equal(reads, 0, "unversioned legacy copies should be invalidated without a provider request");
+  assert.equal(reads, 0);
   assert.deepEqual(result, []);
-  assert.equal(db.calls[0].params[3], "");
+  assert.equal(db.calls[1].params[3], "");
+  assert.equal(db.calls[2].sql.startsWith("INSERT INTO audit_logs("), true);
 });
 
 test("unavailable provider source is excluded and never falls back to cached content", async () => {
@@ -94,14 +143,7 @@ test("unavailable provider source is excluded and never falls back to cached con
   const result = await resolveLiveApprovedKnowledge({
     db,
     organizationId: "hotel-gamma",
-    documents: [{
-      id: "doc-4",
-      title: "Restaurant menu",
-      category: "dining",
-      content: "Cached menu.",
-      source_reference: "google:file-4",
-      source_version: "v4",
-    }],
+    documents: [sourceDocument({ id: "doc-4", title: "Restaurant menu", category: "dining", content: "Cached menu.", source_reference: "google:file-4", source_version: "v4" })],
     reader: { async read() { throw new Error("provider unavailable"); } },
   });
   assert.deepEqual(result, []);
@@ -157,4 +199,18 @@ test("manually maintained approved knowledge does not require an external source
   });
   assert.deepEqual(result, [document]);
   assert.equal(db.calls.length, 0);
+});
+
+test("matching source version with empty or oversized live content is excluded", async () => {
+  for (const content of ["", "   ", "x".repeat(12001)]) {
+    const db = makeDb();
+    const result = await resolveLiveApprovedKnowledge({
+      db,
+      organizationId: "hotel-zeta",
+      documents: [sourceDocument({ id: "doc-invalid-live-content" })],
+      reader: { async read() { return { content, version: "etag-old" }; } },
+    });
+    assert.deepEqual(result, []);
+    assert.equal(db.calls.length, 0);
+  }
 });

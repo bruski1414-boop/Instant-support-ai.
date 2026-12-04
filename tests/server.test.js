@@ -204,8 +204,10 @@ test("retention policy is tenant-controlled, disabled by default and requires ex
   assert.match(server, /app\.put\("\/api\/admin\/retention",requireDb,auth,role\("owner","admin"\)/);
   assert.match(server, /app\.post\("\/api\/admin\/retention\/cleanup",requireDb,auth,role\("owner","admin"\)/);
   assert.match(server, /q\.body\?\.confirm!==true/);
-  assert.match(server, /c\.status='resolved'/);
-  assert.match(server, /e\.status<>'resolved'/);
+  const retention = fs.readFileSync("conversation-retention.js", "utf8");
+  assert.match(retention, /c\.status='resolved'/);
+  assert.match(retention, /e\.status<>'resolved'/);
+  assert.match(retention, /FOR UPDATE/);
   assert.match(dashboard, /id="retentionDays"/);
   assert.match(dashboard, /id="runRetention"/);
   assert.match(dashboard, /Permanently delete eligible resolved conversations/);
@@ -319,10 +321,13 @@ test("provider import purge requires explicit confirmation and deletes only this
   const storage = fs.readFileSync("storage-integrations.js", "utf8");
   assert.match(storage, /router\.delete\("\/imports\/:provider", auth, role\("owner", "admin"\)/);
   assert.match(storage, /req\.body\?\.confirm !== true/);
-  assert.match(storage, /WHERE organization_id=\$1 AND source_reference LIKE \$2 FOR UPDATE/);
-  assert.match(storage, /DELETE FROM knowledge_document_versions WHERE organization_id=\$1 AND document_id=ANY\(\$2::uuid\[\]\)/);
-  assert.match(storage, /DELETE FROM knowledge_documents WHERE organization_id=\$1 AND id=ANY\(\$2::uuid\[\]\)/);
-  assert.match(storage, /storage\." \+ provider \+ "\.imported_copies_purged/);
+  assert.match(storage, /require\("\.\/storage-import-purge"\)/);
+  assert.match(storage, /purgeImportedCopies\(\{/);
+  const purge = fs.readFileSync("storage-import-purge.js", "utf8");
+  assert.match(purge, /left\(source_reference,length\(\$2\)\)=\$2 FOR UPDATE/);
+  assert.match(purge, /DELETE FROM knowledge_document_versions WHERE organization_id=\$1 AND document_id=ANY\(\$2::uuid\[\]\)/);
+  assert.match(purge, /DELETE FROM knowledge_documents WHERE organization_id=\$1 AND id=ANY\(\$2::uuid\[\]\)/);
+  assert.match(purge, /storage\." \+ provider \+ "\.imported_copies_purged/);
 });
 
 

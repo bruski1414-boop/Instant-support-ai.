@@ -111,3 +111,9 @@ Do not select a provider based only on a low headline price or a marketing claim
 | Privacy | Metadata-only schema reviewed for data minimization, retention, jurisdiction, and access logging. |
 
 A provider passes only when the exact adapter semantics used by this repository are demonstrated by automated contract tests and a recovery exercise. A separate vendor name or separate bucket alone is not sufficient proof of independence or durability.
+
+## Executable provider contract
+
+`tests/deletion-journal-provider.contract.js` exports a reusable contract suite for a real adapter. An approved adapter can opt into it by setting `VEYRA_DELETION_JOURNAL_TEST_ADAPTER` to a module that exports `createIsolatedJournal({ namespace })`, returning `{ journal, cleanup }`. The isolated journal must implement `append`, `readAfter`, and `markApplied` with the semantics above. The suite checks durable acknowledgement, immediate read visibility, idempotent retries, rejection of idempotency-key collisions, concurrent position uniqueness, bounded ordered reads, durable receipts, and that receipts do not mutate original intents.
+
+The suite is intentionally skipped when no adapter is configured. A skipped contract is not evidence of provider durability. The adapter's isolated test namespace must be disposable and must never point at production data. Contract execution requires an authorized adult/operator to approve the provider and its credentials; no provider or credentials are configured by this change.

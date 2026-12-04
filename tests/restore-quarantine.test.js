@@ -86,6 +86,22 @@ test("restore replays through a stable journal head and promotes only after veri
   assert.equal(result.promoted, true);
 });
 
+test("a bounded page cannot claim more events after reaching the captured head", async () => {
+  const { deps, calls } = setup({
+    journal: {
+      async getHead() { return { position: 11 }; },
+      async verifyContinuity() { return { valid: true }; },
+      async readAfter() { return { events: [event], hasMore: true }; },
+    },
+  });
+  await assert.rejects(
+    restoreIntoQuarantine(deps),
+    /claims more events beyond the captured restore head/,
+  );
+  assert.equal(calls.includes("promote"), false);
+  assert.equal(calls.at(-1), "release");
+});
+
 test("continuity failure prevents snapshot restoration", async () => {
   const { deps, calls } = setup({
     journal: {

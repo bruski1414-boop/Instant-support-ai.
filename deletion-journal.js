@@ -60,14 +60,23 @@ async function appendDeletionIntent({ journal, intent }) {
 }
 
 async function executeJournaledDeletion({ journal, intent, applyDeletion }) {
-  if (typeof applyDeletion !== "function") {
-    throw new TypeError("A tenant-scoped deletion callback is required.");
+  if (!journal || typeof journal.append !== "function" ||
+      typeof journal.markApplied !== "function" ||
+      typeof applyDeletion !== "function") {
+    throw new TypeError("A durable journal with application receipts and a tenant-scoped deletion callback is required.");
   }
   // Normalize once so a generated request timestamp is stable for this attempt.
   const event = validateDeletionIntent(intent);
   const receipt = await appendDeletionIntent({ journal, intent: event });
   const result = await applyDeletion({ ...event, journalPosition: receipt.position });
-  return { ...receipt, result };
+  const applicationReceipt = await journal.markApplied(event.eventId, {
+    position: receipt.position,
+    appliedAt: new Date().toISOString(),
+  });
+  if (!applicationReceipt || applicationReceipt.durable !== true) {
+    throw new Error("Deletion journal did not confirm durable application receipt.");
+  }
+  return { ...receipt, result, applied: true };
 }
 
 async function replayDeletionIntents({ journal, afterPosition = 0, applyDeletion, batchSize = 100 }) {

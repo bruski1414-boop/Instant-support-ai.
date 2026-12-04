@@ -59,6 +59,17 @@ async function appendDeletionIntent({ journal, intent }) {
   return { eventId: event.eventId, position: result.position };
 }
 
+async function executeJournaledDeletion({ journal, intent, applyDeletion }) {
+  if (typeof applyDeletion !== "function") {
+    throw new TypeError("A tenant-scoped deletion callback is required.");
+  }
+  // Normalize once so a generated request timestamp is stable for this attempt.
+  const event = validateDeletionIntent(intent);
+  const receipt = await appendDeletionIntent({ journal, intent: event });
+  const result = await applyDeletion({ ...event, journalPosition: receipt.position });
+  return { ...receipt, result };
+}
+
 async function replayDeletionIntents({ journal, afterPosition = 0, applyDeletion, batchSize = 100 }) {
   if (!journal || typeof journal.readAfter !== "function" ||
       typeof journal.markApplied !== "function" ||
@@ -111,4 +122,4 @@ async function replayDeletionIntents({ journal, afterPosition = 0, applyDeletion
   }
 }
 
-module.exports = { appendDeletionIntent, replayDeletionIntents, validateDeletionIntent };
+module.exports = { appendDeletionIntent, executeJournaledDeletion, replayDeletionIntents, validateDeletionIntent };

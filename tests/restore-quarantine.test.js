@@ -210,3 +210,40 @@ test("a non-durable final restore watermark prevents promotion", async () => {
   assert.equal(calls.includes("promote"), false);
   assert.equal(calls.at(-1), "release");
 });
+
+
+test("restore replays multiple pages in exact order through the captured head", async () => {
+  const second = {
+    ...event,
+    eventId: "event-012",
+    targetId: "conversation-002",
+    requestedAt: "2026-12-04T07:02:00.000Z",
+    position: 12,
+  };
+  const applied = [];
+  const { deps, calls } = setup({
+    journal: {
+      async getHead() { return { position: 12 }; },
+      async verifyContinuity(from, to) {
+        assert.deepEqual([from, to], [10, 12]);
+        return { valid: true };
+      },
+      async readAfter(position, limit) {
+        assert.equal(limit, 1);
+        if (position === 10) return { events: [event], hasMore: true };
+        if (position === 11) return { events: [second], hasMore: false };
+        return { events: [], hasMore: false };
+      },
+    },
+    async applyDeletion(input) { applied.push(input.journalPosition); },
+    async recordRestoreWatermark(input) {
+      calls.push(["watermark", input.journalPosition]);
+      return { durable: true };
+    },
+  });
+  const result = await restoreIntoQuarantine({ ...deps, batchSize: 1 });
+  assert.deepEqual(applied, [11, 12]);
+  assert.equal(result.replayed, 2);
+  assert.equal(result.journalPosition, 12);
+  assert.equal(calls.at(-2)[0], "promote");
+});

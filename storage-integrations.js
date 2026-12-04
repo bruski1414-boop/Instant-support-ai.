@@ -3,6 +3,7 @@ const crypto = require("node:crypto");
 const { createTokenCipher, readTextLimited, fetchMicrosoftDownload } = require("./storage-security");
 const { encodeMicrosoftSourceReference } = require("./storage-live-reader");
 const { persistImportedDocument } = require("./storage-import-persistence");
+const { disconnectStorage } = require("./storage-disconnect");
 
 const PROVIDERS = {
   google: {
@@ -93,6 +94,7 @@ function createStorageRouter({ db, auth, role, audit }) {
       if (!found.rowCount) { await client.query("ROLLBACK"); return res.redirect("/dashboard.html?storage=invalid"); }
       const context = found.rows[0];
       const provider = context.provider;
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [context.organization_id, "storage:" + provider]);
       const actor = await client.query("SELECT u.active,u.role,o.status AS organization_status FROM users u JOIN organizations o ON o.id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2", [context.user_id, context.organization_id]);
       if (!actor.rowCount || !actor.rows[0].active || !["owner", "admin"].includes(actor.rows[0].role) || actor.rows[0].organization_status === "suspended") {
         await client.query("ROLLBACK");
@@ -290,11 +292,13 @@ function createStorageRouter({ db, auth, role, audit }) {
     const provider = req.params.provider;
     if (!providerValid(provider)) return safeError(res, "Unsupported storage provider.");
     try {
-      const result = await db.query("DELETE FROM storage_connections WHERE organization_id=$1 AND provider=$2 RETURNING provider", [req.actor.organization_id, provider]);
-      await db.query("DELETE FROM organization_storage_connections WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider === "google" ? "google_drive" : "microsoft_sharepoint"]);
-      await db.query("DELETE FROM storage_oauth_states WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider]);
-      await audit(req.actor, "storage." + provider + ".disconnected", "storage_connection");
-      res.json({ disconnected: Boolean(result.rowCount) });
+      const result = await disconnectStorage({
+        db,
+        organizationId: req.actor.organization_id,
+        userId: req.actor.user_id,
+        provider,
+      });
+      res.json(result);
     } catch (e) { res.status(500).json({ error: "Could not disconnect storage." }); }
   });
 

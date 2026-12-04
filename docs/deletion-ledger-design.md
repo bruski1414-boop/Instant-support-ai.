@@ -53,3 +53,39 @@ Do not describe deletion as durable across backup restores until all of the foll
 ## Current limitation
 
 This document is an engineering design, not a working ledger. The current prototype still requires an operator to review deletion records and reapply deletions after restoring an older backup. Never tell a hotel that the independent-ledger protection exists until the release gates above have been met.
+
+
+## Backup watermark and race-free restore protocol
+
+A restore watermark must identify a point that is guaranteed to be represented by the database snapshot. Simply reading the latest journal sequence and then starting `pg_dump` is unsafe: an event may already be in the journal but its PostgreSQL transaction may not yet be present in the dump.
+
+The production backup process must therefore use a coordinated barrier:
+
+1. Put destructive application operations into a short maintenance gate, while leaving ordinary reads available only where safe.
+2. Wait for all deletion events already acknowledged to reach a terminal applied state in PostgreSQL, or record every outstanding event for replay.
+3. Establish a durable journal barrier marker and record its sequence in backup metadata.
+4. Take the database snapshot while the maintenance gate prevents new destructive operations from crossing the snapshot boundary.
+5. Release the gate only after the snapshot has been established and the backup metadata is durably stored.
+6. On restore, quarantine guest traffic and replay every journal event after the recorded barrier, plus any event explicitly marked pending at the barrier. Verify the resulting database state before opening traffic.
+
+The exact implementation must be validated against PostgreSQL's backup/snapshot semantics and the selected journal provider. If the backup system cannot guarantee this coordination, use a conservative replay strategy that starts earlier and is proven safe by tests; never guess a watermark.
+
+## Minimal journal adapter contract
+
+Keep the application independent of a particular storage vendor. The adapter should expose a small, testable contract:
+
+- `append(event, idempotencyKey)`: durably append an immutable, schema-versioned event and return its monotonic journal position only after the provider confirms durable storage.
+- `readAfter(position, limit)`: return ordered events after a position, with explicit pagination and gap detection.
+- `markApplied(eventId, applicationReceipt)`: append a separate immutable application receipt; do not mutate or erase the original deletion event.
+- `writeBarrier(metadata)`: append a backup barrier marker with a unique backup ID.
+- `verifyContinuity(from, to)`: verify sequence continuity and integrity for the restore interval.
+
+The adapter must authenticate using a dedicated server-side identity, enforce least privilege, encrypt transport and stored data, reject event mutation, and expose health/lag metrics. Provider-specific durability, consistency, object-lock/retention behavior, and recovery guarantees must be documented before choosing an implementation.
+
+## Additional race and integrity tests
+
+- Deletion append racing with backup barrier: the event is either represented in the snapshot or guaranteed to be replayed after restore.
+- Deletion acknowledged during backup: the maintenance gate or barrier protocol prevents an ambiguous snapshot boundary.
+- Event sequence gap or missing page: restore remains quarantined.
+- Application receipt missing after a successful database transaction: replay safely checks the target state and records an idempotent receipt.
+- Journal provider reports success before data is durable: provider selection fails its durability review; the application must not rely on an unverified acknowledgement.

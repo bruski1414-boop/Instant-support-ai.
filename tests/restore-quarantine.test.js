@@ -32,8 +32,8 @@ function setup(overrides = {}) {
         calls.push(["continuity", from, to]);
         return { valid: true };
       },
-      async readAfter(position, limit) {
-        calls.push(["read", position, limit]);
+      async readAfter(position, limit, throughPosition) {
+        calls.push(["read", position, limit, throughPosition]);
         return { events: position < 11 ? [event] : [], hasMore: false };
       },
     },
@@ -228,8 +228,9 @@ test("restore replays multiple pages in exact order through the captured head", 
         assert.deepEqual([from, to], [10, 12]);
         return { valid: true };
       },
-      async readAfter(position, limit) {
+      async readAfter(position, limit, throughPosition) {
         assert.equal(limit, 1);
+        assert.equal(throughPosition, 12, "restore reads must stay within the captured head");
         if (position === 10) return { events: [event], hasMore: true };
         if (position === 11) return { events: [second], hasMore: false };
         return { events: [], hasMore: false };

@@ -130,6 +130,9 @@ async function restoreIntoQuarantine({
       if (cursor < head.position && !page.hasMore) {
         throw new Error("Journal ended before the captured restore head.");
       }
+      if (cursor === head.position && page.hasMore) {
+        throw new Error("Journal page claims more events beyond the captured restore head.");
+      }
     }
 
     const verification = await verifyRestoredDatabase({

@@ -29,6 +29,23 @@ INSERT INTO tasks (tenant_id, id, category, title, created_by, idempotency_key)
 VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '33333333-3333-4333-8333-333333333333', 'other_staff_request', 'Synthetic task', 'system', 'tenant-a-task-test-key');
 INSERT INTO task_events (tenant_id, task_id, actor_user_id, event_type, new_status)
 VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '33333333-3333-4333-8333-333333333333', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'created', 'pending');
+INSERT INTO booking_operations (
+  tenant_id,id,state,provider,guest_full_name,guest_phone,arrival_date,departure_date,
+  room_type,occupancy,currency,total_amount,deposit_amount,idempotency_key
+) VALUES (
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  '44444444-4444-4444-8444-444444444444',
+  'held','synthetic-pms','Synthetic Guest','+66812345678',
+  DATE '2027-01-10',DATE '2027-01-12','Deluxe Room',2,'THB',10000.00,2000.00,
+  'ci-booking-operation-key-01'
+);
+INSERT INTO booking_events (
+  tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state
+) VALUES (
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  '44444444-4444-4444-8444-444444444444',
+  'system','hold_confirmed','hold_pending','held'
+);
 
 INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'slack', 'ciphertext', '1234567890123456', '123456789012345678901234');
@@ -87,6 +104,13 @@ BEGIN
   IF (SELECT count(*) FROM tasks) <> 1 OR (SELECT count(*) FROM task_events) <> 1 THEN
     RAISE EXCEPTION 'tenant A should see only its own task and task history';
   END IF;
+  IF (SELECT count(*) FROM booking_operations) <> 1 OR (SELECT count(*) FROM booking_events) <> 1 THEN
+    RAISE EXCEPTION 'tenant A should see only its own booking operation and event history';
+  END IF;
+  UPDATE booking_events SET reason_code = 'tampered' WHERE booking_operation_id = '44444444-4444-4444-8444-444444444444';
+  IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly modified append-only booking history'; END IF;
+  DELETE FROM booking_events WHERE booking_operation_id = '44444444-4444-4444-8444-444444444444';
+  IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly deleted append-only booking history'; END IF;
   UPDATE task_events SET note = 'tampered' WHERE task_id = '33333333-3333-4333-8333-333333333333';
   IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly modified append-only task history'; END IF;
   DELETE FROM task_events WHERE task_id = '33333333-3333-4333-8333-333333333333';
@@ -102,6 +126,19 @@ BEGIN
     INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag)
     VALUES ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'slack', 'blocked', '1234567890123456', '123456789012345678901234');
     RAISE EXCEPTION 'cross-tenant integration insert unexpectedly succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    INSERT INTO booking_operations (
+      tenant_id,provider,guest_full_name,guest_phone,arrival_date,departure_date,
+      room_type,occupancy,currency,total_amount,idempotency_key
+    ) VALUES (
+      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','synthetic-pms','Blocked Guest','+66812345678',
+      DATE '2027-02-10',DATE '2027-02-12','Deluxe Room',2,'THB',10000.00,
+      'ci-cross-tenant-booking-key'
+    );
+    RAISE EXCEPTION 'cross-tenant booking operation insert unexpectedly succeeded';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;

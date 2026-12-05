@@ -17,7 +17,7 @@
 <aside class="side">
 <a class="brand" href="index.html"><span class="logo">V</span> VEYRA AI</a>
 <div class="workspace"><small>AUTHENTICATED WORKSPACE</small><strong id="workspaceName">Loading…</strong><small id="workspaceRole">Verifying membership</small></div>
-<div class="navlabel">WORKSPACE</div><nav class="nav"><a class="active" href="#overview">◫ Overview</a><a href="#conversations">☷ Conversations</a><a href="#knowledge">✧ Knowledge base</a><a href="#handoffs">↗ Human handoffs</a><a href="#settings">⚙ Settings</a></nav>
+<div class="navlabel">WORKSPACE</div><nav class="nav"><a class="active" href="#overview">◫ Overview</a><a href="#conversations">☷ Conversations</a><a href="#tasks">▣ Staff tasks</a><a href="#knowledge">✧ Knowledge base</a><a href="#handoffs">↗ Human handoffs</a><a href="#settings">⚙ Settings</a></nav>
 <div class="navlabel">ACCOUNT</div><nav class="nav"><a href="index.html">↖ Back to website</a></nav>
 <div class="bottom">Veyra AI · Prototype environment<br><br>Not approved for real hotel guest data.</div>
 </aside>
@@ -42,6 +42,22 @@
 <div class="card"><div class="metriclabel">Live AI</div><div class="metric" id="aiState">Checking…</div><div class="muted" id="aiDetail">Checking provider and approved knowledge</div></div>
 <div class="card"><div class="metriclabel">Approved knowledge</div><div class="metric" id="knowledgeState">Checking…</div><div class="muted" id="knowledgeDetail">Checking server configuration</div></div>
 <div class="card"><div class="metriclabel">Staff alerts</div><div class="metric" id="handoffState">Checking…</div><div class="muted" id="handoffDetail">Checking webhook configuration</div></div>
+</section>
+<div class="sectionrow" id="tasks"><h2>Staff task queue</h2><span>Workspace-scoped operational requests</span></div>
+<section class="card" aria-labelledby="taskQueueTitle">
+  <p class="muted" id="taskQueueTitle">Create and track internal requests. These tasks do not book rooms, charge guests, or confirm transport automatically.</p>
+  <form id="taskCreateForm" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+    <label>Category
+      <select id="taskCategory" class="btn" style="width:100%;margin-top:5px">
+        <option value="buggy_transport_request">Buggy transport</option><option value="housekeeping_request">Housekeeping</option><option value="maintenance_request">Maintenance</option><option value="restaurant_enquiry">Restaurant enquiry</option><option value="concierge_request">Concierge</option><option value="other_staff_request">Other request</option>
+      </select>
+    </label>
+    <label>Task title<input id="taskTitle" maxlength="160" required placeholder="e.g. Check buggy pickup request" style="width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#080e17;color:white"></label>
+    <label style="grid-column:1/-1">Internal details<textarea id="taskDescription" maxlength="4000" rows="2" placeholder="Add only the details staff need." style="width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#080e17;color:white"></textarea></label>
+    <div class="actions" style="grid-column:1/-1;align-items:center"><button class="btn primary" id="createTaskButton" type="submit">＋ Create staff task</button><span id="taskFeedback" class="muted" role="status" aria-live="polite"></span></div>
+  </form>
+  <div class="actions" style="margin:18px 0 10px"><button class="btn" id="refreshTasks" type="button">Refresh tasks</button><select id="taskStatusFilter" class="btn" aria-label="Filter tasks"><option value="">All statuses</option><option value="pending">Pending</option><option value="needs_attention">Needs attention</option><option value="assigned">Assigned</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></div>
+  <div id="taskList" class="muted" aria-live="polite">Select a workspace to load tasks.</div>
 </section>
 <div class="sectionrow" id="conversations"><h2>Conversations</h2><span>Stored workspace records</span></div><div class="card"><div class="actions"><button class="btn primary" id="newConversation">＋ New conversation</button></div><div id="conversationList" class="muted" style="margin-top:14px">Select a workspace to load conversations.</div><div id="conversationDetail" style="margin-top:18px"></div></div>
 <div class="contentgrid">
@@ -97,7 +113,47 @@ document.getElementById("saveRetention").addEventListener("click",async()=>{
   }catch(error){feedback.textContent=String(error.message||"Could not save privacy setting");}
   finally{button.disabled=false;}
 });
-async function loadWorkspaceData(){await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains()]);}
+async function loadWorkspaceData(){await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadTasks(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains()]);}
+async function loadTasks(){
+  const list=document.getElementById("taskList");list.textContent="Loading staff tasks…";
+  const filter=document.getElementById("taskStatusFilter").value,query=filter?"?status="+encodeURIComponent(filter):"";
+  const response=await fetch("/api/tasks"+query,{headers:apiHeaders(),cache:"no-store"}),data=await response.json().catch(()=>({}));
+  if(!response.ok){list.textContent=data.error||"Could not load tasks.";return;}
+  list.replaceChildren();if(!data.tasks?.length){list.textContent="No tasks match this workspace and filter.";return;}
+  const labels={pending:"Pending",assigned:"Assigned",in_progress:"In progress",completed:"Completed",cancelled:"Cancelled",needs_attention:"Needs attention"};
+  for(const task of data.tasks){
+    const item=document.createElement("div");item.className="alert";item.style.alignItems="flex-start";
+    const detail=document.createElement("div");detail.style.flex="1";detail.style.minWidth="0";
+    const heading=document.createElement("h3");heading.textContent=task.title;
+    const meta=document.createElement("p");meta.textContent=task.category.replaceAll("_"," ")+" · "+(labels[task.status]||task.status)+" · Version "+task.version;
+    const description=document.createElement("p");description.textContent=task.description||"No additional details.";
+    const tag=document.createElement("span");tag.className="tag "+(["completed","cancelled"].includes(task.status)?"green":task.status==="needs_attention"?"warn":"");tag.textContent=labels[task.status]||task.status;
+    detail.append(heading,meta,description,tag);item.append(detail);
+    if(!["completed","cancelled"].includes(task.status)){
+      const actions=document.createElement("div");actions.style.display="flex";actions.style.gap="6px";actions.style.flexWrap="wrap";
+      const choices=task.status==="pending"?[["needs_attention","Needs attention"],["cancelled","Cancel"]]:task.status==="assigned"?[["in_progress","Start"],["cancelled","Cancel"]]:task.status==="in_progress"?[["completed","Complete"],["needs_attention","Needs attention"]]:[["assigned","Return to assigned"],["cancelled","Cancel"]];
+      for(const [next,label] of choices){
+        const button=document.createElement("button");button.type="button";button.className="btn";button.textContent=label;
+        button.addEventListener("click",async()=>{button.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:next})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Task update failed.";button.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task updated.";await loadTasks();});
+        actions.append(button);
+      }
+      item.append(actions);
+    }
+    list.append(item);
+  }
+}
+document.getElementById("taskCreateForm").addEventListener("submit",async event=>{
+  event.preventDefault();const button=document.getElementById("createTaskButton"),feedback=document.getElementById("taskFeedback");
+  button.disabled=true;feedback.textContent="Creating task…";
+  try{
+    const response=await fetch("/api/tasks",{method:"POST",headers:{...apiHeaders(),"Idempotency-Key":crypto.randomUUID()+crypto.randomUUID().slice(0,8)},body:JSON.stringify({category:document.getElementById("taskCategory").value,title:document.getElementById("taskTitle").value,description:document.getElementById("taskDescription").value})});
+    const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Could not create task.");
+    event.target.reset();feedback.textContent="Task created.";await loadTasks();
+  }catch(error){feedback.textContent=String(error.message||"Task creation failed.");}
+  finally{button.disabled=false;}
+});
+document.getElementById("refreshTasks").addEventListener("click",loadTasks);
+document.getElementById("taskStatusFilter").addEventListener("change",loadTasks);
 async function loadWidgetDomains(){
   const field=document.getElementById("widgetDomains"),status=document.getElementById("widgetDomainStatus"),button=document.getElementById("saveWidgetDomains");
   const response=await fetch("/api/widget/domains",{headers:apiHeaders(),cache:"no-store"});

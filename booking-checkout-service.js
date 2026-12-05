@@ -1,6 +1,7 @@
 "use strict";
 
 const { createHostedCheckout } = require("./payment-provider-adapter");
+const { matchesGuestBookingAccessToken } = require("./guest-booking-access");
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{12,100}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -15,7 +16,7 @@ class BookingCheckoutError extends Error {
 }
 
 async function createBookingCheckout({
-  db, organizationId, bookingIntentId, idempotencyKey, paymentAdapters,
+  db, organizationId, bookingIntentId, idempotencyKey, paymentAdapters, guestAccessToken,
 }) {
   if (!db || typeof db.connect !== "function" ||
       typeof organizationId !== "string" || !UUID.test(organizationId) ||
@@ -33,13 +34,16 @@ async function createBookingCheckout({
     ]);
 
     const bookingResult = await client.query(
-      "SELECT id,provider,state,total_amount_minor,deposit_amount_minor,currency FROM booking_intents WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      "SELECT id,provider,state,total_amount_minor,deposit_amount_minor,currency,guest_access_token_sha256 FROM booking_intents WHERE id=$1 AND organization_id=$2 FOR UPDATE",
       [bookingIntentId, organizationId],
     );
     if (!bookingResult.rowCount) {
       throw new BookingCheckoutError("BOOKING_NOT_FOUND", "Booking request not found.", 404);
     }
     const booking = bookingResult.rows[0];
+    if (!matchesGuestBookingAccessToken(guestAccessToken, booking.guest_access_token_sha256)) {
+      throw new BookingCheckoutError("GUEST_BOOKING_ACCESS_DENIED", "The booking access details are invalid or expired.", 403);
+    }
 
     const prior = await client.query(
       "SELECT provider_checkout_id,merchant_account_id,hosted_checkout_url,expected_amount_minor,currency,status FROM payment_checkout_attempts WHERE organization_id=$1 AND booking_intent_id=$2 AND idempotency_key=$3",

@@ -6,6 +6,8 @@ function createPublicBookingCheckoutHandler({ db, createCheckout, CheckoutError 
   }
   return async function publicBookingCheckoutHandler(req, res, next) {
     try {
+      res.setHeader?.("Cache-Control", "no-store");
+      res.setHeader?.("Pragma", "no-cache");
       if (!db) return res.status(503).json({ error: "Hotel checkout is unavailable." });
       if (process.env.GUEST_DATA_STORAGE_ENABLED !== "true") {
         return res.status(503).json({ error: "Guest checkout is unavailable until the hotel's privacy and data-retention approval is in place." });

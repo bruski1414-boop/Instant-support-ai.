@@ -27,7 +27,7 @@ function harness({ booking = {}, prior = null, connection = null, adapter = null
   }, release() {} };
   const db = { connect: async () => client };
   const paymentAdapter = adapter || {
-    providerKey: "paydemo", allowedCheckoutHosts: ["checkout.example"],
+    providerKey: "paydemo", supportsIdempotency: true, allowedCheckoutHosts: ["checkout.example"],
     async createCheckout(request) {
       assert.equal(request.amountMinor, 5001);
       assert.equal(request.accountContext.merchantAccountId, "acct-1");
@@ -63,7 +63,7 @@ test("checkout fails closed without an active matching hotel payment connection"
 
 test("checkout rejects a provider response for another merchant account", async () => {
   const h = harness({ adapter: {
-    providerKey: "paydemo", allowedCheckoutHosts: ["checkout.example"],
+    providerKey: "paydemo", supportsIdempotency: true, allowedCheckoutHosts: ["checkout.example"],
     async createCheckout() { return { checkoutId: "checkout-1", merchantAccountId: "acct-other",
       checkoutUrl: "https://checkout.example/session/1", amountMinor: 5001, currency: "THB", status: "pending" }; },
     async verifyWebhook() {},
@@ -76,7 +76,7 @@ test("idempotent retry returns the existing checkout without calling provider", 
   const h = harness({ prior: { provider_checkout_id: "old-checkout", merchant_account_id: "acct-1",
     hosted_checkout_url: "https://checkout.example/session/old", expected_amount_minor: "5001",
     currency: "THB", status: "pending" }, adapter: {
-      providerKey: "paydemo", allowedCheckoutHosts: ["checkout.example"],
+      providerKey: "paydemo", supportsIdempotency: true, allowedCheckoutHosts: ["checkout.example"],
       async createCheckout() { providerCalls++; throw new Error("must not call"); },
       async verifyWebhook() {},
     } });

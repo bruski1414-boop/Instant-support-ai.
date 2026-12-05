@@ -23,6 +23,7 @@ function createPublicBookingCheckoutHandler({ db, createCheckout, CheckoutError 
         organizationId: org.rows[0].id,
         bookingIntentId: req.params.bookingIntentId,
         idempotencyKey: req.body?.idempotencyKey,
+        guestAccessToken: req.body?.guestAccessToken,
       });
       return res.status(result.duplicate ? 200 : 201).json({
         checkoutId: result.checkoutId,

@@ -144,3 +144,8 @@ The route is ready to call the checkout service when an approved provider connec
 ## Guest authorization for checkout
 
 Public booking creation issues a cryptographically random guest access token and stores only its SHA-256 hash on the tenant-scoped booking intent. The raw token is returned to the guest at booking-intent creation and is required in the public checkout request body. Checkout compares the supplied token to the stored hash using a constant-time comparison before returning an existing checkout or creating a new one. Staff checkout remains available only through the authenticated staff route. Repeating the same public booking request rotates the guest token, so the latest successful response is the valid credential; clients should keep it securely and must not place it in a URL or analytics.
+
+
+## PMS reservation boundary validation
+
+Before any production PMS create call, Veyra revalidates persisted check-in/check-out dates as real ISO calendar dates with a positive stay of at most 366 nights. External PMS reservation references are restricted to a bounded safe identifier character set before being persisted or returned. Invalid persisted data is failed closed and escalated for staff review rather than sent to the provider.

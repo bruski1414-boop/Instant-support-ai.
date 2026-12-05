@@ -64,6 +64,12 @@ async function persistBookingIntent({ db, organizationId, actorUserId = null, pr
       if (row.request_sha256 !== requestHash || row.provider !== provider) {
         throw new PmsIntegrationError("IDEMPOTENCY_KEY_REUSED", "This request key was already used for different booking details.", 409);
       }
+      if (guestAccessTokenHash) {
+        await client.query(
+          "UPDATE booking_intents SET guest_access_token_sha256=$1,updated_at=now() WHERE id=$2 AND organization_id=$3",
+          [guestAccessTokenHash, row.id, organizationId],
+        );
+      }
       await client.query("COMMIT");
       return { ...safeResult(row, true), ...(guestAccessToken ? { guestAccessToken } : {}) };
     }

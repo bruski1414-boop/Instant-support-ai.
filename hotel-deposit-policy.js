@@ -55,4 +55,29 @@ function calculateDeposit({ policy, totalAmount, currency }) {
   };
 }
 
-module.exports = { amountToMinorUnits, minorUnitsToAmount, calculateDeposit };
+
+function validateDepositPolicyInput(body = {}) {
+  const depositType = body.depositType;
+  const currency = typeof body.currency === "string" ? body.currency : "";
+  const enabled = body.enabled;
+  const percentage = body.percentage ?? null;
+  const fixedAmount = body.fixedAmount ?? null;
+  const minimum = body.minDepositAmount ?? "0.01";
+  const maximum = body.maxDepositAmount ?? null;
+  const validAmount = (value) => typeof value === "string" && DECIMAL_AMOUNT.test(value);
+  const validPercent = (value) =>
+    (typeof value === "number" || (typeof value === "string" && /^(?:[0-9]{1,3})(?:\\.[0-9]{1,2})?$/.test(value))) &&
+    Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) <= 100;
+  const valid = ["percentage", "fixed"].includes(depositType) &&
+    CURRENCY_CODE.test(currency) && typeof enabled === "boolean" &&
+    validAmount(minimum) && Number(minimum) > 0 &&
+    (maximum === null || (validAmount(maximum) && Number(maximum) > 0)) &&
+    (maximum === null || Number(maximum) >= Number(minimum)) &&
+    (depositType === "percentage"
+      ? validPercent(percentage) && fixedAmount === null
+      : validAmount(fixedAmount) && Number(fixedAmount) > 0 && percentage === null);
+  if (!valid) return null;
+  return { depositType, currency, enabled, percentage, fixedAmount, minimum, maximum };
+}
+
+module.exports = { amountToMinorUnits, minorUnitsToAmount, calculateDeposit, validateDepositPolicyInput };

@@ -29,9 +29,11 @@ function createPublicBookingIntentHandler({ db, pmsRegistry, pmsCredentialVault,
         organizationId: org.rows[0].id,
         provider: req.params.provider,
         input: req.body || {},
+        publicGuestAccess: true,
       });
       return res.status(result.duplicate ? 200 : 201).json({
         bookingIntentId: result.id,
+        guestAccessToken: result.guestAccessToken,
         state: result.state,
         currency: result.currency,
         totalAmountMinor: result.totalAmountMinor,

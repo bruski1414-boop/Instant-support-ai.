@@ -11,6 +11,7 @@ const path = require("node:path");
 const { Pool } = require("pg");
 const { createAuthRouter } = require("./auth");
 const { encryptionKeyFromEnv, encryptSecret, decryptSecret } = require("./integration-secrets");
+const { validateDepositPolicyInput } = require("./hotel-deposit-policy");
 
 function shouldEscalate(text) {
   const value = String(text || "");
@@ -358,25 +359,9 @@ function createApp(options = {}) {
 
   app.put("/api/deposit-policy", requireAuth, async (req, res) => {
     const tenantId = selectedTenant(req, res); if (!tenantId) return;
-    const body = req.body || {};
-    const depositType = body.depositType;
-    const currency = typeof body.currency === "string" ? body.currency : "";
-    const enabled = body.enabled;
-    const percentage = body.percentage ?? null;
-    const fixedAmount = body.fixedAmount ?? null;
-    const minimum = body.minDepositAmount ?? "0.01";
-    const maximum = body.maxDepositAmount ?? null;
-    const amountPattern = /^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/;
-    const validAmount = (value) => typeof value === "string" && amountPattern.test(value);
-    const validPercent = (value) => (typeof value === "number" || (typeof value === "string" && /^(?:[0-9]{1,3})(?:\\.[0-9]{1,2})?$/.test(value))) && Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) <= 100;
-    const shapeValid = ["percentage", "fixed"].includes(depositType) &&
-      /^[A-Z]{3}$/.test(currency) && typeof enabled === "boolean" &&
-      validAmount(minimum) && Number(minimum) > 0 && (maximum === null || (validAmount(maximum) && Number(maximum) > 0)) &&
-      (maximum === null || Number(maximum) >= Number(minimum)) &&
-      (depositType === "percentage"
-        ? validPercent(percentage) && fixedAmount === null
-        : validAmount(fixedAmount) && Number(fixedAmount) > 0 && percentage === null);
-    if (!shapeValid) return res.status(400).json({ error: "Provide a valid deposit type, currency, enabled flag, and matching deposit amount settings." });
+    const policyInput = validateDepositPolicyInput(req.body || {});
+    if (!policyInput) return res.status(400).json({ error: "Provide a valid deposit type, currency, enabled flag, and matching deposit amount settings." });
+    const { depositType, currency, enabled, percentage, fixedAmount, minimum, maximum } = policyInput;
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner", "admin"].includes(role)) return { forbiddenRole: true };

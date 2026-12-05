@@ -22,11 +22,12 @@ function assertAdapter(adapter) {
       !PROVIDER_KEY.test(adapter.providerKey || "") ||
       typeof adapter.createCheckout !== "function" ||
       typeof adapter.verifyWebhook !== "function" ||
+      adapter.supportsIdempotency !== true ||
       !Array.isArray(adapter.allowedCheckoutHosts) ||
       adapter.allowedCheckoutHosts.length === 0 ||
       adapter.allowedCheckoutHosts.some(host => typeof host !== "string" ||
         !/^[a-z0-9.-]+$/.test(host) || host.startsWith(".") || host.endsWith("."))) {
-    fail("INVALID_PAYMENT_ADAPTER", "A registered payment adapter with checkout and webhook verification methods is required.", 500);
+    fail("INVALID_PAYMENT_ADAPTER", "A registered payment adapter with webhook verification and provider-backed checkout idempotency is required.", 500);
   }
 }
 

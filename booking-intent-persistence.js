@@ -43,7 +43,7 @@ async function persistBookingIntent({ db, organizationId, actorUserId = null, pr
   });
   const details = {
     checkIn: booking.checkIn, checkOut: booking.checkOut, guest: booking.guest,
-    roomTypeId: booking.roomTypeId, guestCount: booking.guestCount,
+    roomTypeId: booking.roomTypeId, guestCount: booking.guestCount, roomCount: booking.roomCount,
     currency: booking.currency, totalAmountMinor: booking.totalAmountMinor,
     depositAmountMinor: booking.depositAmountMinor, balanceAmountMinor: booking.balanceAmountMinor,
   };

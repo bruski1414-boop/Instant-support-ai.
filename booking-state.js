@@ -22,7 +22,7 @@ const TRANSITIONS = Object.freeze({
   availability_checked: ["hold_pending", "unavailable", "staff_review"],
   hold_pending: ["held", "hold_expired", "staff_review", "cancelled"],
   held: ["payment_pending", "hold_expired", "staff_review", "cancelled"],
-  payment_pending: ["payment_verified", "payment_failed", "payment_expired", "reconciliation_required", "staff_review", "cancelled"],
+  payment_pending: ["payment_verified", "payment_failed", "payment_expired", "reconciliation_required", "staff_review"],
   payment_verified: ["reservation_confirm_pending", "reconciliation_required", "staff_review"],
   reservation_confirm_pending: ["confirmed", "confirmation_unknown", "reconciliation_required", "staff_review"],
   confirmation_unknown: ["confirmed", "reconciliation_required", "staff_review"],

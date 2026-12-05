@@ -24,7 +24,7 @@ async function provisionPaymentWebhookConnection({
       typeof organizationId !== "string" || !organizationId ||
       !PROVIDER_KEY.test(provider || "") || !SAFE_ACCOUNT.test(merchantAccountId || "") ||
       typeof webhookSecret !== "string" || webhookSecret.length < 16 || webhookSecret.length > 4096 ||
-      !paymentAdapters?.get?.(provider) ||
+      paymentAdapters?.get?.(provider)?.providerKey !== provider ||
       typeof credentialVault?.encrypt !== "function") {
     throw new Error("An approved provider adapter and complete tenant payment configuration are required.");
   }
@@ -79,7 +79,7 @@ function createPaymentWebhookHandler({
       // Do not reveal whether an endpoint token was ever provisioned.
       if (!connection) return res.status(404).json({ error: "Webhook endpoint unavailable." });
       const adapter = paymentAdapters?.get?.(connection.provider);
-      if (!adapter) return res.status(503).json({ error: "Payment provider is not enabled." });
+      if (!adapter || adapter.providerKey !== connection.provider) return res.status(503).json({ error: "Payment provider is not enabled." });
       const event = await verifyWebhook({
         adapter, headers: req.headers, rawBody: req.rawBody,
         secret: connection.webhookSecret,

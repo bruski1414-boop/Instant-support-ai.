@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const { persistBookingIntent } = require("../booking-intent-persistence");
+const { hashGuestBookingAccessToken } = require("../guest-booking-access");
 const now = new Date();
 const input = {
   checkIn: "2027-01-10", checkOut: "2027-01-13",
@@ -89,4 +90,30 @@ test("rejects stale availability and missing guest confirmation before database 
     error => error.code === "GUEST_CONFIRMATION_REQUIRED",
   );
   assert.equal(fake.calls.length, 0);
+});
+
+test("public booking stores only a hash of its guest access token", async () => {
+  const fake = makeDb();
+  const result = await persistBookingIntent({ db: fake.db, organizationId: "hotel-a",
+    provider: "sandbox", idempotencyKey: input.idempotencyKey, input, verifiedQuote: quote,
+    publicGuestAccess: true, now });
+  assert.match(result.guestAccessToken, /^[A-Za-z0-9_-]{43}$/);
+  const insert = fake.calls.find(x => x.sql.startsWith("INSERT INTO booking_intents"));
+  assert.equal(insert.params[9], hashGuestBookingAccessToken(result.guestAccessToken));
+  assert.notEqual(insert.params[9], result.guestAccessToken);
+});
+
+test("public idempotent retry rotates the guest access token hash", async () => {
+  const fake = makeDb({
+    id: "intent-existing", provider: "sandbox", request_sha256: hashDetails(),
+    state: "awaiting_payment", currency: "EUR", total_amount_minor: "120000",
+    deposit_amount_minor: "60000", balance_amount_minor: "60000", created_at: now.toISOString(),
+  });
+  const result = await persistBookingIntent({ db: fake.db, organizationId: "hotel-a",
+    provider: "sandbox", idempotencyKey: input.idempotencyKey, input, verifiedQuote: quote,
+    publicGuestAccess: true, now });
+  const rotation = fake.calls.find(x => x.sql.startsWith("UPDATE booking_intents SET guest_access_token_sha256"));
+  assert.ok(rotation);
+  assert.equal(rotation.params[0], hashGuestBookingAccessToken(result.guestAccessToken));
+  assert.equal(result.duplicate, true);
 });

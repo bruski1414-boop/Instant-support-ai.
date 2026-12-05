@@ -13,13 +13,15 @@ INSERT INTO organizations (id, name) VALUES
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Hotel B');
 
 INSERT INTO users (id, email, password_hash) VALUES
-  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'owner@example.test', repeat('x', 60));
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'owner@example.test', repeat('x', 60)),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'staff@example.test', repeat('s', 60));
 
 INSERT INTO auth_credentials (user_id, email, password_hash) VALUES
   ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'owner@example.test', repeat('x', 60));
 
 INSERT INTO memberships (tenant_id, user_id, role) VALUES
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'owner');
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'owner'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'staff');
 
 INSERT INTO conversations (tenant_id, id) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '11111111-1111-4111-8111-111111111111'),
@@ -129,6 +131,14 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
+  PERFORM set_config('app.user_id', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', true);
+  UPDATE hotel_deposit_policies SET percentage = 75.00
+    WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  IF FOUND THEN
+    RAISE EXCEPTION 'ordinary staff unexpectedly changed hotel deposit policy';
+  END IF;
+  PERFORM set_config('app.user_id', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
+
   BEGIN
     INSERT INTO booking_operations (
       tenant_id,provider,guest_full_name,guest_phone,arrival_date,departure_date,

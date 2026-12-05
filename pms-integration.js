@@ -58,7 +58,21 @@ function normalizeBookingRequest(input = {}) {
       !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey)) {
     throw new PmsIntegrationError("INVALID_BOOKING_REQUEST", "Room type, guest count and idempotency key are required.");
   }
-  return { ...dates, roomTypeId, guestCount, idempotencyKey };
+  const request = { ...dates, roomTypeId, guestCount, idempotencyKey };
+  if (input.guest !== undefined) {
+    const guest = input.guest;
+    const name = guest && typeof guest.name === "string" ? guest.name.trim().replace(/\\s+/g, " ") : "";
+    const phone = guest && typeof guest.phone === "string" ? guest.phone.trim() : "";
+    const email = guest && typeof guest.email === "string" ? guest.email.trim().toLowerCase() : "";
+    if (!guest || typeof guest !== "object" || Array.isArray(guest) ||
+        name.length < 2 || name.length > 120 || /[<>\\u0000-\\u001f]/.test(name) ||
+        !/^\\+[1-9]\\d{7,14}$/.test(phone) ||
+        (email && (email.length > 254 || !/^[-.+\\w]+@[-.\\w]+\\.[A-Za-z]{2,}$/.test(email)))) {
+      throw new PmsIntegrationError("INVALID_GUEST_DETAILS", "A valid guest name and international phone number are required.");
+    }
+    request.guest = { name, phone, email: email || null };
+  }
+  return request;
 }
 
 function normalizeBooking(value) {

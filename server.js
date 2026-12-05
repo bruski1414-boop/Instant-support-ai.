@@ -338,6 +338,64 @@ function createApp(options = {}) {
     } catch (error) { return workspaceFailure(res, error, "Veyra workspace list failed:"); }
   });
 
+  // Hotel deposit policy: readable by workspace staff, editable only by owners/admins.
+  app.get("/api/deposit-policy", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin", "staff"].includes(role)) return { forbiddenRole: true };
+        const result = await client.query(
+          "SELECT deposit_type, percentage, fixed_amount, currency, min_deposit_amount, max_deposit_amount, enabled, version, effective_from, updated_at FROM hotel_deposit_policies WHERE tenant_id = $1",
+          [tenantId],
+        );
+        return { policy: result.rows[0] || null };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view deposit settings." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra deposit policy read failed:"); }
+  });
+
+  app.put("/api/deposit-policy", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const body = req.body || {};
+    const depositType = body.depositType;
+    const currency = typeof body.currency === "string" ? body.currency : "";
+    const enabled = body.enabled;
+    const percentage = body.percentage ?? null;
+    const fixedAmount = body.fixedAmount ?? null;
+    const minimum = body.minDepositAmount ?? "0.01";
+    const maximum = body.maxDepositAmount ?? null;
+    const amountPattern = /^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/;
+    const validAmount = (value) => typeof value === "string" && amountPattern.test(value);
+    const validPercent = (value) => (typeof value === "number" || (typeof value === "string" && /^(?:[0-9]{1,3})(?:\\.[0-9]{1,2})?$/.test(value))) && Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) <= 100;
+    const shapeValid = ["percentage", "fixed"].includes(depositType) &&
+      /^[A-Z]{3}$/.test(currency) && typeof enabled === "boolean" &&
+      validAmount(minimum) && (maximum === null || validAmount(maximum)) &&
+      (maximum === null || Number(maximum) >= Number(minimum)) &&
+      (depositType === "percentage"
+        ? validPercent(percentage) && fixedAmount === null
+        : validAmount(fixedAmount) && Number(fixedAmount) > 0 && percentage === null);
+    if (!shapeValid) return res.status(400).json({ error: "Provide a valid deposit type, currency, enabled flag, and matching deposit amount settings." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin"].includes(role)) return { forbiddenRole: true };
+        const saved = await client.query(
+          "INSERT INTO hotel_deposit_policies (tenant_id, deposit_type, percentage, fixed_amount, currency, min_deposit_amount, max_deposit_amount, enabled, version, created_by_user_id, updated_by_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$9) ON CONFLICT (tenant_id) DO UPDATE SET deposit_type = EXCLUDED.deposit_type, percentage = EXCLUDED.percentage, fixed_amount = EXCLUDED.fixed_amount, currency = EXCLUDED.currency, min_deposit_amount = EXCLUDED.min_deposit_amount, max_deposit_amount = EXCLUDED.max_deposit_amount, enabled = EXCLUDED.enabled, version = hotel_deposit_policies.version + 1, effective_from = now(), updated_by_user_id = EXCLUDED.updated_by_user_id, updated_at = now() RETURNING deposit_type, percentage, fixed_amount, currency, min_deposit_amount, max_deposit_amount, enabled, version, effective_from, updated_at",
+          [tenantId, depositType, percentage, fixedAmount, currency, minimum, maximum, enabled, req.auth.user.id],
+        );
+        await client.query(
+          "INSERT INTO audit_events (tenant_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'deposit_policy.updated','hotel_deposit_policy',$1,$3::jsonb)",
+          [tenantId, req.auth.user.id, JSON.stringify({ version: saved.rows[0].version, enabled, depositType, currency })],
+        );
+        return { policy: saved.rows[0] };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Only workspace owners and admins can change deposit settings." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra deposit policy update failed:"); }
+  });
+
   // Veyra Operations: authenticated, tenant-scoped internal work queue.
   app.get("/api/tasks", requireAuth, async (req, res) => {
     const tenantId = selectedTenant(req, res); if (!tenantId) return;

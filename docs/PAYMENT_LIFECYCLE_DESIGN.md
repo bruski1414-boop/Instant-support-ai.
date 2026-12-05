@@ -123,3 +123,12 @@ The repository now includes `booking-checkout-service.js` and an authenticated s
 Checkout attempts now have a tenant/booking-scoped idempotency key. Retries return the existing checkout instead of asking the provider to create another session. The booking's PMS provider and payment provider are treated as separate integration identities.
 
 The endpoint remains dormant by default: the server registers no payment adapter, and no active hotel payment connection is configured through a setup UI. The provider call is a service-level integration boundary, not evidence of a live payment integration. Provider-specific credentials, signature verification, guest-facing checkout, and end-to-end tests remain release blockers.
+
+
+## Public guest booking-intent endpoint
+
+The server now exposes `POST /api/public/:slug/bookings/:provider/intents` through a small handler module. It resolves the tenant from the hotel's public slug rather than accepting an organization ID from the guest, rejects suspended or unknown hotels, and stays disabled unless the platform's guest-data storage approval flag is enabled. It uses the same live-PMS availability and server-quoted booking-intent service as the staff workflow, so client-supplied price/currency fields are not authoritative and the guest must explicitly confirm the booking details.
+
+The route is rate-limited separately, and its CORS policy only permits the exact HTTPS website origin configured by that hotel. Its response contains a booking reference and a 50% deposit summary, but no guest name, phone, email, PMS credentials, or other guest details. Synthetic endpoint tests cover tenant resolution, privacy gating, suspended tenants, safe response fields, and error handling.
+
+This endpoint creates a booking intent only. It does not create a checkout link or confirm a reservation. In the current server configuration, only the sandbox PMS adapter is registered, so the live-PMS requirement intentionally prevents real guest bookings until an approved production adapter and hotel connection are available.

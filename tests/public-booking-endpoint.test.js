@@ -73,7 +73,7 @@ test("public booking hides missing and suspended hotel workspaces", async () => 
     createIntent: async () => { throw new Error("must not run"); },
   });
   const res = response();
-  await handler({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: {} }, res, error => { throw error; });
+  await handler({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: { privacyAccepted: true } }, res, error => { throw error; });
   assert.equal(res.statusCode, 404);
   if (previous === undefined) delete process.env.GUEST_DATA_STORAGE_ENABLED;
   else process.env.GUEST_DATA_STORAGE_ENABLED = previous;
@@ -86,14 +86,14 @@ test("public booking returns safe integration errors and forwards unexpected err
     ...deps, createIntent: async () => { throw new IntegrationError("ROOM_NOT_AVAILABLE", "Room unavailable.", 409); },
   });
   const res = response();
-  await known({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: {} }, res, error => { throw error; });
+  await known({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: { privacyAccepted: true } }, res, error => { throw error; });
   assert.equal(res.statusCode, 409);
   assert.deepEqual(res.body, { code: "ROOM_NOT_AVAILABLE", error: "Room unavailable." });
 
   const unexpected = new Error("database details");
   const unknown = createPublicBookingIntentHandler({ ...deps, createIntent: async () => { throw unexpected; } });
   let forwarded;
-  await unknown({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: {} }, response(), error => { forwarded = error; });
+  await unknown({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: { privacyAccepted: true } }, response(), error => { forwarded = error; });
   assert.equal(forwarded, unexpected);
   if (previous === undefined) delete process.env.GUEST_DATA_STORAGE_ENABLED;
   else process.env.GUEST_DATA_STORAGE_ENABLED = previous;
@@ -108,7 +108,7 @@ test("public booking rejects malformed slugs without querying tenant data", asyn
   const previous = process.env.GUEST_DATA_STORAGE_ENABLED;
   process.env.GUEST_DATA_STORAGE_ENABLED = "true";
   const res = response();
-  await handler({ params: { slug: "../other", provider: "pmsdemo" }, body: {} }, res, error => { throw error; });
+  await handler({ params: { slug: "../other", provider: "pmsdemo" }, body: { privacyAccepted: true } }, res, error => { throw error; });
   assert.equal(res.statusCode, 404);
   assert.equal(queried, false);
   if (previous === undefined) delete process.env.GUEST_DATA_STORAGE_ENABLED;

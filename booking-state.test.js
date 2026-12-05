@@ -1,0 +1,85 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { STATES, TRANSITIONS, transitionBooking } = require("./booking-state");
+
+test("booking state graph contains only known states and transitions", () => {
+  assert.equal(new Set(STATES).size, STATES.length);
+  for (const [from, targets] of Object.entries(TRANSITIONS)) {
+    assert.ok(STATES.includes(from));
+    for (const target of targets) assert.ok(STATES.includes(target));
+  }
+  assert.equal(Object.keys(TRANSITIONS).length, STATES.length);
+});
+
+test("a hold can only be marked held with a provider reference and future expiry", () => {
+  const current = { state: "hold_pending", version: 2 };
+  assert.equal(transitionBooking(current, "held").code, "valid_provider_hold_required");
+  assert.equal(transitionBooking(current, "held", {
+    providerHoldRef: "hold-123",
+    holdExpiresAt: "2000-01-01T00:00:00.000Z",
+  }).code, "valid_provider_hold_required");
+  const result = transitionBooking(current, "held", {
+    providerHoldRef: "hold-123",
+    holdExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.version, 3);
+});
+
+test("payment cannot start without a live provider hold and positive deposit", () => {
+  assert.equal(transitionBooking({ state: "held", providerHoldRef: null, depositAmount: 20 }, "payment_pending").code,
+    "active_provider_hold_required");
+  assert.equal(transitionBooking({ state: "held", providerHoldRef: "hold-1", depositAmount: 0 }, "payment_pending").code,
+    "valid_deposit_amount_required");
+  assert.equal(transitionBooking({ state: "held", providerHoldRef: "hold-1", depositAmount: 20 }, "payment_pending").ok, true);
+});
+
+test("payment verification requires trusted verification evidence and a payment reference", () => {
+  const current = { state: "payment_pending", version: 4 };
+  assert.equal(transitionBooking(current, "payment_verified", { paymentReference: "pay-1" }).code,
+    "verified_payment_evidence_required");
+  assert.equal(transitionBooking(current, "payment_verified", {
+    paymentVerified: true,
+    paymentReference: "pay-1",
+  }).ok, true);
+});
+
+test("PMS confirmation cannot begin before the deposit is verified", () => {
+  assert.equal(transitionBooking({ state: "payment_pending" }, "reservation_confirm_pending").code,
+    "transition_not_allowed");
+  assert.equal(transitionBooking({ state: "payment_verified" }, "reservation_confirm_pending").ok, true);
+});
+
+test("guest confirmation requires verified PMS reservation and persisted guest details", () => {
+  const current = { state: "reservation_confirm_pending", version: 7 };
+  assert.equal(transitionBooking(current, "confirmed", {
+    providerReservationRef: "res-123",
+    providerStatus: "confirmed",
+    guestDetailsPersisted: false,
+  }).code, "verified_pms_confirmation_required");
+  assert.equal(transitionBooking(current, "confirmed", {
+    providerReservationRef: "res-123",
+    providerStatus: "pending",
+    guestDetailsPersisted: true,
+  }).code, "verified_pms_confirmation_required");
+  assert.equal(transitionBooking(current, "confirmed", {
+    providerReservationRef: "res-123",
+    providerStatus: "confirmed",
+    guestDetailsPersisted: true,
+  }).ok, true);
+});
+
+test("unknown outcomes and reconciliation require an explicit reason", () => {
+  assert.equal(transitionBooking({ state: "reservation_confirm_pending" }, "confirmation_unknown").code,
+    "unknown_confirmation_reason_required");
+  assert.equal(transitionBooking({ state: "payment_pending" }, "reconciliation_required").code,
+    "reconciliation_reason_required");
+});
+
+test("terminal booking states cannot be reopened by an ordinary transition", () => {
+  for (const state of ["confirmed", "cancelled", "unavailable", "hold_expired", "payment_failed", "payment_expired"]) {
+    assert.equal(transitionBooking({ state }, "staff_review").code, "transition_not_allowed");
+  }
+});

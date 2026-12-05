@@ -1,5 +1,5 @@
 const CURRENCY_CODE = /^[A-Z]{3}$/;
-const DECIMAL_AMOUNT = /^(?:0|[1-9][0-9]{0,9})(?:\\.([0-9]{1,2}))?$/;
+const DECIMAL_AMOUNT = /^(?:0|[1-9][0-9]{0,9})(?:\.([0-9]{1,2}))?$/;
 
 function amountToMinorUnits(value, fieldName) {
   const raw = typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : String(value ?? "");

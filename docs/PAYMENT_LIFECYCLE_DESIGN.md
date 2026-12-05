@@ -132,3 +132,10 @@ The server now exposes `POST /api/public/:slug/bookings/:provider/intents` throu
 The route is rate-limited separately, and its CORS policy only permits the exact HTTPS website origin configured by that hotel. Its response contains a booking reference and a 50% deposit summary, but no guest name, phone, email, PMS credentials, or other guest details. Synthetic endpoint tests cover tenant resolution, privacy gating, suspended tenants, safe response fields, and error handling.
 
 This endpoint creates a booking intent only. It does not create a checkout link or confirm a reservation. In the current server configuration, only the sandbox PMS adapter is registered, so the live-PMS requirement intentionally prevents real guest bookings until an approved production adapter and hotel connection are available.
+
+
+## Public guest hosted-checkout endpoint
+
+The public guest path now also exposes `POST /api/public/:slug/bookings/:bookingIntentId/checkout`. The endpoint derives the organization from the hotel slug and delegates to the same tenant-scoped checkout service used by staff. The guest cannot choose the organization, payment amount, currency, merchant account, or provider checkout URL. The response contains only the checkout session reference, hosted URL, expected amount/currency and pending status. It is subject to the same guest-data approval gate, hotel website-origin CORS rule, and public booking rate limit.
+
+The route is ready to call the checkout service when an approved provider connection and provider adapter exist. Since no provider adapter is registered in the current server configuration, it currently fails closed with a generic provider-unavailable response rather than producing a payment link. No guest checkout has been tested against a real provider.

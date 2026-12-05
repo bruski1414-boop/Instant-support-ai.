@@ -10,6 +10,7 @@ const {
 
 const adapter = {
   providerKey: "paydemo",
+  supportsIdempotency: true,
   allowedCheckoutHosts: ["checkout.example.test"],
   async createCheckout(request) {
     return {

@@ -98,9 +98,28 @@ function normalizeVerifiedEvent(event) {
   // Require an explicit ISO-8601 timestamp with a timezone. Date() alone accepts
   // ambiguous inputs (including date-only strings and numeric values) that a
   // provider adapter could accidentally normalize into misleading event times.
-  if (typeof event.occurredAt !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(event.occurredAt)) {
+  const timestamp = typeof event.occurredAt === "string"
+    ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|([+-])(\d{2}):(\d{2}))$/.exec(event.occurredAt)
+    : null;
+  if (!timestamp) {
     fail("INVALID_VERIFIED_EVENT_TIME", "The verified payment event time must be an ISO-8601 timestamp with an explicit timezone.", 400);
+  }
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText,
+    , , offsetHourText, offsetMinuteText] = timestamp;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  const second = Number(secondText);
+  const offsetHour = offsetHourText === undefined ? 0 : Number(offsetHourText);
+  const offsetMinute = offsetMinuteText === undefined ? 0 : Number(offsetMinuteText);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (year < 1 || month < 1 || month > 12 || day < 1 ||
+      day > daysInMonth[month - 1] || hour > 23 || minute > 59 || second > 59 ||
+      offsetHour > 23 || offsetMinute > 59) {
+    fail("INVALID_VERIFIED_EVENT_TIME", "The verified payment event time contains an invalid calendar or clock value.", 400);
   }
   const occurredAt = new Date(event.occurredAt);
   if (!Number.isFinite(occurredAt.getTime())) {

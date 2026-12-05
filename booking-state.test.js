@@ -23,6 +23,7 @@ test("a hold can only be marked held with a provider reference and future expiry
   }).code, "valid_provider_hold_required");
   const result = transitionBooking(current, "held", {
     providerHoldRef: "hold-123",
+    providerHoldStatus: "held",
     holdExpiresAt: new Date(Date.now() + 60_000).toISOString(),
   });
   assert.equal(result.ok, true);

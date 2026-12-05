@@ -6,7 +6,7 @@ const now = new Date();
 const input = {
   checkIn: "2027-01-10", checkOut: "2027-01-13",
   guest: { name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test" },
-  roomTypeId: "deluxe-king", guestCount: 2, idempotencyKey: "booking_service_key_01",
+  roomTypeId: "deluxe-king", guestCount: 2, roomCount: 1, idempotencyKey: "booking_service_key_01",
   guestConfirmed: true,
 };
 function makeDb(connection = { mode: "production", status: "connected", encrypted_credentials: "ciphertext" }) {
@@ -78,13 +78,18 @@ test("fails closed when PMS does not return one matching room quote", async () =
   );
   assert.equal(db.calls.some(x => x.sql.startsWith("INSERT INTO booking_intents")), false);
 });
-test("fails closed when PMS inventory is below guest count", async () => {
+test("allows two guests to share one available room", async () => {
+  const db = makeDb(); const d = deps([{ roomTypeId: "deluxe-king", roomTypeName: "Deluxe King", currency: "EUR", totalAmountMinor: 240000, availableUnits: 1 }]);
+  const result = await createBookingIntentFromLiveAvailability({ db, ...d, organizationId: "hotel-a", provider: "livepms", input, now });
+  assert.equal(result.state, "awaiting_payment");
+});
+test("rejects inventory below the requested room count", async () => {
   const db = makeDb(); const d = deps([{
     roomTypeId: "deluxe-king", roomTypeName: "Deluxe King", currency: "EUR",
     totalAmountMinor: 240000, availableUnits: 1,
   }]);
   await assert.rejects(
-    createBookingIntentFromLiveAvailability({ db, ...d, organizationId: "hotel-a", provider: "livepms", input, now }),
+    createBookingIntentFromLiveAvailability({ db, ...d, organizationId: "hotel-a", provider: "livepms", input: { ...input, roomCount: 2 }, now }),
     error => error.code === "ROOM_NOT_AVAILABLE" && error.status === 409,
   );
 });

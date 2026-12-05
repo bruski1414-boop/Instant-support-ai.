@@ -76,11 +76,11 @@ test("public checkout returns a safe disabled-provider error", async () => {
   else process.env.GUEST_DATA_STORAGE_ENABLED = previous;
 });
 
-test("public checkout hides suspended hotels", async () => {
+test("public checkout hides non-active hotels", async () => {
   const previous = process.env.GUEST_DATA_STORAGE_ENABLED;
   process.env.GUEST_DATA_STORAGE_ENABLED = "true";
   const handler = createPublicBookingCheckoutHandler({
-    db: { async query() { return { rowCount: 1, rows: [{ id: "tenant-uuid", status: "suspended" }] }; } },
+    db: { async query() { return { rowCount: 1, rows: [{ id: "tenant-uuid", status: "pending" }] }; } },
     CheckoutError, createCheckout: async () => { throw new Error("must not run"); },
   });
   const res = response();

@@ -22,6 +22,7 @@ const {createPmsReservationAfterVerifiedPayment}=require("./pms-reservation-orch
 const {createPaymentCredentialVault}=require("./payment-credential-vault");
 const {createPaymentWebhookHandler}=require("./payment-webhook-endpoint");
 const {createPaymentConnectionStatusHandler}=require("./payment-connection-status-endpoint");
+const {createDisablePaymentConnectionHandler}=require("./payment-connection-disable-endpoint");
 const {createBookingCheckout,BookingCheckoutError}=require("./booking-checkout-service");
 const {createPublicBookingIntentHandler}=require("./public-booking-endpoint");
 const {createPublicBookingCheckoutHandler}=require("./public-booking-checkout-endpoint");
@@ -149,6 +150,7 @@ async function audit(a,action,type,id){await db.query("INSERT INTO audit_logs(or
 app.use("/api/admin/storage",requireDb,createStorageRouter({db,auth,role,audit}));
 app.post("/api/payments/webhooks/:endpointToken",requireDb,paymentWebhookHandler);
 app.get("/api/admin/integrations/payment",requireDb,auth,role("owner","admin"),createPaymentConnectionStatusHandler({db,paymentAdapters,credentialVault:paymentCredentialVault}));
+app.post("/api/admin/integrations/payment/disable",requireDb,auth,role("owner","admin"),createDisablePaymentConnectionHandler({db}));
 const escalate=requiresStaffEscalation;
 async function notify(org,cid,reason){
  const saved=await db.query("SELECT encrypted_config FROM organization_staff_webhooks WHERE organization_id=$1 AND status='configured'",[org.id]);

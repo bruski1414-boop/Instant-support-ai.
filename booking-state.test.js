@@ -35,7 +35,14 @@ test("payment cannot start without a live provider hold and positive deposit", (
     "active_provider_hold_required");
   assert.equal(transitionBooking({ state: "held", providerHoldRef: "hold-1", depositAmount: 0 }, "payment_pending").code,
     "valid_deposit_amount_required");
-  assert.equal(transitionBooking({ state: "held", providerHoldRef: "hold-1", depositAmount: 20 }, "payment_pending").ok, true);
+  assert.equal(transitionBooking({
+    state: "held", providerHoldRef: "hold-1", depositAmount: 20,
+    holdExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }, "payment_pending").ok, true);
+  assert.equal(transitionBooking({
+    state: "held", providerHoldRef: "hold-1", depositAmount: 20,
+    holdExpiresAt: "2000-01-01T00:00:00.000Z",
+  }, "payment_pending").code, "active_provider_hold_required");
 });
 
 test("payment verification requires trusted verification evidence and a payment reference", () => {

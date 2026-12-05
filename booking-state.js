@@ -1,0 +1,110 @@
+"use strict";
+
+const STATES = Object.freeze([
+  "availability_checked",
+  "hold_pending",
+  "held",
+  "payment_pending",
+  "payment_verified",
+  "reservation_confirm_pending",
+  "confirmed",
+  "unavailable",
+  "hold_expired",
+  "payment_failed",
+  "payment_expired",
+  "confirmation_unknown",
+  "reconciliation_required",
+  "staff_review",
+  "cancelled",
+]);
+
+const TRANSITIONS = Object.freeze({
+  availability_checked: ["hold_pending", "unavailable", "staff_review"],
+  hold_pending: ["held", "hold_expired", "staff_review", "cancelled"],
+  held: ["payment_pending", "hold_expired", "staff_review", "cancelled"],
+  payment_pending: ["payment_verified", "payment_failed", "payment_expired", "reconciliation_required", "staff_review", "cancelled"],
+  payment_verified: ["reservation_confirm_pending", "reconciliation_required", "staff_review"],
+  reservation_confirm_pending: ["confirmed", "confirmation_unknown", "reconciliation_required", "staff_review"],
+  confirmation_unknown: ["confirmed", "reconciliation_required", "staff_review"],
+  reconciliation_required: ["confirmed", "staff_review", "cancelled"],
+  staff_review: ["confirmed", "reconciliation_required", "cancelled"],
+  unavailable: [],
+  hold_expired: [],
+  payment_failed: [],
+  payment_expired: [],
+  confirmed: [],
+  cancelled: [],
+});
+
+function transitionBooking(current, nextState, evidence = {}) {
+  if (!current || !STATES.includes(current.state)) {
+    return { ok: false, code: "invalid_current_state" };
+  }
+  if (!STATES.includes(nextState)) {
+    return { ok: false, code: "invalid_next_state" };
+  }
+  if (!TRANSITIONS[current.state].includes(nextState)) {
+    return { ok: false, code: "transition_not_allowed" };
+  }
+
+  if (nextState === "held") {
+    const expiry = Date.parse(evidence.holdExpiresAt || "");
+    if (!evidence.providerHoldRef || !Number.isFinite(expiry) || expiry <= Date.now()) {
+      return { ok: false, code: "valid_provider_hold_required" };
+    }
+  }
+
+  if (nextState === "payment_pending") {
+    if (current.state !== "held" || !current.providerHoldRef) {
+      return { ok: false, code: "active_provider_hold_required" };
+    }
+    if (!Number.isFinite(Number(current.depositAmount)) || Number(current.depositAmount) <= 0) {
+      return { ok: false, code: "valid_deposit_amount_required" };
+    }
+  }
+
+  if (nextState === "payment_verified") {
+    if (evidence.paymentVerified !== true || !evidence.paymentReference) {
+      return { ok: false, code: "verified_payment_evidence_required" };
+    }
+  }
+
+  if (nextState === "reservation_confirm_pending" && current.state !== "payment_verified") {
+    return { ok: false, code: "verified_deposit_required" };
+  }
+
+  if (nextState === "confirmed") {
+    if (!evidence.providerReservationRef ||
+        evidence.providerStatus !== "confirmed" ||
+        evidence.guestDetailsPersisted !== true) {
+      return { ok: false, code: "verified_pms_confirmation_required" };
+    }
+  }
+
+  if (nextState === "confirmation_unknown" && !evidence.reasonCode) {
+    return { ok: false, code: "unknown_confirmation_reason_required" };
+  }
+
+  if (nextState === "reconciliation_required" && !evidence.reasonCode) {
+    return { ok: false, code: "reconciliation_reason_required" };
+  }
+
+  if (nextState === "staff_review" && !evidence.reasonCode) {
+    return { ok: false, code: "staff_review_reason_required" };
+  }
+
+  return {
+    ok: true,
+    fromState: current.state,
+    toState: nextState,
+    version: Number(current.version || 0) + 1,
+    evidence: {
+      providerHoldRef: nextState === "held" ? evidence.providerHoldRef : undefined,
+      holdExpiresAt: nextState === "held" ? evidence.holdExpiresAt : undefined,
+      paymentReference: nextState === "payment_verified" ? evidence.paymentReference : undefined,
+      providerReservationRef: nextState === "confirmed" ? evidence.providerReservationRef : undefined,
+    },
+  };
+}
+
+module.exports = { STATES, TRANSITIONS, transitionBooking };

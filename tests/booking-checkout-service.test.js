@@ -58,7 +58,7 @@ test("checkout refuses a booking that is not awaiting payment", async () => {
 
 test("checkout fails closed without an active matching hotel payment connection", async () => {
   const h = harness({ connection: false });
-  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key }), /not active/);
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key, staffAuthorized: true }), /not active/);
 });
 
 test("checkout rejects a provider response for another merchant account", async () => {
@@ -68,7 +68,7 @@ test("checkout rejects a provider response for another merchant account", async 
       checkoutUrl: "https://checkout.example/session/1", amountMinor: 5001, currency: "THB", status: "pending" }; },
     async verifyWebhook() {},
   } });
-  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key }), /different merchant/);
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key, staffAuthorized: true }), /different merchant/);
 });
 
 test("idempotent retry returns the existing checkout without calling provider", async () => {
@@ -80,7 +80,7 @@ test("idempotent retry returns the existing checkout without calling provider", 
       async createCheckout() { providerCalls++; throw new Error("must not call"); },
       async verifyWebhook() {},
     } });
-  const result = await createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key });
+  const result = await createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key, staffAuthorized: true });
   assert.equal(result.duplicate, true);
   assert.equal(result.checkoutId, "old-checkout");
   assert.equal(providerCalls, 0);
@@ -88,7 +88,7 @@ test("idempotent retry returns the existing checkout without calling provider", 
 
 test("checkout validates tenant and idempotency identifiers", async () => {
   const h = harness();
-  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: "org", bookingIntentId: bookingId, idempotencyKey: key }), /valid tenant/);
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: "org", bookingIntentId: bookingId, idempotencyKey: key, staffAuthorized: true }), /valid tenant/);
 });
 
 test("public checkout requires the guest token bound to the booking", async () => {

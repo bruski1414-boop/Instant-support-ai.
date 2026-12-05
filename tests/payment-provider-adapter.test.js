@@ -56,6 +56,15 @@ test("creates a hosted checkout only when provider response matches the persiste
   });
 });
 
+
+test("rejects adapters that do not explicitly guarantee provider-side checkout idempotency", async () => {
+  const provider = { ...adapter, supportsIdempotency: false };
+  await assert.rejects(
+    createHostedCheckout({ adapter: provider, request: checkoutRequest }),
+    error => error instanceof PaymentProviderAdapterError && error.code === "INVALID_PAYMENT_ADAPTER",
+  );
+});
+
 test("rejects invalid amounts and currencies before calling the provider", async () => {
   let called = false;
   const provider = { ...adapter, async createCheckout() { called = true; } };

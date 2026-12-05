@@ -18,6 +18,7 @@ const {buildPilotReadiness}=require("./pilot-readiness");
 const {PmsIntegrationError,createPmsRegistry,createSandboxAdapter}=require("./pms-integration");
 const {createPmsCredentialVault}=require("./pms-credential-vault");
 const {createBookingIntentFromLiveAvailability}=require("./booking-intent-service");
+const {createPmsReservationAfterVerifiedPayment}=require("./pms-reservation-orchestrator");
 const {deliverStaffEscalation}=require("./staff-notifications");
 const {encryptWebhookConfig,decryptWebhookConfig,resolvePublicWebhook,postSignedWebhook}=require("./staff-webhook-security");
 function isValidReviewDueDate(value){
@@ -206,6 +207,16 @@ db,pmsRegistry,pmsCredentialVault,organizationId:q.actor.organization_id,
 actorUserId:q.actor.user_id,provider:q.params.provider,input:q.body||{}
 });
 r.status(result.duplicate?200:201).json(result);
+}catch(e){
+if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});
+n(e);
+}});
+app.post("/api/admin/bookings/:bookingIntentId/create-reservation",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{
+const result=await createPmsReservationAfterVerifiedPayment({
+db,pmsRegistry,pmsCredentialVault,organizationId:q.actor.organization_id,
+bookingIntentId:q.params.bookingIntentId,actorUserId:q.actor.user_id
+});
+r.status(result.requiresStaffReview?202:200).json(result);
 }catch(e){
 if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});
 n(e);

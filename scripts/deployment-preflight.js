@@ -11,7 +11,7 @@ const REQUIRED_TABLES = [
   "messages",
   "audit_events",
   "tenant_integrations",
-  "tenant_widget_settings",
+  "tenant_widget_settings", "tasks", "task_events",
 ];
 
 function validateEnvironment(env = process.env) {

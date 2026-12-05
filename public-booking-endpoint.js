@@ -6,6 +6,8 @@ function createPublicBookingIntentHandler({ db, pmsRegistry, pmsCredentialVault,
   }
   return async function publicBookingIntentHandler(req, res, next) {
     try {
+      res.setHeader?.("Cache-Control", "no-store");
+      res.setHeader?.("Pragma", "no-cache");
       if (!db) return res.status(503).json({ error: "Hotel booking is unavailable." });
       if (process.env.GUEST_DATA_STORAGE_ENABLED !== "true") {
         return res.status(503).json({ error: "Guest booking is unavailable until the hotel's privacy and data-retention approval is in place." });

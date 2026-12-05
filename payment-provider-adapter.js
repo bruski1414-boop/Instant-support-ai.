@@ -95,6 +95,13 @@ function normalizeVerifiedEvent(event) {
       !["succeeded", "failed"].includes(event.status)) {
     fail("INVALID_VERIFIED_EVENT", "The provider adapter returned incomplete normalized payment evidence.", 400);
   }
+  // Require an explicit ISO-8601 timestamp with a timezone. Date() alone accepts
+  // ambiguous inputs (including date-only strings and numeric values) that a
+  // provider adapter could accidentally normalize into misleading event times.
+  if (typeof event.occurredAt !== "string" ||
+      !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(event.occurredAt)) {
+    fail("INVALID_VERIFIED_EVENT_TIME", "The verified payment event time must be an ISO-8601 timestamp with an explicit timezone.", 400);
+  }
   const occurredAt = new Date(event.occurredAt);
   if (!Number.isFinite(occurredAt.getTime())) {
     fail("INVALID_VERIFIED_EVENT_TIME", "The verified payment event has no valid provider event time.", 400);

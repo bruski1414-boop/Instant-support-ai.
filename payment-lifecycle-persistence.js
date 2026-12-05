@@ -33,7 +33,7 @@ function validateEvidence({ db, organizationId, provider, event, rawBody }) {
       !CURRENCY.test(event.currency || "") ||
       !["succeeded", "failed"].includes(event.status) ||
       typeof event.occurredAt !== "string" ||
-      !/^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(event.occurredAt) ||
+      !/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(event.occurredAt) ||
       !Number.isFinite(new Date(event.occurredAt).getTime()) ||
       new Date(event.occurredAt).toISOString() !== event.occurredAt) {
     throw new PaymentPersistenceError("INVALID_VERIFIED_EVENT", "The payment adapter returned incomplete verified evidence.", 400);

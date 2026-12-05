@@ -64,13 +64,15 @@ After submission:
 - Verify webhook signatures, timestamps, replay protection, and tenant ownership before processing provider events.
 - Reconcile ambiguous outcomes by looking up the provider's authoritative reservation record.
 - Do not log payment-card data, passwords, API keys, identity documents, or unnecessary guest personal data.
-- Keep payment processing out of the first booking integration unless the hotel, provider, and qualified adult/operator explicitly approve a separate payment scope and compliant provider flow.
+- Treat payment as a separate, mandatory booking-workflow integration stage: use only a hotel-approved hosted checkout provider and merchant account, after the PMS hold workflow is proven in a sandbox and the hotel/operator approves the payment scope.
+- Verify payment webhooks and server-to-server status; never rely on browser redirects or guest-provided proof. Bind every payment session to one tenant, hold, guest, amount, currency and expiry.
+- Define expiry, failed-payment, duplicate-payment, chargeback, refund and payment-captured-but-booking-unconfirmed recovery procedures before enabling live payment.
 
 ## 5. Deposit payment and inventory-safe confirmation workflow
 
 The target guest journey is: check live availability, collect guest identity/contact details, hold inventory, collect the configured deposit through the hotel's payment provider, confirm the reservation in the PMS, then send the guest a verified confirmation.
 
-### 5.1 Required guest and stay details
+#### 5.1 Required guest and stay details
 
 Before creating a hold or payment request, collect and validate:
 - Guest's full name (as it should appear on the reservation).
@@ -80,7 +82,7 @@ Before creating a hold or payment request, collect and validate:
 
 Only collect additional personal information if the hotel and PMS require it. Never ask for card numbers, security codes, or bank credentials in chat.
 
-### 5.2 Preventing double bookings: hold inventory first
+#### 5.2 Preventing double bookings: hold inventory first
 
 A payment link alone does not reserve a room. The system must obtain an inventory hold or equivalent provisional reservation from the hotel's authoritative PMS/CRS before presenting the deposit link.
 
@@ -93,7 +95,7 @@ A payment link alone does not reserve a room. The system must obtain an inventor
 
 A hold is temporary, not a confirmed booking. If payment fails or the hold expires, release/cancel the hold using the official provider operation and report that the booking was not confirmed.
 
-### 5.3 Hotel-configured deposit and payment link
+#### 5.3 Hotel-configured deposit and payment link
 
 Each hotel must explicitly configure its deposit rule. The deposit percentage is not hard-coded: it may be a percentage (for example, 50%) or a fixed amount if the hotel's policy and payment provider support it.
 
@@ -105,7 +107,7 @@ Each hotel must explicitly configure its deposit rule. The deposit percentage is
 - Do not store card data or expose payment secrets to the browser, AI model, logs or another hotel tenant.
 - A redirect, screenshot, email receipt, guest statement, or client-side success page is not proof of payment.
 
-### 5.4 Verify payment, then confirm the PMS reservation
+#### 5.4 Verify payment, then confirm the PMS reservation
 
 - Accept payment status only from a verified payment-provider webhook or a server-to-server status lookup. Verify signature, timestamp, replay protection, expected merchant account, tenant, payment session, amount, currency and final paid status.
 - Recheck that the PMS hold is still valid and belongs to the expected guest/offer.
@@ -116,7 +118,7 @@ Each hotel must explicitly configure its deposit rule. The deposit percentage is
 - If payment succeeds but PMS confirmation fails or is ambiguous, do not claim success. Keep the operation in a reconciliation state, alert staff immediately, and retry only through safe idempotent/provider-supported recovery. The guest must receive a truthful pending-status message and a human follow-up.
 - Define an approved compensation/refund workflow for cases where payment is captured but the PMS cannot confirm the room. Refunds must use the hotel's payment provider and approved policy; never silently discard a paid booking.
 
-### 5.5 Preventing staff from overwriting or duplicating reservations
+#### 5.5 Preventing staff from overwriting or duplicating reservations
 
 Veyra can create the reservation and ensure the PMS inventory reflects it, but it cannot guarantee that a privileged hotel employee will never override it unless the PMS itself enforces that restriction.
 
@@ -128,7 +130,7 @@ Required controls:
 - Detect conflicts and out-of-sync inventory; stop automated confirmation and route to a human when the provider reports a conflict.
 - A hotel may choose to restrict staff edits, but this is a hotel/PMS permission decision and must be tested with the hotel. Veyra must not promise that its own database can prevent a PMS administrator from overriding a booking.
 
-### 5.6 Booking operation state machine
+#### 5.6 Booking operation state machine
 
 Use a persisted, tenant-scoped state machine with auditable transitions:
 
@@ -138,7 +140,7 @@ Exception states include `unavailable`, `hold_expired`, `payment_failed`, `payme
 
 Each transition must record the actor/source, provider references, idempotency key, timestamps, amount/currency where relevant, and a redacted reason. Terminal or ambiguous states must not be presented as confirmed. State transitions must be concurrency-safe and tenant-scoped.
 
-## 5. Required automated tests
+## 6. Required automated tests
 
 Use only the vendor sandbox or deterministic fake adapter in CI. Never run tests against live hotel inventory.
 
@@ -153,7 +155,7 @@ Use only the vendor sandbox or deterministic fake adapter in CI. Never run tests
 - Invalid, replayed, or cross-tenant webhooks are rejected.
 - Provider outage, rate limiting, and authentication failure route safely to staff without claiming success.
 
-## 6. Delivery sequence
+## 7. Delivery sequence
 
 1. Select and obtain written approval for one hotel's actual PMS/CRS/booking engine and its official sandbox.
 2. Document the vendor API's exact supported capabilities and limitations.
@@ -162,6 +164,6 @@ Use only the vendor sandbox or deterministic fake adapter in CI. Never run tests
 5. Run security/privacy review and a supervised test using synthetic guest data.
 6. Only then consider a controlled pilot with explicit hotel approval and human oversight.
 
-## 7. Out of scope for the first connector
+## 8. Out of scope for the initial booking release
 
-Do not bundle payments, refunds, loyalty, channel distribution, room assignment overrides, identity verification, or broad guest-profile synchronization into the first connector. Keep the initial scope to availability lookup and a carefully confirmed reservation create flow if the selected provider supports both safely.
+Do not bundle loyalty, broad guest-profile synchronization, or automated physical room assignment into the initial release. The core release must cover live availability, a provider-backed inventory hold, guest details, hotel-configured deposit checkout, verified payment, PMS reservation confirmation, and guest confirmation. Refunds and chargebacks require a separately approved workflow before live payments are enabled. If the selected PMS or payment provider cannot safely support a required step, keep that step staff-assisted rather than simulating it.

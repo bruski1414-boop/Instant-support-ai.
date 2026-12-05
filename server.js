@@ -371,7 +371,7 @@ function createApp(options = {}) {
     const validPercent = (value) => (typeof value === "number" || (typeof value === "string" && /^(?:[0-9]{1,3})(?:\\.[0-9]{1,2})?$/.test(value))) && Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) <= 100;
     const shapeValid = ["percentage", "fixed"].includes(depositType) &&
       /^[A-Z]{3}$/.test(currency) && typeof enabled === "boolean" &&
-      validAmount(minimum) && (maximum === null || validAmount(maximum)) &&
+      validAmount(minimum) && Number(minimum) > 0 && (maximum === null || (validAmount(maximum) && Number(maximum) > 0)) &&
       (maximum === null || Number(maximum) >= Number(minimum)) &&
       (depositType === "percentage"
         ? validPercent(percentage) && fixedAmount === null

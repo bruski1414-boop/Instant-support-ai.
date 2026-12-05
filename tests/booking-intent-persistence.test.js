@@ -37,7 +37,7 @@ function hashDetails() {
   const details = {
     checkIn: "2027-01-10", checkOut: "2027-01-13",
     guest: { name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test" },
-    roomTypeId: "deluxe-king", guestCount: 2, currency: "EUR",
+    roomTypeId: "deluxe-king", guestCount: 2, roomCount: 1, currency: "EUR",
     totalAmountMinor: 120000, depositAmountMinor: 60000, balanceAmountMinor: 60000,
   };
   return crypto.createHash("sha256").update(JSON.stringify({ provider: "sandbox", details })).digest("hex");

@@ -62,7 +62,7 @@ test("webhook handler checks tenant merchant identity before persisting", async 
       organization_id: "org-1", provider: "paydemo", merchant_account_id: "acct-expected",
       encrypted_webhook_secret: "enc",
     }] }) },
-    paymentAdapters: new Map([["paydemo", {}]]),
+    paymentAdapters: new Map([["paydemo", { providerKey: "paydemo" }]]),
     credentialVault: { decrypt: () => ({ webhookSecret: "x".repeat(32) }) },
     verifyWebhook: async () => ({ merchantAccountId: "acct-other" }),
     processPayment: async () => { persisted = true; },

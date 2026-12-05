@@ -100,3 +100,13 @@ test("public checkout requires the guest token bound to the booking", async () =
     bookingIntentId: bookingId, idempotencyKey: key, guestAccessToken: guestToken });
   assert.equal(result.duplicate, false);
 });
+
+test("checkout does not reveal an old payment link after payment is verified", async () => {
+  const h = harness({ booking: { state: "payment_verified" },
+    prior: { provider_checkout_id: "old-checkout", merchant_account_id: "acct-1",
+      hosted_checkout_url: "https://checkout.example/session/old", expected_amount_minor: "5001",
+      currency: "THB", status: "pending" } });
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org,
+    bookingIntentId: bookingId, idempotencyKey: key, guestAccessToken: guestToken }),
+    /no longer eligible/);
+});

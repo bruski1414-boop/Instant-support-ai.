@@ -215,3 +215,24 @@ test("rejects impossible calendar dates, clock values and timezone offsets", asy
     );
   }
 });
+
+test("normalizes valid timezone offsets and leap-day timestamps", async () => {
+  const provider = { ...adapter, async verifyWebhook() {
+    return {
+      eventId: "evt_001",
+      checkoutId: "checkout_001",
+      bookingIntentId: "intent_001",
+      merchantAccountId: "merchant_hotel_a",
+      amountMinor: 60000,
+      currency: "EUR",
+      status: "succeeded",
+      occurredAt: "2024-02-29T14:30:00+02:00",
+    };
+  } };
+  const result = await verifyProviderWebhook({
+    adapter: provider,
+    rawBody: Buffer.from("synthetic"),
+    secret: "synthetic_test_secret_123",
+  });
+  assert.equal(result.occurredAt, "2024-02-29T12:30:00.000Z");
+});

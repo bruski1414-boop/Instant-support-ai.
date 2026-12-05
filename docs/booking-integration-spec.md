@@ -171,3 +171,18 @@ Use only the vendor sandbox or deterministic fake adapter in CI. Never run tests
 ## 8. Out of scope for the initial booking release
 
 Do not bundle loyalty, broad guest-profile synchronization, or automated physical room assignment into the initial release. The core release must cover live availability, a provider-backed inventory hold, guest details, hotel-configured deposit checkout, verified payment, PMS reservation confirmation, and guest confirmation. Refunds and chargebacks require a separately approved workflow before live payments are enabled. If the selected PMS or payment provider cannot safely support a required step, keep that step staff-assisted rather than simulating it.
+
+
+## 9. Hotel deposit policy configuration API (development)
+
+The development branch exposes authenticated workspace endpoints for the current hotel policy:
+
+- `GET /api/deposit-policy`: owner, admin, or staff membership may read the current policy.
+- `PUT /api/deposit-policy`: owner or admin membership is required to create or update it.
+- Both endpoints require the normal authenticated session and selected-workspace header. The server verifies membership; a client-supplied workspace ID is never sufficient authorization.
+- Policies are one-per-tenant, disabled by default, and versioned on update. Successful updates create an audit event.
+- Percentage policies accept a percentage from greater than 0 through 100. Fixed policies accept a positive amount. Currency is a three-letter uppercase code. Minimum/maximum limits must be positive and ordered.
+- The API rejects contradictory fields (for example, percentage and fixed amount together), malformed decimal strings, and unsupported precision.
+- Staff can read but cannot change deposit policy. Database row-level security independently enforces tenant membership and owner/admin write access.
+
+This API only configures policy. It does not calculate a live quote, create a payment session, charge a guest, reserve inventory, or confirm a PMS booking. Before guest checkout is enabled, the booking flow must snapshot the policy version and calculated amount against the booking operation, then use the hotel's approved payment provider and verified server-side payment status.

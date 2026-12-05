@@ -138,7 +138,19 @@ async function createPmsReservationAfterVerifiedPayment({
     return { accepted: false, duplicate: false, state: "booking_pending", requiresStaffReview: true, reason: "pms_result_uncertain" };
   }
 
-  if (result.status !== "confirmed") {
+  if (!result || typeof result !== "object" || Array.isArray(result) ||
+      typeof result.status !== "string") {
+    await recordNeedsReview({ db, organizationId, bookingIntentId, actorUserId, reason: "invalid_pms_response" });
+    return { accepted: false, duplicate: false, state: "booking_pending", requiresStaffReview: true, reason: "invalid_pms_response" };
+  }
+
+  const pmsStatus = result.status.trim().toLowerCase();
+  const pmsBookingId = typeof result.bookingId === "string" ? result.bookingId.trim() : "";
+  if (pmsStatus === "confirmed" && !/^[A-Za-z0-9._:-]{1,160}$/.test(pmsBookingId)) {
+    await recordNeedsReview({ db, organizationId, bookingIntentId, actorUserId, reason: "invalid_pms_confirmation_reference" });
+    return { accepted: false, duplicate: false, state: "booking_pending", requiresStaffReview: true, reason: "invalid_pms_confirmation_reference" };
+  }
+  if (pmsStatus !== "confirmed") {
     await recordNeedsReview({ db, organizationId, bookingIntentId, actorUserId, reason: "pms_did_not_confirm_reservation" });
     return { accepted: false, duplicate: false, state: "booking_pending", requiresStaffReview: true, reason: "pms_did_not_confirm_reservation" };
   }
@@ -148,7 +160,7 @@ async function createPmsReservationAfterVerifiedPayment({
     await finalize.query("BEGIN");
     const updated = await finalize.query(
       "UPDATE booking_intents SET state='confirmed',pms_booking_id=$1,updated_at=now() WHERE organization_id=$2 AND id=$3 AND state='booking_pending' AND pms_booking_id=''",
-      [result.bookingId, organizationId, bookingIntentId],
+      [pmsBookingId, organizationId, bookingIntentId],
     );
     if (updated.rowCount !== 1) {
       throw new PmsIntegrationError("PMS_CONFIRMATION_PERSISTENCE_CONFLICT", "The PMS returned a reservation reference but Veyra could not safely persist it. Staff reconciliation is required.", 409);
@@ -158,7 +170,7 @@ async function createPmsReservationAfterVerifiedPayment({
       [organizationId, actorUserId, bookingIntentId],
     );
     await finalize.query("COMMIT");
-    return { accepted: true, duplicate: false, state: "confirmed", pmsBookingId: result.bookingId };
+    return { accepted: true, duplicate: false, state: "confirmed", pmsBookingId };
   } catch (error) {
     await finalize.query("ROLLBACK").catch(() => {});
     throw error;

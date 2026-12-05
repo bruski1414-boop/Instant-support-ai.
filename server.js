@@ -21,6 +21,7 @@ const {createBookingIntentFromLiveAvailability}=require("./booking-intent-servic
 const {createPmsReservationAfterVerifiedPayment}=require("./pms-reservation-orchestrator");
 const {createPaymentCredentialVault}=require("./payment-credential-vault");
 const {createPaymentWebhookHandler}=require("./payment-webhook-endpoint");
+const {createBookingCheckout,BookingCheckoutError}=require("./booking-checkout-service");
 const {deliverStaffEscalation}=require("./staff-notifications");
 const {encryptWebhookConfig,decryptWebhookConfig,resolvePublicWebhook,postSignedWebhook}=require("./staff-webhook-security");
 function isValidReviewDueDate(value){
@@ -113,6 +114,8 @@ const schema=[
 "CREATE UNIQUE INDEX IF NOT EXISTS booking_intents_org_id_uq ON booking_intents(organization_id,id)",
 "CREATE TABLE IF NOT EXISTS organization_payment_connections(organization_id UUID PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,merchant_account_id TEXT NOT NULL,endpoint_token_sha256 CHAR(64) NOT NULL UNIQUE,encrypted_webhook_secret TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'disabled' CHECK(status IN ('active','disabled')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
 "CREATE TABLE IF NOT EXISTS payment_checkout_attempts(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL,booking_intent_id UUID NOT NULL,provider TEXT NOT NULL,provider_checkout_id TEXT NOT NULL,merchant_account_id TEXT NOT NULL,hosted_checkout_url TEXT NOT NULL,expected_amount_minor BIGINT NOT NULL CHECK(expected_amount_minor>0),currency CHAR(3) NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','completed','failed','expired')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,provider,provider_checkout_id),FOREIGN KEY(organization_id,booking_intent_id) REFERENCES booking_intents(organization_id,id) ON DELETE CASCADE)",
+"ALTER TABLE payment_checkout_attempts ADD COLUMN IF NOT EXISTS idempotency_key TEXT NOT NULL DEFAULT ('legacy-' || gen_random_uuid()::text)",
+"CREATE UNIQUE INDEX IF NOT EXISTS payment_checkout_attempts_idempotency_uq ON payment_checkout_attempts(organization_id,booking_intent_id,idempotency_key)",
 "CREATE INDEX IF NOT EXISTS payment_checkout_attempts_org_intent_idx ON payment_checkout_attempts(organization_id,booking_intent_id)",
 "CREATE TABLE IF NOT EXISTS payment_webhook_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,provider_event_id TEXT NOT NULL,payload_sha256 CHAR(64) NOT NULL,event_type TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('received','processed','ignored')),received_at TIMESTAMPTZ NOT NULL DEFAULT now(),processed_at TIMESTAMPTZ,UNIQUE(organization_id,provider,provider_event_id))",
 "CREATE INDEX IF NOT EXISTS payment_webhook_events_org_time_idx ON payment_webhook_events(organization_id,received_at DESC)",
@@ -219,6 +222,7 @@ r.status(result.duplicate?200:201).json(result);
 if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});
 n(e);
 }});
+app.post("/api/admin/bookings/:bookingIntentId/checkout",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{const result=await createBookingCheckout({db,organizationId:q.actor.organization_id,bookingIntentId:q.params.bookingIntentId,idempotencyKey:q.body?.idempotencyKey,paymentAdapters});r.status(result.duplicate?200:201).json(result);}catch(e){if(e instanceof BookingCheckoutError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}});
 app.post("/api/admin/bookings/:bookingIntentId/create-reservation",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{
 const result=await createPmsReservationAfterVerifiedPayment({
 db,pmsRegistry,pmsCredentialVault,organizationId:q.actor.organization_id,

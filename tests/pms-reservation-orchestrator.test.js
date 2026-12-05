@@ -127,6 +127,19 @@ test("does not confirm a PMS response with an invalid reservation reference", as
   assert.equal(h.calls.some(x => typeof x.sql === "string" && x.sql.startsWith("UPDATE booking_intents SET state='confirmed'")), false);
 });
 
+test("keeps malformed PMS responses pending for staff reconciliation", async () => {
+  for (const pmsResult of [null, {}, { status: "confirmed" }, { status: 42, bookingId: "pms-123" }]) {
+    const h = makeHarness({ pmsResult });
+    const result = await createPmsReservationAfterVerifiedPayment({
+      ...h, organizationId: "hotel-a", bookingIntentId: "intent-123",
+    });
+    assert.equal(result.state, "booking_pending");
+    assert.equal(result.requiresStaffReview, true);
+    assert.equal(result.reason, "invalid_pms_response");
+    assert.equal(h.calls.some(x => typeof x.sql === "string" && x.sql.startsWith("UPDATE booking_intents SET state='confirmed'")), false);
+  }
+});
+
 test("never reads another hotel's booking intent or PMS credentials", async () => {
   const h = makeHarness();
   await createPmsReservationAfterVerifiedPayment({ ...h, organizationId: "hotel-b", bookingIntentId: "intent-123" });

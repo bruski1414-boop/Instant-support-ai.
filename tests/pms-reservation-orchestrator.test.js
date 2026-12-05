@@ -124,19 +124,17 @@ test("never reads another hotel's booking intent or PMS credentials", async () =
 test("rejects corrupted persisted stay dates before calling the PMS", async () => {
   const h = makeHarness({ intent: { ...baseIntent,
     booking_details: { ...baseIntent.booking_details, checkOut: "2027-02-10" } } });
-  const result = await createPmsReservationAfterVerifiedPayment({
+  await assert.rejects(createPmsReservationAfterVerifiedPayment({
     ...h, organizationId: "hotel-a", bookingIntentId: "intent-123",
-  });
-  assert.equal(result.state, "booking_failed");
+  }), error => error.code === "INVALID_DATE_RANGE");
   assert.equal(h.registryCalls.length, 0);
 });
 
 test("rejects impossible calendar dates before calling the PMS", async () => {
   const h = makeHarness({ intent: { ...baseIntent,
     booking_details: { ...baseIntent.booking_details, checkIn: "2027-02-31" } } });
-  const result = await createPmsReservationAfterVerifiedPayment({
+  await assert.rejects(createPmsReservationAfterVerifiedPayment({
     ...h, organizationId: "hotel-a", bookingIntentId: "intent-123",
-  });
-  assert.equal(result.state, "booking_failed");
+  }), error => error.code === "INVALID_DATE_RANGE");
   assert.equal(h.registryCalls.length, 0);
 });

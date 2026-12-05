@@ -98,3 +98,10 @@ Guest details are now carried through the PMS adapter's booking request normaliz
 This is a service foundation with synthetic tests. It is **not yet wired to a live payment webhook or guest booking route**, and the repository currently registers only the sandbox PMS adapter, which does not support booking creation. Therefore no live reservation can be created from this code yet. A real PMS adapter, a real payment provider, webhook integration, staff reconciliation workflow, and end-to-end tests remain release blockers.
 
 An authenticated staff action is also exposed at `POST /api/admin/bookings/:bookingIntentId/create-reservation` for owner, admin, or staff roles. It is tenant-scoped to the signed-in workspace and still enforces the persisted `payment_verified` gate. It returns HTTP 202 when the PMS result needs reconciliation and does not expose guest details in the response. This staff action is a controlled fallback, not automatic payment-webhook orchestration.
+
+
+## Post-payment handoff coordinator foundation
+
+The repository now includes `payment-success-coordinator.js`. It composes the existing verified-event persistence service with the PMS reservation orchestrator: it waits for the payment transaction to commit, and only hands a successful, accepted payment to the PMS orchestration layer. Rejected/mismatched events and failed payments do not trigger PMS creation. A replay of the same processed successful event may re-enter the handoff, relying on the orchestrator's existing confirmed/pending state guards to avoid blind duplicate reservation attempts.
+
+Synthetic tests cover successful handoff ordering, rejected events, failed payments, and replay behavior. This is a service-level foundation only: there is still no tenant-resolved public payment webhook route, provider signature implementation, registered payment provider, or live PMS booking adapter. Do not describe the guest booking flow as automatic or production-ready until those pieces and end-to-end tests exist.

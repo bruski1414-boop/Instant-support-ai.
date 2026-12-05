@@ -55,7 +55,9 @@ function transitionBooking(current, nextState, evidence = {}) {
   }
 
   if (nextState === "payment_pending") {
-    if (current.state !== "held" || !current.providerHoldRef) {
+    const holdExpiry = Date.parse(current.holdExpiresAt || "");
+    if (current.state !== "held" || !current.providerHoldRef ||
+        !Number.isFinite(holdExpiry) || holdExpiry <= Date.now()) {
       return { ok: false, code: "active_provider_hold_required" };
     }
     if (!Number.isFinite(Number(current.depositAmount)) || Number(current.depositAmount) <= 0) {

@@ -127,7 +127,7 @@ The endpoint remains dormant by default: the server registers no payment adapter
 
 ## Public guest booking-intent endpoint
 
-The server now exposes `POST /api/public/:slug/bookings/:provider/intents` through a small handler module. It resolves the tenant from the hotel's public slug rather than accepting an organization ID from the guest, rejects suspended or unknown hotels, and stays disabled unless the platform's guest-data storage approval flag is enabled. It uses the same live-PMS availability and server-quoted booking-intent service as the staff workflow, so client-supplied price/currency fields are not authoritative and the guest must explicitly confirm the booking details.
+The server now exposes `POST /api/public/:slug/bookings/:provider/intents` through a small handler module. It resolves the tenant from the hotel's public slug rather than accepting an organization ID from the guest, requires the hotel workspace to be explicitly active (rejecting pending, suspended, or unknown hotels), and stays disabled unless the platform's guest-data storage approval flag is enabled. It uses the same live-PMS availability and server-quoted booking-intent service as the staff workflow, so client-supplied price/currency fields are not authoritative and the guest must explicitly confirm the booking details.
 
 The route is rate-limited separately, and its CORS policy only permits the exact HTTPS website origin configured by that hotel. Its response contains a booking reference and a 50% deposit summary, but no guest name, phone, email, PMS credentials, or other guest details. Synthetic endpoint tests cover tenant resolution, privacy gating, suspended tenants, safe response fields, and error handling.
 

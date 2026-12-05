@@ -118,7 +118,8 @@ function normalizeVerifiedEvent(event) {
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   if (year < 1 || month < 1 || month > 12 || day < 1 ||
       day > daysInMonth[month - 1] || hour > 23 || minute > 59 || second > 59 ||
-      offsetHour > 23 || offsetMinute > 59) {
+      offsetHour > 14 || offsetMinute > 59 ||
+      (offsetHour === 14 && offsetMinute !== 0)) {
     fail("INVALID_VERIFIED_EVENT_TIME", "The verified payment event time contains an invalid calendar or clock value.", 400);
   }
   const occurredAt = new Date(event.occurredAt);

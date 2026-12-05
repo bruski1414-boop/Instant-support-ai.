@@ -25,6 +25,11 @@ INSERT INTO conversations (tenant_id, id) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '11111111-1111-4111-8111-111111111111'),
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '22222222-2222-4222-8222-222222222222');
 
+INSERT INTO tasks (tenant_id, id, category, title, created_by, idempotency_key)
+VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '33333333-3333-4333-8333-333333333333', 'other_staff_request', 'Synthetic task', 'system', 'tenant-a-task-test-key');
+INSERT INTO task_events (tenant_id, task_id, actor_user_id, event_type, new_status)
+VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '33333333-3333-4333-8333-333333333333', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'created', 'pending');
+
 INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'slack', 'ciphertext', '1234567890123456', '123456789012345678901234');
 
@@ -79,6 +84,13 @@ BEGIN
   IF (SELECT count(*) FROM tenant_widget_settings) <> 1 THEN
     RAISE EXCEPTION 'tenant A should see only its own website origin settings';
   END IF;
+  IF (SELECT count(*) FROM tasks) <> 1 OR (SELECT count(*) FROM task_events) <> 1 THEN
+    RAISE EXCEPTION 'tenant A should see only its own task and task history';
+  END IF;
+  UPDATE task_events SET note = 'tampered' WHERE task_id = '33333333-3333-4333-8333-333333333333';
+  IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly modified append-only task history'; END IF;
+  DELETE FROM task_events WHERE task_id = '33333333-3333-4333-8333-333333333333';
+  IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly deleted append-only task history'; END IF;
   BEGIN
     INSERT INTO tenant_widget_settings (tenant_id, allowed_origins)
     VALUES ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', ARRAY['https://attacker.example']);

@@ -103,3 +103,14 @@ test("provisioning stores only the endpoint-token hash and encrypted secret", as
   assert.equal(args.includes(result.endpointToken), false);
   assert.equal(args.includes("s".repeat(32)), false);
 });
+
+test("provisioning rejects a registry entry whose provider key does not match", async () => {
+  let inserted = false;
+  await assert.rejects(() => provisionPaymentWebhookConnection({
+    db: { query: async () => { inserted = true; } },
+    organizationId: "org-1", provider: "paydemo", merchantAccountId: "acct-1",
+    webhookSecret: "s".repeat(32), paymentAdapters: new Map([["paydemo", { providerKey: "other-provider" }]]),
+    credentialVault: { encrypt: () => "encrypted" },
+  }), /approved provider adapter/);
+  assert.equal(inserted, false);
+});

@@ -2,6 +2,7 @@
 const crypto = require("node:crypto");
 const { PmsIntegrationError } = require("./pms-integration");
 const { buildBookingIntent } = require("./booking-workflow");
+const { createGuestBookingAccessToken, hashGuestBookingAccessToken } = require("./guest-booking-access");
 const PROVIDER_KEY = /^[a-z][a-z0-9_-]{1,39}$/;
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{12,100}$/;
 
@@ -15,7 +16,7 @@ function safeResult(row, duplicate) {
   };
 }
 
-async function persistBookingIntent({ db, organizationId, actorUserId = null, provider, idempotencyKey, input, verifiedQuote, now = new Date() }) {
+async function persistBookingIntent({ db, organizationId, actorUserId = null, provider, idempotencyKey, input, verifiedQuote, publicGuestAccess = false, now = new Date() }) {
   if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" || !organizationId ||
       !PROVIDER_KEY.test(provider || "") || !IDEMPOTENCY_KEY.test(idempotencyKey || "")) {
     throw new PmsIntegrationError("INVALID_BOOKING_CONTEXT", "Booking persistence context is incomplete.");
@@ -48,6 +49,8 @@ async function persistBookingIntent({ db, organizationId, actorUserId = null, pr
   };
   const requestHash = crypto.createHash("sha256")
     .update(JSON.stringify({ provider, details })).digest("hex");
+  const guestAccessToken = publicGuestAccess ? createGuestBookingAccessToken() : null;
+  const guestAccessTokenHash = guestAccessToken ? hashGuestBookingAccessToken(guestAccessToken) : null;
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -62,12 +65,12 @@ async function persistBookingIntent({ db, organizationId, actorUserId = null, pr
         throw new PmsIntegrationError("IDEMPOTENCY_KEY_REUSED", "This request key was already used for different booking details.", 409);
       }
       await client.query("COMMIT");
-      return safeResult(row, true);
+      return { ...safeResult(row, true), ...(guestAccessToken ? { guestAccessToken } : {}) };
     }
     const inserted = await client.query(
-      "INSERT INTO booking_intents(organization_id,provider,idempotency_key,request_sha256,booking_details,state,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor) VALUES($1,$2,$3,$4,$5::jsonb,'awaiting_payment',$6,$7,$8,$9) RETURNING id,provider,state,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,created_at",
+      "INSERT INTO booking_intents(organization_id,provider,idempotency_key,request_sha256,booking_details,state,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,guest_access_token_sha256) VALUES($1,$2,$3,$4,$5::jsonb,'awaiting_payment',$6,$7,$8,$9,$10) RETURNING id,provider,state,currency,total_amount_minor,deposit_amount_minor,balance_amount_minor,created_at",
       [organizationId, provider, idempotencyKey, requestHash, JSON.stringify(details),
-        booking.currency, booking.totalAmountMinor, booking.depositAmountMinor, booking.balanceAmountMinor],
+        booking.currency, booking.totalAmountMinor, booking.depositAmountMinor, booking.balanceAmountMinor, guestAccessTokenHash],
     );
     if (inserted.rowCount !== 1) throw new Error("Booking intent was not persisted.");
     await client.query(
@@ -75,7 +78,7 @@ async function persistBookingIntent({ db, organizationId, actorUserId = null, pr
       [organizationId, actorUserId, inserted.rows[0].id],
     );
     await client.query("COMMIT");
-    return safeResult(inserted.rows[0], false);
+    return { ...safeResult(inserted.rows[0], false), ...(guestAccessToken ? { guestAccessToken } : {}) };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;

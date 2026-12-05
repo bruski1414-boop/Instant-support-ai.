@@ -86,3 +86,13 @@ The repository now contains `payment-provider-adapter.js`, a vendor-neutral boun
 Synthetic contract tests cover amount/currency mismatches, untrusted checkout URLs, missing raw bytes, and incomplete normalized evidence. These tests do **not** prove a provider's cryptographic signature implementation, provider account configuration, checkout availability, or payment settlement.
 
 No concrete provider adapter is registered, no checkout or webhook route calls this contract, and no real provider credentials or live payment flow are configured. The payment lifecycle remains non-production and must stay disabled until a hotel operator and responsible adult approve a provider and its terms.
+
+## PMS reservation orchestration foundation
+
+The repository now includes `pms-reservation-orchestrator.js`. It reads the booking intent and the hotel's PMS connection using the same `organization_id`, and will proceed only when the persisted booking state is `payment_verified` and the hotel connection is a verified production connection. It claims the intent as `booking_pending` in a committed transaction before making the external PMS call, then uses a stable intent-derived idempotency key.
+
+The orchestrator persists `confirmed` and the PMS booking reference only when the adapter returns a validated `confirmed` result. If the PMS call times out or returns a non-confirmed status, the intent stays `booking_pending` and an audit entry records that staff reconciliation is required. A later invocation does not blindly repeat an uncertain PMS create request. A definitive local validation failure is marked `booking_failed`.
+
+Guest details are now carried through the PMS adapter's booking request normalizer after basic validation.
+
+This is a service foundation with synthetic tests. It is **not yet wired to a live payment webhook or guest booking route**, and the repository currently registers only the sandbox PMS adapter, which does not support booking creation. Therefore no live reservation can be created from this code yet. A real PMS adapter, a real payment provider, webhook integration, staff reconciliation workflow, and end-to-end tests remain release blockers.

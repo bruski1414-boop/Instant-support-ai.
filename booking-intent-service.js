@@ -25,7 +25,9 @@ async function createBookingIntentFromLiveAvailability({ db, pmsRegistry, pmsCre
 
   const roomTypeId = typeof input.roomTypeId === "string" ? input.roomTypeId.trim() : "";
   const guestCount = input.guestCount;
+  const roomCount = input.roomCount === undefined ? 1 : input.roomCount;
   if (!roomTypeId || roomTypeId.length > 120 || !Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20 ||
+      !Number.isInteger(roomCount) || roomCount < 1 || roomCount > 20 ||
       typeof input.idempotencyKey !== "string" || !/^[A-Za-z0-9_-]{12,100}$/.test(input.idempotencyKey)) {
     throw new PmsIntegrationError("INVALID_BOOKING_REQUEST", "A valid room type, guest count and unique request key are required.");
   }
@@ -36,7 +38,7 @@ async function createBookingIntentFromLiveAvailability({ db, pmsRegistry, pmsCre
     throw new PmsIntegrationError("ROOM_AVAILABILITY_UNVERIFIED", "The PMS did not return one unambiguous quote for this room type and stay.", 409);
   }
   const room = matches[0];
-  if (room.availableUnits < guestCount) {
+  if (room.availableUnits < roomCount) {
     throw new PmsIntegrationError("ROOM_NOT_AVAILABLE", "The PMS does not show enough available rooms for this request.", 409);
   }
   const checkedAt = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
@@ -44,7 +46,7 @@ async function createBookingIntentFromLiveAvailability({ db, pmsRegistry, pmsCre
     db, organizationId, actorUserId, provider, idempotencyKey: input.idempotencyKey, publicGuestAccess,
     input: {
       checkIn: dates.checkIn, checkOut: dates.checkOut, guest: input.guest,
-      roomTypeId, guestCount, currency: room.currency,
+      roomTypeId, guestCount, roomCount, currency: room.currency,
       idempotencyKey: input.idempotencyKey, guestConfirmed: true,
     },
     verifiedQuote: {

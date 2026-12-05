@@ -53,6 +53,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f migrations/005_widget_domains.sql
       - name: Apply Veyra Operations task queue schema
         run: psql -v ON_ERROR_STOP=1 -f migrations/006_operations_tasks.sql
+      - name: Apply Veyra booking operation ledger schema
+        run: psql -v ON_ERROR_STOP=1 -f migrations/007_booking_operations.sql
       - name: Verify row-level tenant isolation as restricted runtime role
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-tenant-isolation.sql
       - name: Verify login and session flows against restricted PostgreSQL role

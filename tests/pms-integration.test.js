@@ -292,3 +292,31 @@ test("PMS booking requests preserve validated guest details for the reservation"
     guest: { name: "Guest", phone: "not-a-phone" },
   }), error => error.code === "INVALID_GUEST_DETAILS");
 });
+
+test("registry forwards validated guest details to a production PMS adapter", async () => {
+  let received;
+  const registry = createPmsRegistry([{
+    id: "guestforward",
+    name: "Guest forwarding test",
+    mode: "production",
+    capabilities: { booking: true },
+    async validateCredentials(input) {
+      if (input.token !== "server-token") throw new Error("invalid");
+      return { credentials: { token: input.token }, scopes: ["booking:write"] };
+    },
+    async testConnection() { return { ok: true }; },
+    async createBooking(request) {
+      received = request;
+      return { bookingId: "reservation-guest-1", status: "confirmed" };
+    },
+  }]);
+  const result = await registry.createBooking("guestforward", {
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe",
+    guestCount: 2, idempotencyKey: "booking_req_12345",
+    guest: { name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test" },
+  }, { credentials: { token: "server-token" } });
+  assert.equal(result.bookingId, "reservation-guest-1");
+  assert.deepEqual(received.guest, {
+    name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test",
+  });
+});

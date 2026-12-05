@@ -74,7 +74,7 @@ async function createBookingCheckout({
       "SELECT provider,merchant_account_id FROM organization_payment_connections WHERE organization_id=$1 AND status='active'",
       [organizationId],
     );
-    if (!connection.rowCount || connection.rows[0].provider !== booking.provider) {
+    if (!connection.rowCount) {
       throw new BookingCheckoutError("PAYMENT_CONNECTION_NOT_READY", "This hotel's payment connection is not active for the booking provider.", 409);
     }
     const { provider, merchant_account_id: merchantAccountId } = connection.rows[0];

@@ -58,7 +58,7 @@ test("public booking is disabled until guest-data approval is enabled", async ()
   let called = false;
   const handler = createPublicBookingIntentHandler({ ...deps, createIntent: async () => { called = true; } });
   const res = response();
-  await handler({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: {} }, res, error => { throw error; });
+  await handler({ params: { slug: "hotel-one", provider: "pmsdemo" }, body: { privacyAccepted: true } }, res, error => { throw error; });
   assert.equal(res.statusCode, 503);
   assert.equal(called, false);
   if (previous !== undefined) process.env.GUEST_DATA_STORAGE_ENABLED = previous;

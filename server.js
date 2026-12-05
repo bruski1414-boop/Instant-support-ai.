@@ -21,6 +21,7 @@ const {createBookingIntentFromLiveAvailability}=require("./booking-intent-servic
 const {createPmsReservationAfterVerifiedPayment}=require("./pms-reservation-orchestrator");
 const {createPaymentCredentialVault}=require("./payment-credential-vault");
 const {createPaymentWebhookHandler}=require("./payment-webhook-endpoint");
+const {createPaymentConnectionStatusHandler}=require("./payment-connection-status-endpoint");
 const {createBookingCheckout,BookingCheckoutError}=require("./booking-checkout-service");
 const {createPublicBookingIntentHandler}=require("./public-booking-endpoint");
 const {createPublicBookingCheckoutHandler}=require("./public-booking-checkout-endpoint");
@@ -147,6 +148,7 @@ function role(){const ok=Array.from(arguments);return(q,r,n)=>ok.includes(q.acto
 async function audit(a,action,type,id){await db.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)",[a.organization_id,a.user_id,action,type||null,id||null]);}
 app.use("/api/admin/storage",requireDb,createStorageRouter({db,auth,role,audit}));
 app.post("/api/payments/webhooks/:endpointToken",requireDb,paymentWebhookHandler);
+app.get("/api/admin/integrations/payment",requireDb,auth,role("owner","admin"),createPaymentConnectionStatusHandler({db,paymentAdapters,credentialVault:paymentCredentialVault}));
 const escalate=requiresStaffEscalation;
 async function notify(org,cid,reason){
  const saved=await db.query("SELECT encrypted_config FROM organization_staff_webhooks WHERE organization_id=$1 AND status='configured'",[org.id]);

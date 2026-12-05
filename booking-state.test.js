@@ -71,6 +71,13 @@ test("guest confirmation requires verified PMS reservation and persisted guest d
   }).ok, true);
 });
 
+test("payment-pending bookings cannot be cancelled while payment may still complete", () => {
+  assert.equal(transitionBooking({ state: "payment_pending" }, "cancelled").code, "transition_not_allowed");
+  assert.equal(transitionBooking({ state: "payment_pending" }, "reconciliation_required", {
+    reasonCode: "payment_outcome_ambiguous",
+  }).ok, true);
+});
+
 test("unknown outcomes and reconciliation require an explicit reason", () => {
   assert.equal(transitionBooking({ state: "reservation_confirm_pending" }, "confirmation_unknown").code,
     "unknown_confirmation_reason_required");

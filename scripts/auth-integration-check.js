@@ -139,6 +139,55 @@ async function main() {
     assert.equal(detail.status, 200);
     assert.equal((await detail.json()).messages.length, 1);
 
+    const taskPayload = { category: "buggy_transport_request", title: "Synthetic buggy pickup", description: "Test-only staff task", conversationId: conversation.id };
+    const taskHeaders = { ...workspaceHeaders, "idempotency-key": "ci-task-create-key-0001" };
+    const taskCreate = await fetch(base + "/api/tasks", { method: "POST", headers: taskHeaders, body: JSON.stringify(taskPayload) });
+    assert.equal(taskCreate.status, 201, "workspace owner should create a tenant-scoped task");
+    const createdTask = (await taskCreate.json()).task;
+    assert.equal(createdTask.status, "pending");
+    assert.equal(createdTask.version, 1);
+
+    const taskDuplicate = await fetch(base + "/api/tasks", { method: "POST", headers: taskHeaders, body: JSON.stringify(taskPayload) });
+    assert.equal(taskDuplicate.status, 200, "identical idempotent task request should return the original task");
+    assert.equal((await taskDuplicate.json()).task.id, createdTask.id);
+
+    const taskKeyConflict = await fetch(base + "/api/tasks", { method: "POST", headers: taskHeaders, body: JSON.stringify({ ...taskPayload, title: "Different task with reused key" }) });
+    assert.equal(taskKeyConflict.status, 409, "reusing an idempotency key for a different payload must conflict");
+
+    const taskList = await fetch(base + "/api/tasks", { headers: workspaceHeaders });
+    assert.equal(taskList.status, 200);
+    assert.ok((await taskList.json()).tasks.some((task) => task.id === createdTask.id));
+
+    const taskOtherTenant = await fetch(base + "/api/tasks", { headers: { cookie: cookies, "x-veyra-workspace": OTHER_TENANT_ID } });
+    assert.equal(taskOtherTenant.status, 403, "task API must reject a workspace without membership");
+
+    const assignTask = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: 1, status: "assigned", assignedToUserId: USER_ID }) });
+    assert.equal(assignTask.status, 200, "task should be assignable to a member of the same workspace");
+    const assignedTask = (await assignTask.json()).task;
+    assert.equal(assignedTask.status, "assigned");
+    assert.equal(assignedTask.version, 2);
+
+    const staleTaskUpdate = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: 1, status: "in_progress" }) });
+    assert.equal(staleTaskUpdate.status, 409, "stale task versions must not overwrite newer changes");
+
+    const startTask = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: 2, status: "in_progress" }) });
+    assert.equal(startTask.status, 200);
+    const progressTask = (await startTask.json()).task;
+
+    const completeTask = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: progressTask.version, status: "completed" }) });
+    assert.equal(completeTask.status, 200);
+    const completedTask = (await completeTask.json()).task;
+    assert.equal(completedTask.status, "completed");
+    assert.ok(completedTask.completed_at, "completion timestamp should be recorded");
+
+    const reassignCompleted = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: completedTask.version, assignedToUserId: null }) });
+    assert.equal(reassignCompleted.status, 409, "terminal tasks must not be reassigned");
+
+    const taskDetail = await fetch(base + "/api/tasks/" + createdTask.id, { headers: workspaceHeaders });
+    assert.equal(taskDetail.status, 200);
+    const taskHistory = await taskDetail.json();
+    assert.equal(taskHistory.events.length, 5, "task history should record creation, assignment and each status transition");
+
     const noteFollowup = await fetch(base + "/api/public/" + TENANT_ID + "/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: conversation.id, message: "What time is breakfast?" }) });
     assert.equal(noteFollowup.status, 200, "guest should be able to continue after an internal staff note");
     const latestAiPrompt = aiCalls.at(-1);

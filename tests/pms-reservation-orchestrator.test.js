@@ -13,6 +13,7 @@ const baseIntent = {
     checkOut: "2027-02-12",
     roomTypeId: "suite",
     guestCount: 2,
+    roomCount: 1,
     guest: { name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test" },
   },
   payment_provider: "paydemo",
@@ -59,6 +60,7 @@ test("creates and persists a PMS reservation only after payment verification", a
   assert.equal(h.registryCalls.length, 1);
   assert.equal(h.registryCalls[0].provider, "livepms");
   assert.equal(h.registryCalls[0].request.guest.name, "Synthetic Guest");
+  assert.equal(h.registryCalls[0].request.roomCount, 1);
   assert.match(h.registryCalls[0].request.idempotencyKey, /^veyra_/);
   assert.equal(h.registryCalls[0].context.credentials.accessToken, "server-only");
   assert.ok(h.calls.some(x => x.sql === "COMMIT"));

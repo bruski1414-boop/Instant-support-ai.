@@ -96,3 +96,5 @@ The orchestrator persists `confirmed` and the PMS booking reference only when th
 Guest details are now carried through the PMS adapter's booking request normalizer after basic validation.
 
 This is a service foundation with synthetic tests. It is **not yet wired to a live payment webhook or guest booking route**, and the repository currently registers only the sandbox PMS adapter, which does not support booking creation. Therefore no live reservation can be created from this code yet. A real PMS adapter, a real payment provider, webhook integration, staff reconciliation workflow, and end-to-end tests remain release blockers.
+
+An authenticated staff action is also exposed at `POST /api/admin/bookings/:bookingIntentId/create-reservation` for owner, admin, or staff roles. It is tenant-scoped to the signed-in workspace and still enforces the persisted `payment_verified` gate. It returns HTTP 202 when the PMS result needs reconciliation and does not expose guest details in the response. This staff action is a controlled fallback, not automatic payment-webhook orchestration.

@@ -10,6 +10,9 @@ function createPublicBookingIntentHandler({ db, pmsRegistry, pmsCredentialVault,
       if (process.env.GUEST_DATA_STORAGE_ENABLED !== "true") {
         return res.status(503).json({ error: "Guest booking is unavailable until the hotel's privacy and data-retention approval is in place." });
       }
+      if (req.body?.privacyAccepted !== true) {
+        return res.status(400).json({ code: "GUEST_PRIVACY_CONFIRMATION_REQUIRED", error: "Please confirm the hotel's guest-data notice before continuing." });
+      }
       const slug = typeof req.params?.slug === "string" ? req.params.slug : "";
       if (!/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(slug)) {
         return res.status(404).json({ error: "Hotel booking is unavailable." });

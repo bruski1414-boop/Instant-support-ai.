@@ -19,6 +19,8 @@ const {PmsIntegrationError,createPmsRegistry,createSandboxAdapter}=require("./pm
 const {createPmsCredentialVault}=require("./pms-credential-vault");
 const {createBookingIntentFromLiveAvailability}=require("./booking-intent-service");
 const {createPmsReservationAfterVerifiedPayment}=require("./pms-reservation-orchestrator");
+const {createPaymentCredentialVault}=require("./payment-credential-vault");
+const {createPaymentWebhookHandler}=require("./payment-webhook-endpoint");
 const {deliverStaffEscalation}=require("./staff-notifications");
 const {encryptWebhookConfig,decryptWebhookConfig,resolvePublicWebhook,postSignedWebhook}=require("./staff-webhook-security");
 function isValidReviewDueDate(value){
@@ -35,6 +37,10 @@ const db=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATABAS
 const storageKnowledgeReader=db?createStorageKnowledgeReader({db}):null;
 const pmsRegistry=createPmsRegistry([createSandboxAdapter()]);
 const pmsCredentialVault=createPmsCredentialVault();
+const paymentCredentialVault=createPaymentCredentialVault();
+// No payment adapter is enabled by default. A hotel-specific provider must be explicitly registered.
+const paymentAdapters=new Map();
+const paymentWebhookHandler=createPaymentWebhookHandler({db,paymentAdapters,credentialVault:paymentCredentialVault,pmsRegistry,pmsCredentialVault});
 const scrypt=promisify(crypto.scrypt);
 const prod=process.env.NODE_ENV==="production";
 const cookie=prod?"__Host-veyra_session":"veyra_session";
@@ -105,6 +111,7 @@ const schema=[
 "CREATE INDEX IF NOT EXISTS pms_webhook_events_org_time_idx ON pms_webhook_events(organization_id,received_at DESC)",
 "CREATE TABLE IF NOT EXISTS booking_intents(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,idempotency_key TEXT NOT NULL,request_sha256 CHAR(64) NOT NULL,booking_details JSONB NOT NULL,state TEXT NOT NULL CHECK(state IN ('awaiting_payment','payment_pending','payment_verified','booking_pending','confirmed','payment_failed','booking_failed','cancelled')),currency CHAR(3) NOT NULL,total_amount_minor BIGINT NOT NULL CHECK(total_amount_minor>0),deposit_amount_minor BIGINT NOT NULL CHECK(deposit_amount_minor>0),balance_amount_minor BIGINT NOT NULL CHECK(balance_amount_minor>=0),payment_provider TEXT NOT NULL DEFAULT '',payment_reference TEXT NOT NULL DEFAULT '',pms_booking_id TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,idempotency_key))",
 "CREATE UNIQUE INDEX IF NOT EXISTS booking_intents_org_id_uq ON booking_intents(organization_id,id)",
+"CREATE TABLE IF NOT EXISTS organization_payment_connections(organization_id UUID PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,merchant_account_id TEXT NOT NULL,endpoint_token_sha256 CHAR(64) NOT NULL UNIQUE,encrypted_webhook_secret TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'disabled' CHECK(status IN ('active','disabled')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
 "CREATE TABLE IF NOT EXISTS payment_checkout_attempts(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL,booking_intent_id UUID NOT NULL,provider TEXT NOT NULL,provider_checkout_id TEXT NOT NULL,merchant_account_id TEXT NOT NULL,hosted_checkout_url TEXT NOT NULL,expected_amount_minor BIGINT NOT NULL CHECK(expected_amount_minor>0),currency CHAR(3) NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','completed','failed','expired')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,provider,provider_checkout_id),FOREIGN KEY(organization_id,booking_intent_id) REFERENCES booking_intents(organization_id,id) ON DELETE CASCADE)",
 "CREATE INDEX IF NOT EXISTS payment_checkout_attempts_org_intent_idx ON payment_checkout_attempts(organization_id,booking_intent_id)",
 "CREATE TABLE IF NOT EXISTS payment_webhook_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,provider_event_id TEXT NOT NULL,payload_sha256 CHAR(64) NOT NULL,event_type TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('received','processed','ignored')),received_at TIMESTAMPTZ NOT NULL DEFAULT now(),processed_at TIMESTAMPTZ,UNIQUE(organization_id,provider,provider_event_id))",
@@ -132,6 +139,7 @@ async function auth(q,r,n){
 function role(){const ok=Array.from(arguments);return(q,r,n)=>ok.includes(q.actor.role)?n():r.status(403).json({error:"Insufficient permissions."});}
 async function audit(a,action,type,id){await db.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)",[a.organization_id,a.user_id,action,type||null,id||null]);}
 app.use("/api/admin/storage",requireDb,createStorageRouter({db,auth,role,audit}));
+app.post("/api/payments/webhooks/:endpointToken",requireDb,paymentWebhookHandler);
 const escalate=requiresStaffEscalation;
 async function notify(org,cid,reason){
  const saved=await db.query("SELECT encrypted_config FROM organization_staff_webhooks WHERE organization_id=$1 AND status='configured'",[org.id]);

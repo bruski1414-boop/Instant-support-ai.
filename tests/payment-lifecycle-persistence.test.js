@@ -98,7 +98,7 @@ test("rejects missing cryptographically verified evidence before database access
 });
 
 test("rejects missing, ambiguous, or non-canonical event timestamps before database access", async () => {
-  for (const occurredAt of [undefined, "2026-12-02", "2026-12-02T12:00:00Z", "2026-02-30T12:00:00.000Z"]) {
+  for (const occurredAt of [undefined, "2026-12-02", "2026-12-02T12:00:00Z", "2026-02-30T12:00:00.000Z", "0000-01-01T00:00:00.000Z", "+010000-01-01T00:00:00.000Z"]) {
     const fake = fakeDb();
     const invalidEvent = { ...event };
     if (occurredAt === undefined) delete invalidEvent.occurredAt;

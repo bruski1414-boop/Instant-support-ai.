@@ -149,3 +149,8 @@ Public booking creation issues a cryptographically random guest access token and
 ## PMS reservation boundary validation
 
 Before any production PMS create call, Veyra revalidates persisted check-in/check-out dates as real ISO calendar dates with a positive stay of at most 366 nights. External PMS reservation references are restricted to a bounded safe identifier character set before being persisted or returned. Invalid persisted data is failed closed and escalated for staff review rather than sent to the provider.
+
+
+## Provider-side checkout idempotency requirement
+
+Every registered payment adapter must explicitly declare `supportsIdempotency: true`. Its `createCheckout` implementation must forward the supplied idempotency key to the provider and rely on the provider's documented idempotency behavior so a retry after a network timeout or uncertain database commit returns the same checkout rather than creating a second chargeable session. The adapter contract rejects providers that do not make this guarantee. This declaration is a contract assertion, not proof that a future provider implementation is correct; each real adapter still needs provider-specific tests and review of the provider's idempotency semantics before it can be enabled. No real provider adapter is currently registered.

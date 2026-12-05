@@ -31,7 +31,10 @@ function validateEvidence({ db, organizationId, provider, event, rawBody }) {
       !SAFE_ID.test(event.merchantAccountId || "") ||
       !Number.isSafeInteger(event.amountMinor) || event.amountMinor <= 0 ||
       !CURRENCY.test(event.currency || "") ||
-      !["succeeded", "failed"].includes(event.status)) {
+      !["succeeded", "failed"].includes(event.status) ||
+      typeof event.occurredAt !== "string" ||
+      !Number.isFinite(new Date(event.occurredAt).getTime()) ||
+      new Date(event.occurredAt).toISOString() !== event.occurredAt) {
     throw new PaymentPersistenceError("INVALID_VERIFIED_EVENT", "The payment adapter returned incomplete verified evidence.", 400);
   }
 }

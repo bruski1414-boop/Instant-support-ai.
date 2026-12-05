@@ -53,12 +53,14 @@ function normalizeBookingRequest(input = {}) {
   const dates = validateDateRange(input);
   const roomTypeId = typeof input.roomTypeId === "string" ? input.roomTypeId.trim() : "";
   const guestCount = input.guestCount;
+  const roomCount = input.roomCount === undefined ? 1 : input.roomCount;
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
   if (!roomTypeId || roomTypeId.length > 120 || !Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20 ||
+      !Number.isInteger(roomCount) || roomCount < 1 || roomCount > 20 ||
       !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey)) {
     throw new PmsIntegrationError("INVALID_BOOKING_REQUEST", "Room type, guest count and idempotency key are required.");
   }
-  const request = { ...dates, roomTypeId, guestCount, idempotencyKey };
+  const request = { ...dates, roomTypeId, guestCount, roomCount, idempotencyKey };
   if (input.guest !== undefined) {
     const guest = input.guest;
     const name = guest && typeof guest.name === "string" ? guest.name.trim().replace(/\s+/g, " ") : "";

@@ -32,7 +32,7 @@ test("public booking resolves tenant from slug and returns only safe booking sum
     createIntent: async args => {
       received = args;
       return { id: "intent-1", state: "awaiting_payment", currency: "THB",
-        totalAmountMinor: 10001, depositAmountMinor: 5001,
+        totalAmountMinor: 10001, depositAmountMinor: 5001, guestAccessToken: "A".repeat(43),
         balanceAmountMinor: 5000, duplicate: false,
         guest: { name: "Private Guest", phone: "+447700900123" } };
     },
@@ -46,7 +46,7 @@ test("public booking resolves tenant from slug and returns only safe booking sum
   assert.equal(res.statusCode, 201);
   assert.deepEqual(res.body, { bookingIntentId: "intent-1", state: "awaiting_payment",
     currency: "THB", totalAmountMinor: 10001, depositAmountMinor: 5001,
-    balanceAmountMinor: 5000, depositPercent: 50, duplicate: false });
+    balanceAmountMinor: 5000, depositPercent: 50, duplicate: false, guestAccessToken: "A".repeat(43) });
   assert.equal(JSON.stringify(res.body).includes("Private Guest"), false);
   if (previous === undefined) delete process.env.GUEST_DATA_STORAGE_ENABLED;
   else process.env.GUEST_DATA_STORAGE_ENABLED = previous;

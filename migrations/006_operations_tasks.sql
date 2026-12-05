@@ -45,7 +45,7 @@ ALTER TABLE task_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE task_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY task_events_tenant_isolation ON task_events USING (tenant_id = app_current_tenant_id()) WITH CHECK (tenant_id = app_current_tenant_id());
 -- RLS blocks mutation even when a runtime role receives broad table grants.
-CREATE POLICY task_events_no_update ON task_events FOR UPDATE USING (false);
-CREATE POLICY task_events_no_delete ON task_events FOR DELETE USING (false);
+CREATE POLICY task_events_no_update ON task_events AS RESTRICTIVE FOR UPDATE USING (false);
+CREATE POLICY task_events_no_delete ON task_events AS RESTRICTIVE FOR DELETE USING (false);
 REVOKE UPDATE, DELETE ON task_events FROM PUBLIC;
 COMMIT;

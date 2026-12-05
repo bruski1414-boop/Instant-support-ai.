@@ -12,6 +12,7 @@ const event = {
   amountMinor: 60000,
   currency: "EUR",
   status: "succeeded",
+  occurredAt: "2026-12-02T11:59:59.000Z",
 };
 const rawBody = Buffer.from('{"synthetic":true}');
 function fakeDb({ duplicate = false, mismatch = false, bookingState = "payment_pending" } = {}) {
@@ -94,6 +95,23 @@ test("rejects missing cryptographically verified evidence before database access
     error => error instanceof PaymentPersistenceError && error.code === "INVALID_VERIFIED_EVENT",
   );
   assert.equal(fake.calls.length, 0);
+});
+
+test("rejects missing, ambiguous, or non-canonical event timestamps before database access", async () => {
+  for (const occurredAt of [undefined, "2026-12-02", "2026-12-02T12:00:00Z", "2026-02-30T12:00:00.000Z"]) {
+    const fake = fakeDb();
+    const invalidEvent = { ...event };
+    if (occurredAt === undefined) delete invalidEvent.occurredAt;
+    else invalidEvent.occurredAt = occurredAt;
+    await assert.rejects(
+      persistVerifiedPaymentEvent({
+        db: fake.db, organizationId: "hotel-a", provider: "paydemo",
+        event: invalidEvent, rawBody,
+      }),
+      error => error instanceof PaymentPersistenceError && error.code === "INVALID_VERIFIED_EVENT",
+    );
+    assert.equal(fake.calls.length, 0);
+  }
 });
 
 test("rejects reuse of an event ID with a different raw-body digest", async () => {

@@ -114,3 +114,12 @@ The repository now includes `payment-webhook-endpoint.js` and an encrypted `paym
 The schema now includes `organization_payment_connections`. A guarded provisioning helper refuses to create a connection unless that provider adapter is explicitly registered. The server currently registers **no payment provider adapters**, so the public webhook route is intentionally dormant and returns a generic unavailable/provider-disabled response. There is no admin UI or route for configuring a provider yet, and no provider secret should be entered into this application until a specific provider has been selected, reviewed, and implemented.
 
 Synthetic tests cover opaque token hashing, tenant resolution, unknown endpoint behavior, merchant-account mismatch, disabled-provider protection, and encrypted secret storage. These tests do not validate any real provider's signature scheme or prove a live payment can be accepted.
+
+
+## Tenant-scoped hosted checkout creation
+
+The repository now includes `booking-checkout-service.js` and an authenticated staff endpoint at `POST /api/admin/bookings/:bookingIntentId/checkout`. The service loads the booking intent under the signed-in organization's scope, requires the `awaiting_payment` state, and derives the requested amount from the persisted deposit. It checks that the stored deposit is exactly 50% of the saved total, then uses the hotel's active payment connection and a registered adapter. It validates the returned checkout amount, currency, merchant account, pending status, and allowlisted HTTPS host before persisting the attempt and moving the booking to `payment_pending`.
+
+Checkout attempts now have a tenant/booking-scoped idempotency key. Retries return the existing checkout instead of asking the provider to create another session. The booking's PMS provider and payment provider are treated as separate integration identities.
+
+The endpoint remains dormant by default: the server registers no payment adapter, and no active hotel payment connection is configured through a setup UI. The provider call is a service-level integration boundary, not evidence of a live payment integration. Provider-specific credentials, signature verification, guest-facing checkout, and end-to-end tests remain release blockers.

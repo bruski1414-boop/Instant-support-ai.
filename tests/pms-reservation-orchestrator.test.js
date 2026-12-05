@@ -42,7 +42,7 @@ function makeHarness({ intent = baseIntent, pmsResult, pmsError, connection = tr
     async createBooking(provider, request, context) {
       registryCalls.push({ provider, request, context });
       if (pmsError) throw pmsError;
-      return pmsResult || { bookingId: "pms-booking-001", status: "confirmed" };
+      return pmsResult === undefined ? { bookingId: "pms-booking-001", status: "confirmed" } : pmsResult;
     },
   };
   const pmsCredentialVault = { decrypt(value) { assert.equal(value, "ciphertext"); return { accessToken: "server-only" }; } };

@@ -1,0 +1,89 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createBookingCheckout } = require("../booking-checkout-service");
+
+const org = "11111111-1111-4111-8111-111111111111";
+const bookingId = "22222222-2222-4222-8222-222222222222";
+const key = "checkout_request_12345";
+
+function harness({ booking = {}, prior = null, connection = null, adapter = null } = {}) {
+  const calls = [];
+  const client = { async query(sql, args) {
+    calls.push({ sql, args });
+    if (sql.includes("SELECT id,provider,state,total_amount_minor")) return {
+      rowCount: 1, rows: [{ id: bookingId, provider: "paydemo", state: "awaiting_payment",
+        total_amount_minor: "10001", deposit_amount_minor: "5001", currency: "THB", ...booking }],
+    };
+    if (sql.includes("SELECT provider_checkout_id")) return prior
+      ? { rowCount: 1, rows: [prior] } : { rowCount: 0, rows: [] };
+    if (sql.includes("SELECT provider,merchant_account_id")) return connection
+      ? { rowCount: 1, rows: [connection] } : { rowCount: 1, rows: [{ provider: "paydemo", merchant_account_id: "acct-1" }] };
+    if (sql.includes("UPDATE booking_intents")) return { rowCount: 1, rows: [] };
+    return { rowCount: 1, rows: [] };
+  }, release() {} };
+  const db = { connect: async () => client };
+  const paymentAdapter = adapter || {
+    providerKey: "paydemo", allowedCheckoutHosts: ["checkout.example"],
+    async createCheckout(request) {
+      assert.equal(request.amountMinor, 5001);
+      assert.equal(request.accountContext.merchantAccountId, "acct-1");
+      return { checkoutId: "checkout-1", merchantAccountId: "acct-1",
+        checkoutUrl: "https://checkout.example/session/1", amountMinor: 5001,
+        currency: "THB", status: "pending" };
+    },
+    async verifyWebhook() {},
+  };
+  return { db, calls, paymentAdapters: new Map([["paydemo", paymentAdapter]]) };
+}
+
+test("checkout amount is derived from saved 50% deposit, never client supplied", async () => {
+  const h = harness();
+  const result = await createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key });
+  assert.equal(result.amountMinor, 5001);
+  assert.equal(result.checkoutUrl, "https://checkout.example/session/1");
+  assert.equal(result.duplicate, false);
+  const insert = h.calls.find(x => x.sql.includes("INSERT INTO payment_checkout_attempts"));
+  assert.equal(insert.args[6], 5001);
+  assert.equal(h.calls.some(x => x.sql === "COMMIT"), true);
+});
+
+test("checkout refuses a booking that is not awaiting payment", async () => {
+  const h = harness({ booking: { state: "payment_pending" } });
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key }), /not ready/);
+});
+
+test("checkout fails closed without an active matching hotel payment connection", async () => {
+  const h = harness({ connection: { provider: "otherpay", merchant_account_id: "acct-1" } });
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key }), /not active/);
+});
+
+test("checkout rejects a provider response for another merchant account", async () => {
+  const h = harness({ adapter: {
+    providerKey: "paydemo", allowedCheckoutHosts: ["checkout.example"],
+    async createCheckout() { return { checkoutId: "checkout-1", merchantAccountId: "acct-other",
+      checkoutUrl: "https://checkout.example/session/1", amountMinor: 5001, currency: "THB", status: "pending" }; },
+    async verifyWebhook() {},
+  } });
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key }), /different merchant/);
+});
+
+test("idempotent retry returns the existing checkout without calling provider", async () => {
+  let providerCalls = 0;
+  const h = harness({ prior: { provider_checkout_id: "old-checkout", merchant_account_id: "acct-1",
+    hosted_checkout_url: "https://checkout.example/session/old", expected_amount_minor: "5001",
+    currency: "THB", status: "pending" }, adapter: {
+      providerKey: "paydemo", allowedCheckoutHosts: ["checkout.example"],
+      async createCheckout() { providerCalls++; throw new Error("must not call"); },
+      async verifyWebhook() {},
+    } });
+  const result = await createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key });
+  assert.equal(result.duplicate, true);
+  assert.equal(result.checkoutId, "old-checkout");
+  assert.equal(providerCalls, 0);
+});
+
+test("checkout validates tenant and idempotency identifiers", async () => {
+  const h = harness();
+  await assert.rejects(() => createBookingCheckout({ ...h, organizationId: "org", bookingIntentId: bookingId, idempotencyKey: key }), /valid tenant/);
+});

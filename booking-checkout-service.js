@@ -16,7 +16,7 @@ class BookingCheckoutError extends Error {
 }
 
 async function createBookingCheckout({
-  db, organizationId, bookingIntentId, idempotencyKey, paymentAdapters, guestAccessToken,
+  db, organizationId, bookingIntentId, idempotencyKey, paymentAdapters, guestAccessToken, staffAuthorized = false,
 }) {
   if (!db || typeof db.connect !== "function" ||
       typeof organizationId !== "string" || !UUID.test(organizationId) ||
@@ -41,7 +41,7 @@ async function createBookingCheckout({
       throw new BookingCheckoutError("BOOKING_NOT_FOUND", "Booking request not found.", 404);
     }
     const booking = bookingResult.rows[0];
-    if (!matchesGuestBookingAccessToken(guestAccessToken, booking.guest_access_token_sha256)) {
+    if (!staffAuthorized && !matchesGuestBookingAccessToken(guestAccessToken, booking.guest_access_token_sha256)) {
       throw new BookingCheckoutError("GUEST_BOOKING_ACCESS_DENIED", "The booking access details are invalid or expired.", 403);
     }
 

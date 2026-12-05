@@ -52,6 +52,8 @@ test("booking responses expose only a validated provider ID and status", () => {
     bookingId: "provider-123", status: "confirmed",
   });
   assert.throws(() => normalizeBooking({ bookingId: "provider-123", status: "unknown" }), PmsIntegrationError);
+  assert.throws(() => normalizeBooking({ bookingId: "provider-123\\nInjected", status: "confirmed" }), PmsIntegrationError);
+  assert.throws(() => normalizeBooking({ bookingId: "  ", status: "confirmed" }), PmsIntegrationError);
 });
 
 test("registry advertises sandbox mode without claiming production readiness", async () => {

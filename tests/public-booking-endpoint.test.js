@@ -39,7 +39,7 @@ test("public booking resolves tenant from slug and returns only safe booking sum
   });
   const res = response();
   await handler({ params: { slug: "hotel-one", provider: "pmsdemo" },
-    body: { guestConfirmed: true, guest: { name: "Private Guest" }, totalAmountMinor: 1 } }, res, error => { throw error; });
+    body: { guestConfirmed: true, privacyAccepted: true, guest: { name: "Private Guest" }, totalAmountMinor: 1 } }, res, error => { throw error; });
   assert.equal(received.organizationId, "tenant-uuid");
   assert.equal(received.provider, "pmsdemo");
   assert.equal(received.input.totalAmountMinor, 1);
@@ -111,6 +111,21 @@ test("public booking rejects malformed slugs without querying tenant data", asyn
   await handler({ params: { slug: "../other", provider: "pmsdemo" }, body: {} }, res, error => { throw error; });
   assert.equal(res.statusCode, 404);
   assert.equal(queried, false);
+  if (previous === undefined) delete process.env.GUEST_DATA_STORAGE_ENABLED;
+  else process.env.GUEST_DATA_STORAGE_ENABLED = previous;
+});
+
+test("public booking requires explicit guest acknowledgement of the data notice", async () => {
+  const previous = process.env.GUEST_DATA_STORAGE_ENABLED;
+  process.env.GUEST_DATA_STORAGE_ENABLED = "true";
+  let called = false;
+  const handler = createPublicBookingIntentHandler({ ...deps, createIntent: async () => { called = true; } });
+  const res = response();
+  await handler({ params: { slug: "hotel-one", provider: "pmsdemo" },
+    body: { guestConfirmed: true } }, res, error => { throw error; });
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.code, "GUEST_PRIVACY_CONFIRMATION_REQUIRED");
+  assert.equal(called, false);
   if (previous === undefined) delete process.env.GUEST_DATA_STORAGE_ENABLED;
   else process.env.GUEST_DATA_STORAGE_ENABLED = previous;
 });

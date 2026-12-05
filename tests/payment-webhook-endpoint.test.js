@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  createWebhookEndpointToken, hashWebhookEndpointToken,
+  createWebhookEndpointToken, hashWebhookEndpointToken, provisionPaymentWebhookConnection,
   resolvePaymentWebhookConnection, createPaymentWebhookHandler,
 } = require("../payment-webhook-endpoint");
 
@@ -73,4 +73,33 @@ test("webhook handler checks tenant merchant identity before persisting", async 
   });
   assert.equal(response.code, 400);
   assert.equal(persisted, false);
+});
+
+test("connection provisioning requires an explicitly registered provider adapter", async () => {
+  let inserted = false;
+  await assert.rejects(() => provisionPaymentWebhookConnection({
+    db: { query: async () => { inserted = true; } },
+    organizationId: "org-1", provider: "paydemo", merchantAccountId: "acct-1",
+    webhookSecret: "s".repeat(32), paymentAdapters: new Map(),
+    credentialVault: { encrypt: () => "encrypted" },
+  }), /approved provider adapter/);
+  assert.equal(inserted, false);
+});
+
+test("provisioning stores only the endpoint-token hash and encrypted secret", async () => {
+  let args;
+  const result = await provisionPaymentWebhookConnection({
+    db: { query: async (_sql, values) => { args = values; } },
+    organizationId: "org-1", provider: "paydemo", merchantAccountId: "acct-1",
+    webhookSecret: "s".repeat(32), paymentAdapters: new Map([["paydemo", {}]]),
+    credentialVault: { encrypt: value => { assert.equal(value.webhookSecret, "s".repeat(32)); return "encrypted-secret"; } },
+  });
+  assert.match(result.endpointToken, /^[A-Za-z0-9_-]{40,64}$/);
+  assert.equal(args[0], "org-1");
+  assert.equal(args[1], "paydemo");
+  assert.equal(args[2], "acct-1");
+  assert.equal(args[3], hashWebhookEndpointToken(result.endpointToken));
+  assert.equal(args[4], "encrypted-secret");
+  assert.equal(args.includes(result.endpointToken), false);
+  assert.equal(args.includes("s".repeat(32)), false);
 });

@@ -111,7 +111,7 @@ test("does not claim confirmation when the PMS returns a pending status", async 
   const result = await createPmsReservationAfterVerifiedPayment({ ...h, organizationId: "hotel-a", bookingIntentId: "intent-123" });
   assert.equal(result.state, "booking_pending");
   assert.equal(result.requiresStaffReview, true);
-  assert.equal(h.calls.some(x => x.sql.startsWith("UPDATE booking_intents SET state='confirmed'")), false);
+  assert.equal(h.calls.some(x => typeof x.sql === "string" && x.sql.startsWith("UPDATE booking_intents SET state='confirmed'")), false);
 });
 
 test("never reads another hotel's booking intent or PMS credentials", async () => {

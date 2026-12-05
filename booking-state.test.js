@@ -18,6 +18,7 @@ test("a hold can only be marked held with a provider reference and future expiry
   assert.equal(transitionBooking(current, "held").code, "valid_provider_hold_required");
   assert.equal(transitionBooking(current, "held", {
     providerHoldRef: "hold-123",
+    providerHoldStatus: "held",
     holdExpiresAt: "2000-01-01T00:00:00.000Z",
   }).code, "valid_provider_hold_required");
   const result = transitionBooking(current, "held", {
@@ -43,6 +44,8 @@ test("payment verification requires trusted verification evidence and a payment 
   assert.equal(transitionBooking(current, "payment_verified", {
     paymentVerified: true,
     paymentReference: "pay-1",
+    paymentVerificationSource: "signed_webhook",
+    paymentVerifiedAt: new Date().toISOString(),
   }).ok, true);
 });
 

@@ -131,7 +131,7 @@ async function loadTasks(){
     detail.append(heading,meta,description,tag);item.append(detail);
     if(!["completed","cancelled"].includes(task.status)){
       const actions=document.createElement("div");actions.style.display="flex";actions.style.gap="6px";actions.style.flexWrap="wrap";
-      const choices=task.status==="pending"?[["needs_attention","Needs attention"],["cancelled","Cancel"]]:task.status==="assigned"?[["in_progress","Start"],["cancelled","Cancel"]]:task.status==="in_progress"?[["completed","Complete"],["needs_attention","Needs attention"]]:[["assigned","Return to assigned"],["cancelled","Cancel"]];
+      const choices=task.status==="pending"?[["needs_attention","Needs attention"],["cancelled","Cancel"]]:task.status==="assigned"?[["in_progress","Start"],["cancelled","Cancel"]]:task.status==="in_progress"?[["completed","Complete"],["needs_attention","Needs attention"]]:[["cancelled","Cancel"]];
       for(const [next,label] of choices){
         const button=document.createElement("button");button.type="button";button.className="btn";button.textContent=label;
         button.addEventListener("click",async()=>{button.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:next})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Task update failed.";button.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task updated.";await loadTasks();});

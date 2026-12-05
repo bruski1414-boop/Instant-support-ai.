@@ -276,3 +276,19 @@ test("production provider operations require validated server-side hotel credent
   assert.equal(calls.length, 3);
   assert.ok(calls.every(([, credentials]) => credentials.accessToken === "server-only-token"));
 });
+
+test("PMS booking requests preserve validated guest details for the reservation", () => {
+  const request = normalizeBookingRequest({
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe",
+    guestCount: 2, idempotencyKey: "booking_req_12345",
+    guest: { name: "  Synthetic   Guest ", phone: "+447700900123", email: "GUEST@example.test" },
+  });
+  assert.deepEqual(request.guest, {
+    name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test",
+  });
+  assert.throws(() => normalizeBookingRequest({
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe",
+    guestCount: 2, idempotencyKey: "booking_req_12345",
+    guest: { name: "Guest", phone: "not-a-phone" },
+  }), error => error.code === "INVALID_GUEST_DETAILS");
+});

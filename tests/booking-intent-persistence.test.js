@@ -8,7 +8,7 @@ const now = new Date();
 const input = {
   checkIn: "2027-01-10", checkOut: "2027-01-13",
   guest: { name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test" },
-  roomTypeId: "deluxe-king", guestCount: 2, currency: "EUR",
+  roomTypeId: "deluxe-king", guestCount: 2, roomCount: 1, currency: "EUR",
   idempotencyKey: "booking_test_key_001", guestConfirmed: true,
 };
 const quote = {

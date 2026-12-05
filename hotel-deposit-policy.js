@@ -66,7 +66,7 @@ function validateDepositPolicyInput(body = {}) {
   const maximum = body.maxDepositAmount ?? null;
   const validAmount = (value) => typeof value === "string" && DECIMAL_AMOUNT.test(value);
   const validPercent = (value) =>
-    (typeof value === "number" || (typeof value === "string" && /^(?:[0-9]{1,3})(?:\\.[0-9]{1,2})?$/.test(value))) &&
+    (typeof value === "number" || (typeof value === "string" && /^(?:[0-9]{1,3})(?:\.[0-9]{1,2})?$/.test(value))) &&
     Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) <= 100;
   const valid = ["percentage", "fixed"].includes(depositType) &&
     CURRENCY_CODE.test(currency) && typeof enabled === "boolean" &&

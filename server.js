@@ -408,7 +408,7 @@ function createApp(options = {}) {
     if (!validUuid(req.params.id)) return res.status(400).json({ error: "Invalid task ID." });
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
-        if (!["owner", "admin", "staff", "viewer"].includes(role)) return { forbiddenRole: true };
+        if (!["owner", "admin", "staff"].includes(role)) return { forbiddenRole: true };
         const task = await client.query("SELECT * FROM tasks WHERE tenant_id = $1 AND id = $2", [tenantId, req.params.id]);
         if (!task.rows[0]) return null;
         const events = await client.query("SELECT id, actor_user_id, event_type, previous_status, new_status, note, created_at FROM task_events WHERE tenant_id = $1 AND task_id = $2 ORDER BY created_at ASC LIMIT 200", [tenantId, req.params.id]);

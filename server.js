@@ -227,7 +227,7 @@ r.status(result.duplicate?200:201).json(result);
 if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});
 n(e);
 }});
-app.post("/api/admin/bookings/:bookingIntentId/checkout",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{const result=await createBookingCheckout({db,organizationId:q.actor.organization_id,bookingIntentId:q.params.bookingIntentId,idempotencyKey:q.body?.idempotencyKey,paymentAdapters});r.status(result.duplicate?200:201).json(result);}catch(e){if(e instanceof BookingCheckoutError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}});
+app.post("/api/admin/bookings/:bookingIntentId/checkout",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{const result=await createBookingCheckout({db,organizationId:q.actor.organization_id,bookingIntentId:q.params.bookingIntentId,idempotencyKey:q.body?.idempotencyKey,paymentAdapters,staffAuthorized:true});r.status(result.duplicate?200:201).json(result);}catch(e){if(e instanceof BookingCheckoutError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}});
 app.post("/api/admin/bookings/:bookingIntentId/create-reservation",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{
 const result=await createPmsReservationAfterVerifiedPayment({
 db,pmsRegistry,pmsCredentialVault,organizationId:q.actor.organization_id,

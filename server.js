@@ -338,6 +338,147 @@ function createApp(options = {}) {
     } catch (error) { return workspaceFailure(res, error, "Veyra workspace list failed:"); }
   });
 
+  // Veyra Operations: authenticated, tenant-scoped internal work queue.
+  app.get("/api/tasks", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const status = typeof req.query.status === "string" ? req.query.status : "";
+    const category = typeof req.query.category === "string" ? req.query.category : "";
+    const statuses = ["pending", "assigned", "in_progress", "completed", "cancelled", "needs_attention"];
+    const categories = ["housekeeping_request", "buggy_transport_request", "maintenance_request", "restaurant_enquiry", "concierge_request", "other_staff_request"];
+    if ((status && !statuses.includes(status)) || (category && !categories.includes(category))) return res.status(400).json({ error: "Invalid task filter." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin", "staff", "viewer"].includes(role)) return { forbiddenRole: true };
+        const result = await client.query(
+          "SELECT id, conversation_id, category, title, description, status, priority, assigned_to_user_id, created_by, version, created_at, updated_at, completed_at FROM tasks WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR category = $3) ORDER BY CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END, updated_at DESC LIMIT 100",
+          [tenantId, status, category],
+        );
+        return { tasks: result.rows };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view tasks." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra task list failed:"); }
+  });
+
+  app.post("/api/tasks", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const category = req.body?.category;
+    const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+    const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
+    const conversationId = req.body?.conversationId || null;
+    const idempotencyKey = typeof req.get("idempotency-key") === "string" ? req.get("idempotency-key") : req.body?.idempotencyKey;
+    const categories = ["housekeeping_request", "buggy_transport_request", "maintenance_request", "restaurant_enquiry", "concierge_request", "other_staff_request"];
+    if (!categories.includes(category) || !title || title.length > 160 || description.length > 4000 ||
+        (conversationId && !validUuid(conversationId)) || typeof idempotencyKey !== "string" || idempotencyKey.length < 16 || idempotencyKey.length > 128) {
+      return res.status(400).json({ error: "Provide a valid category, title, optional conversation, bounded description, and 16–128 character idempotency key." });
+    }
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin", "staff"].includes(role)) return { forbiddenRole: true };
+        if (conversationId) {
+          const conversation = await client.query("SELECT id FROM conversations WHERE tenant_id = $1 AND id = $2", [tenantId, conversationId]);
+          if (!conversation.rows[0]) return { invalidConversation: true };
+        }
+        const inserted = await client.query(
+          "INSERT INTO tasks (tenant_id, conversation_id, category, title, description, created_by, idempotency_key) VALUES ($1,$2,$3,$4,$5,'staff',$6) ON CONFLICT (tenant_id,idempotency_key) DO NOTHING RETURNING *",
+          [tenantId, conversationId, category, title, description, idempotencyKey],
+        );
+        let task = inserted.rows[0];
+        const duplicate = !task;
+        if (!task) task = (await client.query("SELECT * FROM tasks WHERE tenant_id = $1 AND idempotency_key = $2", [tenantId, idempotencyKey])).rows[0];
+        if (!task) throw new Error("Task idempotency lookup failed.");
+        if (!duplicate) {
+          await client.query("INSERT INTO task_events (tenant_id, task_id, actor_user_id, event_type, new_status) VALUES ($1,$2,$3,'created','pending')", [tenantId, task.id, req.auth.user.id]);
+          await client.query("INSERT INTO audit_events (tenant_id, actor_user_id, action, resource_type, resource_id) VALUES ($1,$2,'task.created','task',$3)", [tenantId, req.auth.user.id, task.id]);
+        }
+        return { task, duplicate };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Only workspace owners, admins, and staff can create tasks." });
+      if (scoped.result.invalidConversation) return res.status(400).json({ error: "Conversation does not exist in this workspace." });
+      return res.status(scoped.result.duplicate ? 200 : 201).json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra task create failed:"); }
+  });
+
+  app.get("/api/tasks/:id", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    if (!validUuid(req.params.id)) return res.status(400).json({ error: "Invalid task ID." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin", "staff", "viewer"].includes(role)) return { forbiddenRole: true };
+        const task = await client.query("SELECT * FROM tasks WHERE tenant_id = $1 AND id = $2", [tenantId, req.params.id]);
+        if (!task.rows[0]) return null;
+        const events = await client.query("SELECT id, actor_user_id, event_type, previous_status, new_status, note, created_at FROM task_events WHERE tenant_id = $1 AND task_id = $2 ORDER BY created_at ASC LIMIT 200", [tenantId, req.params.id]);
+        return { task: task.rows[0], events: events.rows };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result?.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view tasks." });
+      if (!scoped.result) return res.status(404).json({ error: "Task not found." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra task detail failed:"); }
+  });
+
+  app.patch("/api/tasks/:id", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    if (!validUuid(req.params.id)) return res.status(400).json({ error: "Invalid task ID." });
+    const version = Number(req.body?.version);
+    const status = req.body?.status;
+    const assignee = req.body?.assignedToUserId ?? null;
+    const hasStatus = Object.hasOwn(req.body || {}, "status");
+    const hasAssignee = Object.hasOwn(req.body || {}, "assignedToUserId");
+    if (!Number.isInteger(version) || version < 1 || (!hasStatus && !hasAssignee) ||
+        (hasStatus && !["pending","assigned","in_progress","completed","cancelled","needs_attention"].includes(status)) ||
+        (hasAssignee && assignee !== null && !validUuid(assignee))) return res.status(400).json({ error: "Provide a valid task version and a supported status or assignee change." });
+    const allowed = {
+      pending: ["assigned","cancelled","needs_attention"],
+      assigned: ["in_progress","pending","cancelled","needs_attention"],
+      in_progress: ["completed","assigned","needs_attention"],
+      needs_attention: ["assigned","cancelled"],
+      completed: [], cancelled: [],
+    };
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin", "staff"].includes(role)) return { forbiddenRole: true };
+        const current = await client.query("SELECT * FROM tasks WHERE tenant_id = $1 AND id = $2 FOR UPDATE", [tenantId, req.params.id]);
+        if (!current.rows[0]) return null;
+        const task = current.rows[0];
+        if (task.version !== version) return { conflict: true };
+        if (hasStatus && status !== task.status && !allowed[task.status].includes(status)) return { invalidTransition: true };
+        if (hasAssignee && assignee) {
+          const member = await client.query("SELECT user_id FROM memberships WHERE tenant_id = $1 AND user_id = $2", [tenantId, assignee]);
+          if (!member.rows[0]) return { invalidAssignee: true };
+        }
+        if (hasStatus && status === "assigned" && !(hasAssignee ? assignee : task.assigned_to_user_id)) return { missingAssignee: true };
+        const nextStatus = hasStatus ? status : task.status;
+        const nextAssignee = hasAssignee ? assignee : task.assigned_to_user_id;
+        const updated = await client.query(
+          "UPDATE tasks SET status = $1, assigned_to_user_id = $2, version = version + 1, updated_at = now(), completed_at = CASE WHEN $1 = 'completed' THEN now() ELSE NULL END WHERE tenant_id = $3 AND id = $4 AND version = $5 RETURNING *",
+          [nextStatus, nextAssignee, tenantId, req.params.id, version],
+        );
+        if (!updated.rows[0]) return { conflict: true };
+        if (nextStatus !== task.status) await client.query(
+          "INSERT INTO task_events (tenant_id, task_id, actor_user_id, event_type, previous_status, new_status) VALUES ($1,$2,$3,'status_changed',$4,$5)",
+          [tenantId, task.id, req.auth.user.id, task.status, nextStatus],
+        );
+        if (nextAssignee !== task.assigned_to_user_id) await client.query(
+          "INSERT INTO task_events (tenant_id, task_id, actor_user_id, event_type, note) VALUES ($1,$2,$3,'assigned',$4)",
+          [tenantId, task.id, req.auth.user.id, nextAssignee ? "Assigned to staff member." : "Assignment cleared."],
+        );
+        await client.query("INSERT INTO audit_events (tenant_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'task.updated','task',$3,$4::jsonb)", [tenantId, req.auth.user.id, task.id, JSON.stringify({ status: nextStatus, assigned: Boolean(nextAssignee), version: updated.rows[0].version })]);
+        return { task: updated.rows[0] };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result?.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot update tasks." });
+      if (scoped.result?.conflict) return res.status(409).json({ error: "Task changed. Refresh and try again." });
+      if (scoped.result?.invalidTransition) return res.status(409).json({ error: "That task status transition is not allowed." });
+      if (scoped.result?.invalidAssignee) return res.status(400).json({ error: "Assignee is not a member of this workspace." });
+      if (scoped.result?.missingAssignee) return res.status(400).json({ error: "Assign a staff member before moving the task to assigned." });
+      if (!scoped.result) return res.status(404).json({ error: "Task not found." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra task update failed:"); }
+  });
+
   app.get("/api/knowledge", requireAuth, async (req, res) => {
     const tenantId = selectedTenant(req, res); if (!tenantId) return;
     try {

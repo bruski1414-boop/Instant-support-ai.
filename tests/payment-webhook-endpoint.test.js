@@ -91,7 +91,7 @@ test("provisioning stores only the endpoint-token hash and encrypted secret", as
   const result = await provisionPaymentWebhookConnection({
     db: { query: async (_sql, values) => { args = values; } },
     organizationId: "org-1", provider: "paydemo", merchantAccountId: "acct-1",
-    webhookSecret: "s".repeat(32), paymentAdapters: new Map([["paydemo", {}]]),
+    webhookSecret: "s".repeat(32), paymentAdapters: new Map([["paydemo", { providerKey: "paydemo" }]]),
     credentialVault: { encrypt: value => { assert.equal(value.webhookSecret, "s".repeat(32)); return "encrypted-secret"; } },
   });
   assert.match(result.endpointToken, /^[A-Za-z0-9_-]{40,64}$/);

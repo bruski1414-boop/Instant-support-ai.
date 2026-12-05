@@ -30,13 +30,14 @@ test("booking intent requires fresh verified availability and safe guest data", 
   const intent = buildBookingIntent({
     checkIn: "2027-01-10", checkOut: "2027-01-12",
     guest: { name: "Alex Guest", phone: "+66812345678" },
-    roomTypeId: "deluxe", guestCount: 2, currency: "THB",
+    roomTypeId: "deluxe", guestCount: 2, roomCount: 1, currency: "THB",
     totalAmountMinor: 100000, idempotencyKey: "booking_req_12345",
     availabilityVerified: true, availabilityVerifiedAt: now,
   });
   assert.equal(intent.depositAmountMinor, 50000);
   assert.equal(intent.balanceAmountMinor, 50000);
   assert.equal(intent.state, "awaiting_payment");
+  assert.equal(intent.roomCount, 1);
   assert.throws(() => buildBookingIntent({
     checkIn: "2027-01-10", checkOut: "2027-01-12",
     guest: { name: "Alex Guest", phone: "+66812345678" },

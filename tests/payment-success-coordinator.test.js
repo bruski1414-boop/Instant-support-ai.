@@ -43,6 +43,18 @@ test("does not trigger PMS for a failed payment", async () => {
   assert.equal(result.reservation, null);
 });
 
+test("does not hand off an ignored duplicate payment event to the PMS", async () => {
+  let called = false;
+  const result = await processVerifiedPaymentWebhook({
+    ...base,
+    persistPayment: async () => ({ accepted: true, duplicate: true, status: "ignored" }),
+    createReservation: async () => { called = true; },
+  });
+  assert.equal(called, false);
+  assert.equal(result.reservation, null);
+  assert.equal(result.duplicate, true);
+});
+
 test("a replay of the same processed successful event re-enters the idempotent handoff", async () => {
   let calls = 0;
   const result = await processVerifiedPaymentWebhook({

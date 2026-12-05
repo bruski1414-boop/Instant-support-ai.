@@ -49,7 +49,7 @@ function transitionBooking(current, nextState, evidence = {}) {
 
   if (nextState === "held") {
     const expiry = Date.parse(evidence.holdExpiresAt || "");
-    if (!evidence.providerHoldRef || !Number.isFinite(expiry) || expiry <= Date.now()) {
+    if (evidence.providerHoldStatus !== "held" || !evidence.providerHoldRef || !Number.isFinite(expiry) || expiry <= Date.now()) {
       return { ok: false, code: "valid_provider_hold_required" };
     }
   }
@@ -64,7 +64,10 @@ function transitionBooking(current, nextState, evidence = {}) {
   }
 
   if (nextState === "payment_verified") {
-    if (evidence.paymentVerified !== true || !evidence.paymentReference) {
+    const verifiedAt = Date.parse(evidence.paymentVerifiedAt || "");
+    if (evidence.paymentVerified !== true || !evidence.paymentReference ||
+        !["signed_webhook", "server_lookup"].includes(evidence.paymentVerificationSource) ||
+        !Number.isFinite(verifiedAt) || verifiedAt > Date.now()) {
       return { ok: false, code: "verified_payment_evidence_required" };
     }
   }

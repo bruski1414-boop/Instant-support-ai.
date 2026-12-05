@@ -33,11 +33,12 @@ test("public checkout resolves hotel tenant and returns only checkout details", 
   });
   const res = response();
   await handler({ params: { slug: "hotel-one", bookingIntentId: "booking-uuid" },
-    body: { idempotencyKey: "guest_checkout_key_01", amountMinor: 1, organizationId: "attacker-org" } },
+    body: { idempotencyKey: "guest_checkout_key_01", amountMinor: 1, organizationId: "attacker-org", guestAccessToken: "A".repeat(43) } },
     res, error => { throw error; });
   assert.equal(args.organizationId, "tenant-uuid");
   assert.equal(args.bookingIntentId, "booking-uuid");
   assert.equal(args.idempotencyKey, "guest_checkout_key_01");
+  assert.equal(args.guestAccessToken, "A".repeat(43));
   assert.equal(res.statusCode, 201);
   assert.deepEqual(res.body, { checkoutId: "checkout-1",
     checkoutUrl: "https://pay.example/session/1", amountMinor: 5001,

@@ -1,6 +1,6 @@
 # Payment lifecycle design
 
-Status: design only. This document does not enable payment processing.
+Status: implementation foundation only. The documented routes and services remain non-production and do not enable live payment processing.
 
 ## Current repository findings
 

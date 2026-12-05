@@ -1,6 +1,6 @@
 "use strict";
 
-const { PmsIntegrationError } = require("./pms-integration");
+const { PmsIntegrationError, validateDateRange } = require("./pms-integration");
 
 const PROVIDER_KEY = /^[a-z][a-z0-9_-]{1,39}$/;
 
@@ -25,10 +25,10 @@ function safeBookingDetails(value) {
       !Number.isInteger(value.guestCount) || value.guestCount < 1 || value.guestCount > 20) {
     throw new PmsIntegrationError("BOOKING_DETAILS_INVALID", "Saved room or stay details are invalid; staff review is required.", 409);
   }
+  const dates = validateDateRange(value);
   return {
-    checkIn: value.checkIn,
-    checkOut: value.checkOut,
-    roomTypeId: value.roomTypeId,
+    ...dates,
+    roomTypeId: value.roomTypeId.trim(),
     guestCount: value.guestCount,
     guest: { name: guest.name.trim(), phone: guest.phone, email: guest.email || null },
   };

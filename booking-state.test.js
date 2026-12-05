@@ -33,8 +33,10 @@ test("a hold can only be marked held with a provider reference and future expiry
 test("payment cannot start without a live provider hold and positive deposit", () => {
   assert.equal(transitionBooking({ state: "held", providerHoldRef: null, depositAmount: 20 }, "payment_pending").code,
     "active_provider_hold_required");
-  assert.equal(transitionBooking({ state: "held", providerHoldRef: "hold-1", depositAmount: 0 }, "payment_pending").code,
-    "valid_deposit_amount_required");
+  assert.equal(transitionBooking({
+    state: "held", providerHoldRef: "hold-1", depositAmount: 0,
+    holdExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }, "payment_pending").code, "valid_deposit_amount_required");
   assert.equal(transitionBooking({
     state: "held", providerHoldRef: "hold-1", depositAmount: 20,
     holdExpiresAt: new Date(Date.now() + 60_000).toISOString(),

@@ -22,7 +22,8 @@ function safeBookingDetails(value) {
   }
   if (typeof value.checkIn !== "string" || typeof value.checkOut !== "string" ||
       typeof value.roomTypeId !== "string" || !value.roomTypeId.trim() ||
-      !Number.isInteger(value.guestCount) || value.guestCount < 1 || value.guestCount > 20) {
+      !Number.isInteger(value.guestCount) || value.guestCount < 1 || value.guestCount > 20 ||
+      !Number.isInteger(value.roomCount ?? 1) || (value.roomCount ?? 1) < 1 || (value.roomCount ?? 1) > 20) {
     throw new PmsIntegrationError("BOOKING_DETAILS_INVALID", "Saved room or stay details are invalid; staff review is required.", 409);
   }
   const dates = validateDateRange(value);
@@ -30,6 +31,7 @@ function safeBookingDetails(value) {
     ...dates,
     roomTypeId: value.roomTypeId.trim(),
     guestCount: value.guestCount,
+    roomCount: value.roomCount ?? 1,
     guest: { name: guest.name.trim(), phone: guest.phone, email: guest.email || null },
   };
 }

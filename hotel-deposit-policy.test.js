@@ -52,3 +52,11 @@ test("uses integer minor units and rounds percentage half up", () => {
   assert.equal(minorUnitsToAmount(1234), "12.34");
   assert.throws(() => amountToMinorUnits("1.234", "amount"), /at most two decimal places/);
 });
+
+test("calculates large deposits without floating-point multiplication drift", () => {
+  const policy = { ...base, percentage: "99.99", min_deposit_amount: "0.01" };
+  assert.equal(
+    calculateDeposit({ policy, totalAmount: "9999999999.99", currency: "THB" }).depositAmount,
+    "9998999999.99",
+  );
+});

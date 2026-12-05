@@ -17,7 +17,7 @@ function createPublicBookingCheckoutHandler({ db, createCheckout, CheckoutError 
         return res.status(404).json({ error: "Hotel checkout is unavailable." });
       }
       const org = await db.query("SELECT id,status FROM organizations WHERE slug=$1", [slug]);
-      if (!org.rowCount || org.rows[0].status === "suspended") {
+      if (!org.rowCount || org.rows[0].status !== "active") {
         return res.status(404).json({ error: "Hotel checkout is unavailable." });
       }
       const result = await createCheckout({

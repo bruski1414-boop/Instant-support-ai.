@@ -4,6 +4,10 @@
 
 This document defines the requirements for adding real reservation capabilities. It is not evidence that Veyra can search inventory, hold rooms, create bookings, change reservations, cancel stays, or take payments.
 
+## Current implementation status
+
+The development branch now contains a tenant-scoped booking-operation database migration and a pure booking-state transition guard with automated tests. These are internal foundations only: there are no booking API routes, PMS adapter, inventory calls, payment sessions, verified payment webhooks, or guest-facing booking confirmations yet. The database currently stores guest name and phone on the operation record; a live release still requires a reviewed retention/deletion policy and operational purge workflow. Do not treat a local Veyra record as a PMS inventory hold.
+
 ## 1. Why a hotel system must be selected first
 
 Hotels manage inventory and reservations through different property-management systems (PMS), central reservation systems (CRS), channel managers, and booking engines. Their APIs, authentication, permissions, sandbox access, and supported operations differ.

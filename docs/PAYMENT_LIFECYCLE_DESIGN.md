@@ -78,3 +78,11 @@ Only after the verified payment transaction commits may a separate orchestration
 ## Release boundary
 
 This design is not a payment integration and must not be presented as one. No live provider credentials, checkout creation, payment processing, or PMS booking automation should be enabled until a hotel operator and a responsible adult approve the provider, privacy/legal terms, fees, operational ownership, and support process. Payment verification alone must never be described as a confirmed booking.
+
+## Provider adapter contract foundation
+
+The repository now contains `payment-provider-adapter.js`, a vendor-neutral boundary for a future provider implementation. It validates that hosted checkout responses preserve the server-requested integer amount and currency, restricts checkout URLs to HTTPS hosts explicitly allowlisted by that adapter, and passes the original webhook request bytes to the provider-specific verifier. It accepts only a normalized event with the required checkout, booking, merchant, amount, currency, status, and event-time fields.
+
+Synthetic contract tests cover amount/currency mismatches, untrusted checkout URLs, missing raw bytes, and incomplete normalized evidence. These tests do **not** prove a provider's cryptographic signature implementation, provider account configuration, checkout availability, or payment settlement.
+
+No concrete provider adapter is registered, no checkout or webhook route calls this contract, and no real provider credentials or live payment flow are configured. The payment lifecycle remains non-production and must stay disabled until a hotel operator and responsible adult approve a provider and its terms.

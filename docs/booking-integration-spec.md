@@ -6,7 +6,7 @@ This document defines the requirements for adding real reservation capabilities.
 
 ## Current implementation status
 
-The development branch now contains a tenant-scoped booking-operation database migration, a pure booking-state transition guard, and a fail-closed PMS adapter capability check, all with automated tests. These are internal foundations only: there are no booking API routes, PMS adapter, inventory calls, payment sessions, verified payment webhooks, or guest-facing booking confirmations yet. The database currently stores guest name and phone on the operation record; a live release still requires a reviewed retention/deletion policy and operational purge workflow. Do not treat a local Veyra record as a PMS inventory hold.
+The development branch now contains a tenant-scoped booking-operation database migration, a pure booking-state transition guard, a fail-closed PMS adapter capability check, and a tenant-scoped hotel deposit policy schema with deterministic calculation tests. These are internal foundations only: there are no booking API routes, PMS adapter, inventory calls, payment sessions, verified payment webhooks, or guest-facing booking confirmations yet. The database currently stores guest name and phone on the operation record; a live release still requires a reviewed retention/deletion policy and operational purge workflow. Do not treat a local Veyra record as a PMS inventory hold.
 
 ## 1. Why a hotel system must be selected first
 
@@ -101,7 +101,7 @@ A hold is temporary, not a confirmed booking. If payment fails or the hold expir
 
 #### 5.3 Hotel-configured deposit and payment link
 
-Each hotel must explicitly configure its deposit rule. The deposit percentage is not hard-coded: it may be a percentage (for example, 50%) or a fixed amount if the hotel's policy and payment provider support it.
+Each hotel must explicitly configure its deposit rule. The deposit percentage is not hard-coded: it may be a percentage (for example, 50%) or a fixed amount if the hotel's policy and payment provider support it. Migration 008 stores one current policy per tenant, disabled by default, with owner/admin-only database write policies, a version number, currency, and optional minimum/maximum deposit limits. The pure calculator uses integer minor units, applies percentage rounding, caps a fixed deposit at the booking total, and rejects disabled policies or currency mismatches. No dashboard configuration screen or payment integration is implemented yet.
 
 - Calculate the deposit from the authoritative PMS quote and hotel-approved policy, with explicit currency and rounding rules.
 - Show the guest the total price, deposit amount, percentage, remaining balance, payment deadline, refund/cancellation terms, and hold expiry before asking them to pay.

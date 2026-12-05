@@ -151,3 +151,34 @@ test("rejects a webhook without original bytes or a provider secret before verif
   );
   assert.equal(called, false);
 });
+
+test("rejects ambiguous or timezone-free provider event timestamps", async () => {
+  for (const occurredAt of [
+    1796385600000,
+    "2026-12-04",
+    "2026-12-04T12:00:00",
+    "not-a-timestamp",
+  ]) {
+    const provider = { ...adapter, async verifyWebhook() {
+      return {
+        eventId: "evt_001",
+        checkoutId: "checkout_001",
+        bookingIntentId: "intent_001",
+        merchantAccountId: "merchant_hotel_a",
+        amountMinor: 60000,
+        currency: "EUR",
+        status: "succeeded",
+        occurredAt,
+      };
+    } };
+    await assert.rejects(
+      verifyProviderWebhook({
+        adapter: provider,
+        rawBody: Buffer.from("synthetic"),
+        secret: "synthetic_test_secret_123",
+      }),
+      error => error instanceof PaymentProviderAdapterError &&
+        error.code === "INVALID_VERIFIED_EVENT_TIME",
+    );
+  }
+});

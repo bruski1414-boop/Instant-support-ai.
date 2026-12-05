@@ -64,12 +64,12 @@ test("public booking is disabled until guest-data approval is enabled", async ()
   if (previous !== undefined) process.env.GUEST_DATA_STORAGE_ENABLED = previous;
 });
 
-test("public booking hides missing and suspended hotel workspaces", async () => {
+test("public booking hides missing and non-active hotel workspaces", async () => {
   const previous = process.env.GUEST_DATA_STORAGE_ENABLED;
   process.env.GUEST_DATA_STORAGE_ENABLED = "true";
   const handler = createPublicBookingIntentHandler({
     ...deps,
-    db: { async query() { return { rowCount: 1, rows: [{ id: "tenant-uuid", status: "suspended" }] }; } },
+    db: { async query() { return { rowCount: 1, rows: [{ id: "tenant-uuid", status: "pending" }] }; } },
     createIntent: async () => { throw new Error("must not run"); },
   });
   const res = response();

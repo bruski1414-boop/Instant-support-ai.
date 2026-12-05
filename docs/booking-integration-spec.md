@@ -66,6 +66,78 @@ After submission:
 - Do not log payment-card data, passwords, API keys, identity documents, or unnecessary guest personal data.
 - Keep payment processing out of the first booking integration unless the hotel, provider, and qualified adult/operator explicitly approve a separate payment scope and compliant provider flow.
 
+## 5. Deposit payment and inventory-safe confirmation workflow
+
+The target guest journey is: check live availability, collect guest identity/contact details, hold inventory, collect the configured deposit through the hotel's payment provider, confirm the reservation in the PMS, then send the guest a verified confirmation.
+
+### 5.1 Required guest and stay details
+
+Before creating a hold or payment request, collect and validate:
+- Guest's full name (as it should appear on the reservation).
+- Guest's phone number in international format, with country code.
+- Arrival and departure dates, property, room type, occupancy, and any required child/guest counts.
+- A current provider-issued rate/offer, total amount, currency, taxes/fees, cancellation terms, and deposit terms.
+
+Only collect additional personal information if the hotel and PMS require it. Never ask for card numbers, security codes, or bank credentials in chat.
+
+### 5.2 Preventing double bookings: hold inventory first
+
+A payment link alone does not reserve a room. The system must obtain an inventory hold or equivalent provisional reservation from the hotel's authoritative PMS/CRS before presenting the deposit link.
+
+- Use the PMS's official hold / provisional booking operation, scoped to the selected property, dates, room type, occupancy, rate and guest.
+- The hold must block competing reservations for that inventory and have a provider-confirmed expiry.
+- Store the provider hold reference, guest name and phone, offer/rate reference, amount/currency, expiry and idempotency key in a tenant-scoped booking-operation record.
+- Recheck the provider's hold status immediately before creating the payment session.
+- If the PMS has no safe hold/provisional-booking capability, do not claim the room is secured while payment is pending. Route to staff or use a provider-supported atomic reservation workflow instead.
+- Never emulate a hold with only a local Veyra database row; that cannot prevent another channel or PMS user from selling the same inventory.
+
+A hold is temporary, not a confirmed booking. If payment fails or the hold expires, release/cancel the hold using the official provider operation and report that the booking was not confirmed.
+
+### 5.3 Hotel-configured deposit and payment link
+
+Each hotel must explicitly configure its deposit rule. The deposit percentage is not hard-coded: it may be a percentage (for example, 50%) or a fixed amount if the hotel's policy and payment provider support it.
+
+- Calculate the deposit from the authoritative PMS quote and hotel-approved policy, with explicit currency and rounding rules.
+- Show the guest the total price, deposit amount, percentage, remaining balance, payment deadline, refund/cancellation terms, and hold expiry before asking them to pay.
+- Create a hosted checkout/payment link through the hotel's approved payment provider and merchant account. The hotel remains the merchant of record.
+- Bind the payment session to the tenant, booking operation, guest, amount, currency, expiry and provider hold reference.
+- Use provider idempotency and metadata so retries cannot create duplicate charges or payment sessions.
+- Do not store card data or expose payment secrets to the browser, AI model, logs or another hotel tenant.
+- A redirect, screenshot, email receipt, guest statement, or client-side success page is not proof of payment.
+
+### 5.4 Verify payment, then confirm the PMS reservation
+
+- Accept payment status only from a verified payment-provider webhook or a server-to-server status lookup. Verify signature, timestamp, replay protection, expected merchant account, tenant, payment session, amount, currency and final paid status.
+- Recheck that the PMS hold is still valid and belongs to the expected guest/offer.
+- Convert the hold/provisional booking into a confirmed reservation using the PMS's official API and an idempotency key.
+- Ensure the final reservation stores the guest's full name and phone number, stay dates, room type, occupancy, rate/price details, deposit/payment reference and provider booking reference where supported.
+- Retrieve the reservation from the PMS and verify its authoritative status and details before telling the guest it is confirmed.
+- Only then send the guest a confirmation containing the PMS booking reference, guest name, phone (masked where appropriate), stay dates, room type, total, deposit paid, remaining balance, and hotel contact/policy details.
+- If payment succeeds but PMS confirmation fails or is ambiguous, do not claim success. Keep the operation in a reconciliation state, alert staff immediately, and retry only through safe idempotent/provider-supported recovery. The guest must receive a truthful pending-status message and a human follow-up.
+- Define an approved compensation/refund workflow for cases where payment is captured but the PMS cannot confirm the room. Refunds must use the hotel's payment provider and approved policy; never silently discard a paid booking.
+
+### 5.5 Preventing staff from overwriting or duplicating reservations
+
+Veyra can create the reservation and ensure the PMS inventory reflects it, but it cannot guarantee that a privileged hotel employee will never override it unless the PMS itself enforces that restriction.
+
+Required controls:
+- The PMS must treat the confirmed reservation as consuming inventory for the dates and room type, across all connected sales channels.
+- Hotel administrators must configure PMS roles/permissions so ordinary staff cannot delete, overwrite, or reassign protected reservations without appropriate approval.
+- Use PMS audit history and reservation-change webhooks where available. Alert managers when a reservation is cancelled, changed, or its inventory is overridden after Veyra confirmation.
+- Never create a second reservation just because a create request timed out. Reconcile by idempotency key and provider reference first.
+- Detect conflicts and out-of-sync inventory; stop automated confirmation and route to a human when the provider reports a conflict.
+- A hotel may choose to restrict staff edits, but this is a hotel/PMS permission decision and must be tested with the hotel. Veyra must not promise that its own database can prevent a PMS administrator from overriding a booking.
+
+### 5.6 Booking operation state machine
+
+Use a persisted, tenant-scoped state machine with auditable transitions:
+
+`availability_checked → hold_pending → held → payment_pending → payment_verified → reservation_confirm_pending → confirmed`
+
+Exception states include `unavailable`, `hold_expired`, `payment_failed`, `payment_expired`, `confirmation_unknown`, `reconciliation_required`, `staff_review`, and `cancelled`.
+
+Each transition must record the actor/source, provider references, idempotency key, timestamps, amount/currency where relevant, and a redacted reason. Terminal or ambiguous states must not be presented as confirmed. State transitions must be concurrency-safe and tenant-scoped.
+
 ## 5. Required automated tests
 
 Use only the vendor sandbox or deterministic fake adapter in CI. Never run tests against live hotel inventory.

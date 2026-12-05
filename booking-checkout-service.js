@@ -45,6 +45,10 @@ async function createBookingCheckout({
       throw new BookingCheckoutError("GUEST_BOOKING_ACCESS_DENIED", "The booking access details are invalid or expired.", 403);
     }
 
+    if (!["awaiting_payment", "payment_pending"].includes(booking.state)) {
+      throw new BookingCheckoutError("BOOKING_NOT_PAYABLE", "This booking is no longer eligible for guest checkout.", 409);
+    }
+
     const prior = await client.query(
       "SELECT provider_checkout_id,merchant_account_id,hosted_checkout_url,expected_amount_minor,currency,status FROM payment_checkout_attempts WHERE organization_id=$1 AND booking_intent_id=$2 AND idempotency_key=$3",
       [organizationId, bookingIntentId, idempotencyKey],
@@ -63,7 +67,7 @@ async function createBookingCheckout({
     }
 
     if (booking.state !== "awaiting_payment") {
-      throw new BookingCheckoutError("BOOKING_NOT_AWAITING_PAYMENT", "This booking is not ready for a new payment checkout.", 409);
+      throw new BookingCheckoutError("BOOKING_NOT_AWAITING_PAYMENT", "This booking already has a checkout or is not ready for a new payment checkout.", 409);
     }
     const amountMinor = Number(booking.deposit_amount_minor);
     const totalAmountMinor = Number(booking.total_amount_minor);

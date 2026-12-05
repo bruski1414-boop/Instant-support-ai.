@@ -43,11 +43,13 @@ function buildBookingIntent(input = {}) {
   const guest = normalizeGuestDetails(input.guest);
   const roomTypeId = typeof input.roomTypeId === "string" ? input.roomTypeId.trim() : "";
   const guestCount = input.guestCount;
+  const roomCount = input.roomCount === undefined ? 1 : input.roomCount;
   const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
   const totalAmountMinor = input.totalAmountMinor;
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
   if (!roomTypeId || roomTypeId.length > 120 ||
       !Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20 ||
+      !Number.isInteger(roomCount) || roomCount < 1 || roomCount > 20 ||
       !/^[A-Z]{3}$/.test(currency) ||
       !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey)) {
     throw new PmsIntegrationError("INVALID_BOOKING_INTENT", "A valid room, guest count, currency and unique request key are required.");
@@ -59,7 +61,7 @@ function buildBookingIntent(input = {}) {
   }
   const amounts = calculateDeposit(totalAmountMinor, 50);
   return {
-    ...dates, guest, roomTypeId, guestCount, currency, ...amounts,
+    ...dates, guest, roomTypeId, guestCount, roomCount, currency, ...amounts,
     idempotencyKey, state: "awaiting_payment", createdAt: new Date().toISOString(),
   };
 }

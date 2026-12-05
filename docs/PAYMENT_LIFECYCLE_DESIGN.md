@@ -139,3 +139,8 @@ This endpoint creates a booking intent only. It does not create a checkout link 
 The public guest path now also exposes `POST /api/public/:slug/bookings/:bookingIntentId/checkout`. The endpoint derives the organization from the hotel slug and delegates to the same tenant-scoped checkout service used by staff. The guest cannot choose the organization, payment amount, currency, merchant account, or provider checkout URL. The response contains only the checkout session reference, hosted URL, expected amount/currency and pending status. It is subject to the same guest-data approval gate, hotel website-origin CORS rule, and public booking rate limit.
 
 The route is ready to call the checkout service when an approved provider connection and provider adapter exist. Since no provider adapter is registered in the current server configuration, it currently fails closed with a generic provider-unavailable response rather than producing a payment link. No guest checkout has been tested against a real provider.
+
+
+## Guest authorization for checkout
+
+Public booking creation issues a cryptographically random guest access token and stores only its SHA-256 hash on the tenant-scoped booking intent. The raw token is returned to the guest at booking-intent creation and is required in the public checkout request body. Checkout compares the supplied token to the stored hash using a constant-time comparison before returning an existing checkout or creating a new one. Staff checkout remains available only through the authenticated staff route. Repeating the same public booking request rotates the guest token, so the latest successful response is the valid credential; clients should keep it securely and must not place it in a URL or analytics.

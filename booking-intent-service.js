@@ -2,7 +2,7 @@
 const { PmsIntegrationError } = require("./pms-integration");
 const { persistBookingIntent } = require("./booking-intent-persistence");
 
-async function createBookingIntentFromLiveAvailability({ db, pmsRegistry, pmsCredentialVault, organizationId, actorUserId, provider, input, now = new Date() }) {
+async function createBookingIntentFromLiveAvailability({ db, pmsRegistry, pmsCredentialVault, organizationId, actorUserId, provider, input, publicGuestAccess = false, now = new Date() }) {
   if (!db || typeof db.query !== "function" || !pmsRegistry || typeof pmsRegistry.getAvailability !== "function" ||
       !pmsCredentialVault || typeof pmsCredentialVault.decrypt !== "function" ||
       typeof organizationId !== "string" || !organizationId ||
@@ -41,7 +41,7 @@ async function createBookingIntentFromLiveAvailability({ db, pmsRegistry, pmsCre
   }
   const checkedAt = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
   return persistBookingIntent({
-    db, organizationId, actorUserId, provider, idempotencyKey: input.idempotencyKey,
+    db, organizationId, actorUserId, provider, idempotencyKey: input.idempotencyKey, publicGuestAccess,
     input: {
       checkIn: dates.checkIn, checkOut: dates.checkOut, guest: input.guest,
       roomTypeId, guestCount, currency: room.currency,

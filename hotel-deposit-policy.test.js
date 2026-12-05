@@ -1,0 +1,54 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { calculateDeposit, amountToMinorUnits, minorUnitsToAmount } = require("./hotel-deposit-policy");
+
+const base = {
+  enabled: true,
+  deposit_type: "percentage",
+  percentage: "50.00",
+  fixed_amount: null,
+  currency: "THB",
+  min_deposit_amount: "100.00",
+  max_deposit_amount: null,
+  version: 3,
+};
+
+test("calculates hotel-configured percentage deposit and remaining balance", () => {
+  assert.deepEqual(calculateDeposit({ policy: base, totalAmount: "10000.00", currency: "THB" }), {
+    currency: "THB", totalAmount: "10000.00", depositAmount: "5000.00", remainingAmount: "5000.00", policyVersion: 3,
+  });
+});
+
+test("supports a hotel-configured fixed deposit", () => {
+  const policy = { ...base, deposit_type: "fixed", percentage: null, fixed_amount: "750.00" };
+  assert.equal(calculateDeposit({ policy, totalAmount: "2000.00", currency: "THB" }).depositAmount, "750.00");
+});
+
+test("caps a fixed deposit at the booking total", () => {
+  const policy = { ...base, deposit_type: "fixed", percentage: null, fixed_amount: "1500.00" };
+  assert.equal(calculateDeposit({ policy, totalAmount: "1000.00", currency: "THB" }).depositAmount, "1000.00");
+});
+
+test("applies minimum and maximum deposit limits", () => {
+  const policy = { ...base, percentage: "10.00", min_deposit_amount: "500.00", max_deposit_amount: "700.00" };
+  assert.equal(calculateDeposit({ policy, totalAmount: "10000.00", currency: "THB" }).depositAmount, "700.00");
+});
+
+test("rejects disabled policy and currency mismatch", () => {
+  assert.throws(() => calculateDeposit({ policy: { ...base, enabled: false }, totalAmount: "1000.00", currency: "THB" }), /not enabled/);
+  assert.throws(() => calculateDeposit({ policy: base, totalAmount: "1000.00", currency: "USD" }), /currency does not match/);
+});
+
+test("rejects invalid percentage, invalid totals, and minimum above total", () => {
+  assert.throws(() => calculateDeposit({ policy: { ...base, percentage: "0" }, totalAmount: "1000.00", currency: "THB" }), /percentage is invalid/);
+  assert.throws(() => calculateDeposit({ policy: base, totalAmount: "0.00", currency: "THB" }), /greater than zero/);
+  assert.throws(() => calculateDeposit({ policy: { ...base, min_deposit_amount: "2000.00" }, totalAmount: "1000.00", currency: "THB" }), /minimum deposit exceeds/);
+});
+
+test("uses integer minor units and rounds percentage half up", () => {
+  const policy = { ...base, percentage: "12.50", min_deposit_amount: "0.01" };
+  assert.equal(calculateDeposit({ policy, totalAmount: "10.02", currency: "THB" }).depositAmount, "1.25");
+  assert.equal(amountToMinorUnits("12.34", "amount"), 1234);
+  assert.equal(minorUnitsToAmount(1234), "12.34");
+  assert.throws(() => amountToMinorUnits("1.234", "amount"), /at most two decimal places/);
+});

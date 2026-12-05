@@ -34,7 +34,7 @@ function calculateDeposit({ policy, totalAmount, currency }) {
     if (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100) throw new Error("The configured deposit percentage is invalid.");
     const basisPoints = Math.round(percentage * 100);
     // Integer arithmetic: nearest minor unit, with half values rounded up.
-    calculatedMinor = Math.floor((totalMinor * basisPoints + 5000) / 10000);
+    calculatedMinor = Number((BigInt(totalMinor) * BigInt(basisPoints) + 5000n) / 10000n);
   } else if (policy.deposit_type === "fixed") {
     calculatedMinor = amountToMinorUnits(policy.fixed_amount, "Fixed deposit");
   } else {

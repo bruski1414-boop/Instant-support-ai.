@@ -12,13 +12,13 @@ function harness({ booking = {}, prior = null, connection = null, adapter = null
   const client = { async query(sql, args) {
     calls.push({ sql, args });
     if (sql.includes("SELECT id,provider,state,total_amount_minor")) return {
-      rowCount: 1, rows: [{ id: bookingId, provider: "paydemo", state: "awaiting_payment",
+      rowCount: 1, rows: [{ id: bookingId, provider: "pmsdemo", state: "awaiting_payment",
         total_amount_minor: "10001", deposit_amount_minor: "5001", currency: "THB", ...booking }],
     };
     if (sql.includes("SELECT provider_checkout_id")) return prior
       ? { rowCount: 1, rows: [prior] } : { rowCount: 0, rows: [] };
-    if (sql.includes("SELECT provider,merchant_account_id")) return connection
-      ? { rowCount: 1, rows: [connection] } : { rowCount: 1, rows: [{ provider: "paydemo", merchant_account_id: "acct-1" }] };
+    if (sql.includes("SELECT provider,merchant_account_id")) return connection === false
+      ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [connection || { provider: "paydemo", merchant_account_id: "acct-1" }] };
     if (sql.includes("UPDATE booking_intents")) return { rowCount: 1, rows: [] };
     return { rowCount: 1, rows: [] };
   }, release() {} };
@@ -54,7 +54,7 @@ test("checkout refuses a booking that is not awaiting payment", async () => {
 });
 
 test("checkout fails closed without an active matching hotel payment connection", async () => {
-  const h = harness({ connection: { provider: "otherpay", merchant_account_id: "acct-1" } });
+  const h = harness({ connection: false });
   await assert.rejects(() => createBookingCheckout({ ...h, organizationId: org, bookingIntentId: bookingId, idempotencyKey: key }), /not active/);
 });
 

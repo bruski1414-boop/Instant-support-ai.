@@ -182,3 +182,36 @@ test("rejects ambiguous or timezone-free provider event timestamps", async () =>
     );
   }
 });
+
+test("rejects impossible calendar dates, clock values and timezone offsets", async () => {
+  for (const occurredAt of [
+    "2026-02-30T12:00:00Z",
+    "2026-13-01T12:00:00Z",
+    "2026-12-01T24:00:00Z",
+    "2026-12-01T12:60:00Z",
+    "2026-12-01T12:00:00+25:00",
+    "2025-02-29T12:00:00Z",
+  ]) {
+    const provider = { ...adapter, async verifyWebhook() {
+      return {
+        eventId: "evt_001",
+        checkoutId: "checkout_001",
+        bookingIntentId: "intent_001",
+        merchantAccountId: "merchant_hotel_a",
+        amountMinor: 60000,
+        currency: "EUR",
+        status: "succeeded",
+        occurredAt,
+      };
+    } };
+    await assert.rejects(
+      verifyProviderWebhook({
+        adapter: provider,
+        rawBody: Buffer.from("synthetic"),
+        secret: "synthetic_test_secret_123",
+      }),
+      error => error instanceof PaymentProviderAdapterError &&
+        error.code === "INVALID_VERIFIED_EVENT_TIME",
+    );
+  }
+});

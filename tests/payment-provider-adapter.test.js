@@ -190,6 +190,9 @@ test("rejects impossible calendar dates, clock values and timezone offsets", asy
     "2026-12-01T24:00:00Z",
     "2026-12-01T12:60:00Z",
     "2026-12-01T12:00:00+25:00",
+    "2026-12-01T12:00:00+15:00",
+    "2026-12-01T12:00:00+14:01",
+    "2026-12-01T12:00:00-23:59",
     "2025-02-29T12:00:00Z",
   ]) {
     const provider = { ...adapter, async verifyWebhook() {
@@ -235,4 +238,23 @@ test("normalizes valid timezone offsets and leap-day timestamps", async () => {
     secret: "synthetic_test_secret_123",
   });
   assert.equal(result.occurredAt, "2024-02-29T12:30:00.000Z");
+
+  const boundaryProvider = { ...provider, async verifyWebhook() {
+    return {
+      eventId: "evt_002",
+      checkoutId: "checkout_001",
+      bookingIntentId: "intent_001",
+      merchantAccountId: "merchant_hotel_a",
+      amountMinor: 60000,
+      currency: "EUR",
+      status: "succeeded",
+      occurredAt: "2024-02-29T14:30:00+14:00",
+    };
+  } };
+  const boundaryResult = await verifyProviderWebhook({
+    adapter: boundaryProvider,
+    rawBody: Buffer.from("synthetic"),
+    secret: "synthetic_test_secret_123",
+  });
+  assert.equal(boundaryResult.occurredAt, "2024-02-29T00:30:00.000Z");
 });

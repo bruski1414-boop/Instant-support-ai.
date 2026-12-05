@@ -348,7 +348,7 @@ function createApp(options = {}) {
     if ((status && !statuses.includes(status)) || (category && !categories.includes(category))) return res.status(400).json({ error: "Invalid task filter." });
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
-        if (!["owner", "admin", "staff", "viewer"].includes(role)) return { forbiddenRole: true };
+        if (!["owner", "admin", "staff"].includes(role)) return { forbiddenRole: true };
         const result = await client.query(
           "SELECT id, conversation_id, category, title, description, status, priority, assigned_to_user_id, created_by, version, created_at, updated_at, completed_at FROM tasks WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR category = $3) ORDER BY CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END, updated_at DESC LIMIT 100",
           [tenantId, status, category],
@@ -388,6 +388,7 @@ function createApp(options = {}) {
         const duplicate = !task;
         if (!task) task = (await client.query("SELECT * FROM tasks WHERE tenant_id = $1 AND idempotency_key = $2", [tenantId, idempotencyKey])).rows[0];
         if (!task) throw new Error("Task idempotency lookup failed.");
+        if (duplicate && (task.category !== category || task.title !== title || task.description !== description || task.conversation_id !== conversationId)) return { idempotencyConflict: true };
         if (!duplicate) {
           await client.query("INSERT INTO task_events (tenant_id, task_id, actor_user_id, event_type, new_status) VALUES ($1,$2,$3,'created','pending')", [tenantId, task.id, req.auth.user.id]);
           await client.query("INSERT INTO audit_events (tenant_id, actor_user_id, action, resource_type, resource_id) VALUES ($1,$2,'task.created','task',$3)", [tenantId, req.auth.user.id, task.id]);
@@ -397,6 +398,7 @@ function createApp(options = {}) {
       if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
       if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Only workspace owners, admins, and staff can create tasks." });
       if (scoped.result.invalidConversation) return res.status(400).json({ error: "Conversation does not exist in this workspace." });
+      if (scoped.result.idempotencyConflict) return res.status(409).json({ error: "That idempotency key was already used for a different task request." });
       return res.status(scoped.result.duplicate ? 200 : 201).json(scoped.result);
     } catch (error) { return workspaceFailure(res, error, "Veyra task create failed:"); }
   });
@@ -445,6 +447,7 @@ function createApp(options = {}) {
         const task = current.rows[0];
         if (task.version !== version) return { conflict: true };
         if (hasStatus && status !== task.status && !allowed[task.status].includes(status)) return { invalidTransition: true };
+        if (hasAssignee && ["completed", "cancelled"].includes(task.status)) return { terminalTask: true };
         if (hasAssignee && assignee) {
           const member = await client.query("SELECT user_id FROM memberships WHERE tenant_id = $1 AND user_id = $2", [tenantId, assignee]);
           if (!member.rows[0]) return { invalidAssignee: true };
@@ -453,7 +456,7 @@ function createApp(options = {}) {
         const nextStatus = hasStatus ? status : task.status;
         const nextAssignee = hasAssignee ? assignee : task.assigned_to_user_id;
         const updated = await client.query(
-          "UPDATE tasks SET status = $1, assigned_to_user_id = $2, version = version + 1, updated_at = now(), completed_at = CASE WHEN $1 = 'completed' THEN now() ELSE NULL END WHERE tenant_id = $3 AND id = $4 AND version = $5 RETURNING *",
+          "UPDATE tasks SET status = $1, assigned_to_user_id = $2, version = version + 1, updated_at = now(), completed_at = CASE WHEN $1 = 'completed' THEN COALESCE(completed_at, now()) ELSE NULL END WHERE tenant_id = $3 AND id = $4 AND version = $5 RETURNING *",
           [nextStatus, nextAssignee, tenantId, req.params.id, version],
         );
         if (!updated.rows[0]) return { conflict: true };
@@ -472,6 +475,7 @@ function createApp(options = {}) {
       if (scoped.result?.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot update tasks." });
       if (scoped.result?.conflict) return res.status(409).json({ error: "Task changed. Refresh and try again." });
       if (scoped.result?.invalidTransition) return res.status(409).json({ error: "That task status transition is not allowed." });
+      if (scoped.result?.terminalTask) return res.status(409).json({ error: "Completed or cancelled tasks cannot be reassigned." });
       if (scoped.result?.invalidAssignee) return res.status(400).json({ error: "Assignee is not a member of this workspace." });
       if (scoped.result?.missingAssignee) return res.status(400).json({ error: "Assign a staff member before moving the task to assigned." });
       if (!scoped.result) return res.status(404).json({ error: "Task not found." });

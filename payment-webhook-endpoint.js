@@ -17,6 +17,26 @@ function hashWebhookEndpointToken(token) {
   return crypto.createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+async function provisionPaymentWebhookConnection({
+  db, organizationId, provider, merchantAccountId, webhookSecret, paymentAdapters, credentialVault,
+}) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId ||
+      !PROVIDER_KEY.test(provider || "") || !SAFE_ACCOUNT.test(merchantAccountId || "") ||
+      typeof webhookSecret !== "string" || webhookSecret.length < 16 || webhookSecret.length > 4096 ||
+      !paymentAdapters?.get?.(provider) ||
+      typeof credentialVault?.encrypt !== "function") {
+    throw new Error("An approved provider adapter and complete tenant payment configuration are required.");
+  }
+  const endpointToken = createWebhookEndpointToken();
+  const encryptedWebhookSecret = credentialVault.encrypt({ webhookSecret });
+  await db.query(
+    "INSERT INTO organization_payment_connections(organization_id,provider,merchant_account_id,endpoint_token_sha256,encrypted_webhook_secret,status,updated_at) VALUES($1,$2,$3,$4,$5,'active',now()) ON CONFLICT(organization_id) DO UPDATE SET provider=EXCLUDED.provider,merchant_account_id=EXCLUDED.merchant_account_id,endpoint_token_sha256=EXCLUDED.endpoint_token_sha256,encrypted_webhook_secret=EXCLUDED.encrypted_webhook_secret,status='active',updated_at=now()",
+    [organizationId, provider, merchantAccountId, hashWebhookEndpointToken(endpointToken), encryptedWebhookSecret],
+  );
+  return { endpointToken };
+}
+
 async function resolvePaymentWebhookConnection({ db, endpointToken, credentialVault }) {
   if (!db || typeof db.query !== "function" || !credentialVault ||
       typeof credentialVault.decrypt !== "function") {
@@ -86,6 +106,7 @@ function createPaymentWebhookHandler({
 module.exports = {
   createWebhookEndpointToken,
   hashWebhookEndpointToken,
+  provisionPaymentWebhookConnection,
   resolvePaymentWebhookConnection,
   createPaymentWebhookHandler,
 };

@@ -129,16 +129,22 @@ async function loadTasks(){
     const description=document.createElement("p");description.textContent=task.description||"No additional details.";
     const tag=document.createElement("span");tag.className="tag "+(["completed","cancelled"].includes(task.status)?"green":task.status==="needs_attention"?"warn":"");tag.textContent=labels[task.status]||task.status;
     detail.append(heading,meta,description,tag);item.append(detail);
+    const actions=document.createElement("div");actions.style.display="flex";actions.style.gap="6px";actions.style.flexWrap="wrap";
+    if(task.conversation_id){
+      const open=document.createElement("button");open.type="button";open.className="btn";open.textContent="Open conversation";
+      open.addEventListener("click",()=>{openConversation(task.conversation_id);document.getElementById("conversations").scrollIntoView({behavior:"smooth"});});
+      actions.append(open);
+    }
     if(!["completed","cancelled"].includes(task.status)){
-      const actions=document.createElement("div");actions.style.display="flex";actions.style.gap="6px";actions.style.flexWrap="wrap";
-      const choices=task.status==="pending"?[["needs_attention","Needs attention"],["cancelled","Cancel"]]:task.status==="assigned"?[["in_progress","Start"],["cancelled","Cancel"]]:task.status==="in_progress"?[["completed","Complete"],["needs_attention","Needs attention"]]:[["cancelled","Cancel"]];if(currentUserId&&!["completed","cancelled"].includes(task.status)&&task.assigned_to_user_id!==currentUserId){const assign=document.createElement("button");assign.type="button";assign.className="btn";assign.textContent="Assign to me";assign.addEventListener("click",async()=>{assign.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:"assigned",assignedToUserId:currentUserId})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Could not assign task.";assign.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task assigned to you.";await loadTasks();});actions.append(assign);}
+      const choices=task.status==="pending"?[["needs_attention","Needs attention"],["cancelled","Cancel"]]:task.status==="assigned"?[["in_progress","Start"],["cancelled","Cancel"]]:task.status==="in_progress"?[["completed","Complete"],["needs_attention","Needs attention"]]:[["cancelled","Cancel"]];
+      if(currentUserId&&task.assigned_to_user_id!==currentUserId){const assign=document.createElement("button");assign.type="button";assign.className="btn";assign.textContent="Assign to me";assign.addEventListener("click",async()=>{assign.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:"assigned",assignedToUserId:currentUserId})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Could not assign task.";assign.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task assigned to you.";await loadTasks();});actions.append(assign);}
       for(const [next,label] of choices){
         const button=document.createElement("button");button.type="button";button.className="btn";button.textContent=label;
         button.addEventListener("click",async()=>{button.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:next})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Task update failed.";button.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task updated.";await loadTasks();});
         actions.append(button);
       }
-      item.append(actions);
     }
+    if(actions.childElementCount)item.append(actions);
     list.append(item);
   }
 }

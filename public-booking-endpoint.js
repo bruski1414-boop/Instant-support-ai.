@@ -23,7 +23,7 @@ function createPublicBookingIntentHandler({ db, pmsRegistry, pmsCredentialVault,
         "SELECT id,status FROM organizations WHERE slug=$1",
         [slug],
       );
-      if (!org.rowCount || org.rows[0].status === "suspended") {
+      if (!org.rowCount || org.rows[0].status !== "active") {
         return res.status(404).json({ error: "Hotel booking is unavailable." });
       }
       const result = await createIntent({

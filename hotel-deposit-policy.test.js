@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculateDeposit, amountToMinorUnits, minorUnitsToAmount } = require("./hotel-deposit-policy");
+const { calculateDeposit, amountToMinorUnits, minorUnitsToAmount, validateDepositPolicyInput } = require("./hotel-deposit-policy");
 
 const base = {
   enabled: true,
@@ -59,4 +59,37 @@ test("calculates large deposits without floating-point multiplication drift", ()
     calculateDeposit({ policy, totalAmount: "9999999999.99", currency: "THB" }).depositAmount,
     "9998999999.99",
   );
+});
+
+test("validates percentage and fixed hotel policy API payloads", () => {
+  assert.deepEqual(validateDepositPolicyInput({
+    depositType: "percentage", percentage: "35.5", currency: "THB", enabled: true,
+    minDepositAmount: "100.00", maxDepositAmount: "5000.00",
+  }), {
+    depositType: "percentage", percentage: "35.5", fixedAmount: null, currency: "THB",
+    enabled: true, minimum: "100.00", maximum: "5000.00",
+  });
+  assert.deepEqual(validateDepositPolicyInput({
+    depositType: "fixed", fixedAmount: "750.00", currency: "EUR", enabled: false,
+  }), {
+    depositType: "fixed", percentage: null, fixedAmount: "750.00", currency: "EUR",
+    enabled: false, minimum: "0.01", maximum: null,
+  });
+});
+
+test("rejects malformed, contradictory, or unsafe hotel policy API payloads", () => {
+  const valid = { depositType: "percentage", percentage: "35.5", currency: "THB", enabled: true };
+  for (const invalid of [
+    { ...valid, percentage: "0" },
+    { ...valid, percentage: "100.01" },
+    { ...valid, percentage: "1.234" },
+    { ...valid, percentage: "1e2" },
+    { ...valid, currency: "thb" },
+    { ...valid, minDepositAmount: "0" },
+    { ...valid, minDepositAmount: "10.00", maxDepositAmount: "9.99" },
+    { ...valid, fixedAmount: "50.00" },
+    { ...valid, enabled: "true" },
+    { ...valid, maxDepositAmount: "99999999999.00" },
+    { depositType: "fixed", fixedAmount: "0.00", currency: "THB", enabled: true },
+  ]) assert.equal(validateDepositPolicyInput(invalid), null);
 });

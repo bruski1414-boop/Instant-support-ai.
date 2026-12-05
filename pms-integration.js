@@ -81,7 +81,7 @@ function normalizeBooking(value) {
   }
   const bookingId = typeof value.bookingId === "string" ? value.bookingId.trim() : "";
   const status = typeof value.status === "string" ? value.status.trim().toLowerCase() : "";
-  if (!bookingId || bookingId.length > 160 || !BOOKING_STATUSES.has(status)) {
+  if (!/^[A-Za-z0-9._:-]{1,160}$/.test(bookingId) || !BOOKING_STATUSES.has(status)) {
     throw new PmsIntegrationError("INVALID_PROVIDER_RESPONSE", "Provider returned incomplete booking details.", 502);
   }
   return { bookingId, status };

@@ -215,6 +215,14 @@ BEGIN
       AND provider_session_ref = 'checkout-shared-001';
   IF NOT FOUND THEN RAISE EXCEPTION 'valid pending-to-succeeded payment transition failed'; END IF;
   BEGIN
+    UPDATE booking_payment_sessions SET status = 'pending'
+      WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        AND provider_session_ref = 'checkout-shared-001';
+    RAISE EXCEPTION 'settled payment unexpectedly moved back to pending';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+  BEGIN
     UPDATE booking_payment_sessions SET amount_minor = amount_minor + 1
       WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
         AND provider_session_ref = 'checkout-shared-001';

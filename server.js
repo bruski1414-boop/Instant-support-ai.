@@ -890,7 +890,7 @@ function createApp(options = {}) {
         const requiredTables = [
           "organizations", "users", "memberships", "user_sessions", "auth_credentials",
           "knowledge_documents", "conversations", "messages", "audit_events",
-          "tenant_integrations", "tenant_widget_settings", "tasks", "task_events", "booking_operations", "booking_events", "hotel_deposit_policies",
+          "tenant_integrations", "tenant_widget_settings", "tasks", "task_events", "booking_operations", "booking_events", "booking_payment_sessions", "hotel_deposit_policies",
         ];
         const tableResult = await dbPool.query(
           "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name = ANY($1::text[])",

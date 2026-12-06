@@ -72,6 +72,17 @@ INSERT INTO booking_events (
   'synthetic-pms','evt-shared-id-001'
 );
 
+-- Payment session identifiers are tenant-scoped; the same provider reference
+-- may exist in separate hotels without exposing either hotel's payment record.
+INSERT INTO booking_payment_sessions (
+  tenant_id,booking_operation_id,provider_system,provider_session_ref,
+  idempotency_key,amount_minor,currency,status,expires_at
+) VALUES
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','44444444-4444-4444-8444-444444444444',
+   'synthetic-payments','checkout-shared-001','ci-payment-session-key-a',200000,'THB','pending',now()+interval '15 minutes'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','55555555-5555-4555-8555-555555555555',
+   'synthetic-payments','checkout-shared-001','ci-payment-session-key-b',200000,'THB','pending',now()+interval '15 minutes');
+
 -- A duplicate in the same tenant/provider namespace must fail, while another
 -- provider namespace may legitimately reuse the same opaque event ID.
 DO $$
@@ -192,6 +203,25 @@ BEGIN
   IF (SELECT count(*) FROM booking_operations) <> 1 OR (SELECT count(*) FROM booking_events) <> 2 THEN
     RAISE EXCEPTION 'tenant A should see only its own booking operation and two provider events';
   END IF;
+  IF (SELECT count(*) FROM booking_payment_sessions) <> 1 THEN
+    RAISE EXCEPTION 'tenant A should see only its own payment session';
+  END IF;
+  IF (SELECT count(*) FROM booking_payment_sessions WHERE tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') <> 0 THEN
+    RAISE EXCEPTION 'tenant A unexpectedly read tenant B payment session';
+  END IF;
+  UPDATE booking_payment_sessions
+    SET status = 'succeeded', provider_payment_ref = 'payment-a-001', paid_at = now()
+    WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      AND provider_session_ref = 'checkout-shared-001';
+  IF NOT FOUND THEN RAISE EXCEPTION 'valid pending-to-succeeded payment transition failed'; END IF;
+  BEGIN
+    UPDATE booking_payment_sessions SET amount_minor = amount_minor + 1
+      WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        AND provider_session_ref = 'checkout-shared-001';
+    RAISE EXCEPTION 'payment amount unexpectedly changed after session creation';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
   UPDATE booking_events SET reason_code = 'tampered' WHERE booking_operation_id = '44444444-4444-4444-8444-444444444444';
   IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly modified append-only booking history'; END IF;
   DELETE FROM booking_events WHERE booking_operation_id = '44444444-4444-4444-8444-444444444444';

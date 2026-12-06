@@ -100,6 +100,21 @@ BEGIN
     'provider','payment_session_created','held','payment_pending',
     'synthetic-payments','evt-shared-id-001'
   );
+
+  BEGIN
+    INSERT INTO booking_events (
+      tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
+      provider_system,provider_event_ref
+    ) VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      '44444444-4444-4444-8444-444444444444',
+      'provider','hold_confirmed','hold_pending','held',
+      'legacy_unscoped','evt-bypass-attempt'
+    );
+    RAISE EXCEPTION 'legacy provider namespace bypass unexpectedly succeeded';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
 END $;
 
 INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag) VALUES
@@ -159,8 +174,8 @@ BEGIN
   IF (SELECT count(*) FROM tasks) <> 1 OR (SELECT count(*) FROM task_events) <> 1 THEN
     RAISE EXCEPTION 'tenant A should see only its own task and task history';
   END IF;
-  IF (SELECT count(*) FROM booking_operations) <> 1 OR (SELECT count(*) FROM booking_events) <> 1 THEN
-    RAISE EXCEPTION 'tenant A should see only its own booking operation and event history';
+  IF (SELECT count(*) FROM booking_operations) <> 1 OR (SELECT count(*) FROM booking_events) <> 2 THEN
+    RAISE EXCEPTION 'tenant A should see only its own booking operation and two provider events';
   END IF;
   UPDATE booking_events SET reason_code = 'tampered' WHERE booking_operation_id = '44444444-4444-4444-8444-444444444444';
   IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly modified append-only booking history'; END IF;

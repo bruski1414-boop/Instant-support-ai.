@@ -2,7 +2,19 @@ const CURRENCY_CODE = /^[A-Z]{3}$/;
 const DECIMAL_AMOUNT = /^(?:0|[1-9][0-9]{0,9})(?:\.([0-9]{1,2}))?$/;
 
 function amountToMinorUnits(value, fieldName) {
-  const raw = typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : String(value ?? "");
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value < 0 || value >= 10000000000) {
+      throw new Error(fieldName + " must be a non-negative amount with at most two decimal places.");
+    }
+    const scaled = value * 100;
+    const rounded = Math.round(scaled);
+    if (Math.abs(scaled - rounded) > 1e-7 || !Number.isSafeInteger(rounded)) {
+      throw new Error(fieldName + " must be a non-negative amount with at most two decimal places.");
+    }
+    return rounded;
+  }
+
+  const raw = String(value ?? "");
   if (!DECIMAL_AMOUNT.test(raw)) throw new Error(fieldName + " must be a non-negative amount with at most two decimal places.");
   const [whole, fraction = ""] = raw.split(".");
   const minor = Number(whole) * 100 + Number((fraction + "00").slice(0, 2));

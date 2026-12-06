@@ -63,6 +63,9 @@ test("payment verification requires trusted verification evidence and a payment 
   };
   assert.equal(transitionBooking(current, "payment_verified", { paymentReference: "pay-1" }).code,
     "verified_payment_evidence_required");
+  assert.equal(transitionBooking(current, "payment_verified", {
+    ...evidence, paymentReference: "   ",
+  }).code, "verified_payment_evidence_required");
   const result = transitionBooking(current, "payment_verified", evidence);
   assert.equal(result.ok, true);
   assert.equal(result.evidence.paymentAmountMinor, 125000);
@@ -85,6 +88,11 @@ test("guest confirmation requires verified PMS reservation and persisted guest d
   assert.equal(transitionBooking(current, "confirmed", {
     providerReservationRef: "res-123",
     providerStatus: "pending",
+    guestDetailsPersisted: true,
+  }).code, "verified_pms_confirmation_required");
+  assert.equal(transitionBooking(current, "confirmed", {
+    providerReservationRef: "   ",
+    providerStatus: "confirmed",
     guestDetailsPersisted: true,
   }).code, "verified_pms_confirmation_required");
   assert.equal(transitionBooking(current, "confirmed", {

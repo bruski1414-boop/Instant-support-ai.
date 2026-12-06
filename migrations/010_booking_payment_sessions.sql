@@ -21,7 +21,8 @@ CREATE TABLE booking_payment_sessions (
       (provider_payment_ref = trim(provider_payment_ref)
        AND length(provider_payment_ref) BETWEEN 1 AND 200)),
   idempotency_key text NOT NULL
-    CHECK (length(idempotency_key) BETWEEN 16 AND 128),
+    CHECK (idempotency_key = trim(idempotency_key)
+      AND length(idempotency_key) BETWEEN 16 AND 128),
   amount_minor bigint NOT NULL CHECK (amount_minor > 0),
   currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
   status text NOT NULL DEFAULT 'created'
@@ -35,6 +36,8 @@ CREATE TABLE booking_payment_sessions (
     REFERENCES booking_operations(tenant_id, id) ON DELETE CASCADE,
   UNIQUE (tenant_id, idempotency_key),
   UNIQUE (tenant_id, provider_system, provider_session_ref),
+  CHECK (expires_at > created_at),
+  CHECK (paid_at IS NULL OR paid_at >= created_at),
   CHECK (
     (status IN ('succeeded','refunded') AND provider_payment_ref IS NOT NULL AND paid_at IS NOT NULL)
     OR

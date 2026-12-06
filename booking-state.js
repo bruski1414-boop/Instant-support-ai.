@@ -56,6 +56,10 @@ function amountToMinorUnits(value) {
   return Number.isSafeInteger(minor) ? minor : null;
 }
 
+function hasText(value, maxLength = 200) {
+  return typeof value === "string" && value.trim().length > 0 && value.trim().length <= maxLength;
+}
+
 function transitionBooking(current, nextState, evidence = {}) {
   if (!current || !STATES.includes(current.state)) {
     return { ok: false, code: "invalid_current_state" };
@@ -99,7 +103,7 @@ function transitionBooking(current, nextState, evidence = {}) {
       /^[A-Z]{3}$/.test(current.currency) &&
       evidence.currency === current.currency;
 
-    if (evidence.paymentVerified !== true || !evidence.paymentReference ||
+    if (evidence.paymentVerified !== true || !hasText(evidence.paymentReference) ||
         !["signed_webhook", "server_lookup"].includes(evidence.paymentVerificationSource) ||
         !Number.isFinite(verifiedAt) || verifiedAt > Date.now() ||
         !operationMatches || !amountMatches || !currencyMatches) {
@@ -112,7 +116,7 @@ function transitionBooking(current, nextState, evidence = {}) {
   }
 
   if (nextState === "confirmed") {
-    if (!evidence.providerReservationRef ||
+    if (!hasText(evidence.providerReservationRef) ||
         evidence.providerStatus !== "confirmed" ||
         evidence.guestDetailsPersisted !== true) {
       return { ok: false, code: "verified_pms_confirmation_required" };

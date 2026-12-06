@@ -74,7 +74,7 @@ INSERT INTO booking_events (
 
 -- A duplicate in the same tenant/provider namespace must fail, while another
 -- provider namespace may legitimately reuse the same opaque event ID.
-DO $
+DO $$
 BEGIN
   BEGIN
     INSERT INTO booking_events (
@@ -130,7 +130,7 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     NULL;
   END;
-END $;
+END $$;
 
 INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'slack', 'ciphertext', '1234567890123456', '123456789012345678901234');

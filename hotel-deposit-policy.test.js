@@ -93,3 +93,11 @@ test("rejects malformed, contradictory, or unsafe hotel policy API payloads", ()
     { depositType: "fixed", fixedAmount: "0.00", currency: "THB", enabled: true },
   ]) assert.equal(validateDepositPolicyInput(invalid), null);
 });
+
+test("rejects numeric deposit amounts that would require silent rounding", () => {
+  assert.equal(amountToMinorUnits(12.34, "amount"), 1234);
+  assert.throws(() => amountToMinorUnits(12.345, "amount"), /at most two decimal places/);
+  assert.throws(() => amountToMinorUnits(12.341, "amount"), /at most two decimal places/);
+  assert.throws(() => amountToMinorUnits(10000000000, "amount"), /at most two decimal places/);
+  assert.throws(() => calculateDeposit({ policy: base, totalAmount: 100.001, currency: "THB" }), /at most two decimal places/);
+});

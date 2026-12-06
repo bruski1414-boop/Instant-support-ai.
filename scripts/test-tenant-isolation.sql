@@ -42,12 +42,65 @@ INSERT INTO booking_operations (
   'ci-booking-operation-key-01'
 );
 INSERT INTO booking_events (
-  tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state
+  tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
+  provider_system,provider_event_ref
 ) VALUES (
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   '44444444-4444-4444-8444-444444444444',
-  'system','hold_confirmed','hold_pending','held'
+  'provider','hold_confirmed','hold_pending','held',
+  'synthetic-pms','evt-shared-id-001'
 );
+
+-- The same provider event ID is valid for a different tenant.
+INSERT INTO booking_operations (
+  tenant_id,id,state,provider,guest_full_name,guest_phone,arrival_date,departure_date,
+  room_type,occupancy,currency,total_amount,deposit_amount,idempotency_key
+) VALUES (
+  'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  '55555555-5555-4555-8555-555555555555',
+  'held','synthetic-pms','Synthetic Guest B','+66812345679',
+  DATE '2027-01-10',DATE '2027-01-12','Deluxe Room',2,'THB',10000.00,2000.00,
+  'ci-booking-operation-key-02'
+);
+INSERT INTO booking_events (
+  tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
+  provider_system,provider_event_ref
+) VALUES (
+  'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  '55555555-5555-4555-8555-555555555555',
+  'provider','hold_confirmed','hold_pending','held',
+  'synthetic-pms','evt-shared-id-001'
+);
+
+-- A duplicate in the same tenant/provider namespace must fail, while another
+-- provider namespace may legitimately reuse the same opaque event ID.
+DO $
+BEGIN
+  BEGIN
+    INSERT INTO booking_events (
+      tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
+      provider_system,provider_event_ref
+    ) VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      '44444444-4444-4444-8444-444444444444',
+      'provider','hold_confirmed','hold_pending','held',
+      'synthetic-pms','evt-shared-id-001'
+    );
+    RAISE EXCEPTION 'duplicate provider event unexpectedly succeeded';
+  EXCEPTION WHEN unique_violation THEN
+    NULL;
+  END;
+
+  INSERT INTO booking_events (
+    tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
+    provider_system,provider_event_ref
+  ) VALUES (
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    '44444444-4444-4444-8444-444444444444',
+    'provider','payment_session_created','held','payment_pending',
+    'synthetic-payments','evt-shared-id-001'
+  );
+END $;
 
 INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'slack', 'ciphertext', '1234567890123456', '123456789012345678901234');

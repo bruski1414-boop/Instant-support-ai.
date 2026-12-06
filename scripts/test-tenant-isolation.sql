@@ -115,6 +115,21 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     NULL;
   END;
+
+  BEGIN
+    INSERT INTO booking_events (
+      tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
+      provider_event_ref,provider_event_dedup_enabled
+    ) VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      '44444444-4444-4444-8444-444444444444',
+      'provider','hold_confirmed','hold_pending','held',
+      'evt-legacy-flag-bypass',false
+    );
+    RAISE EXCEPTION 'new event unexpectedly opted out of deduplication';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
 END $;
 
 INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag) VALUES

@@ -48,16 +48,21 @@ CREATE TABLE booking_payment_sessions (
 CREATE FUNCTION protect_booking_payment_session_updates() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'payment session records cannot be deleted'
+      USING ERRCODE = '23514';
+  END IF;
+
   IF ROW(
     NEW.id,
     NEW.tenant_id, NEW.booking_operation_id, NEW.provider_system,
     NEW.provider_session_ref, NEW.idempotency_key, NEW.amount_minor,
-    NEW.currency, NEW.expires_at
+    NEW.currency, NEW.expires_at, NEW.created_at
   ) IS DISTINCT FROM ROW(
     OLD.id,
     OLD.tenant_id, OLD.booking_operation_id, OLD.provider_system,
     OLD.provider_session_ref, OLD.idempotency_key, OLD.amount_minor,
-    OLD.currency, OLD.expires_at
+    OLD.currency, OLD.expires_at, OLD.created_at
   ) THEN
     RAISE EXCEPTION 'payment session binding and expected amount are immutable'
       USING ERRCODE = '23514';
@@ -85,7 +90,7 @@ END;
 $$;
 
 CREATE TRIGGER booking_payment_sessions_protect_updates
-  BEFORE UPDATE ON booking_payment_sessions
+  BEFORE UPDATE OR DELETE ON booking_payment_sessions
   FOR EACH ROW
   EXECUTE FUNCTION protect_booking_payment_session_updates();
 

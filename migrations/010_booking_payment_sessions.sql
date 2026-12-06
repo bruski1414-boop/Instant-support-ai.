@@ -43,7 +43,7 @@ CREATE TABLE booking_payment_sessions (
 );
 
 CREATE FUNCTION protect_booking_payment_session_updates() RETURNS trigger
-LANGUAGE plpgsql AS $
+LANGUAGE plpgsql AS $$
 BEGIN
   IF ROW(
     NEW.id,
@@ -79,7 +79,7 @@ BEGIN
   NEW.updated_at := now();
   RETURN NEW;
 END;
-$;
+$$;
 
 CREATE TRIGGER booking_payment_sessions_protect_updates
   BEFORE UPDATE ON booking_payment_sessions

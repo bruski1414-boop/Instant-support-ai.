@@ -59,6 +59,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f migrations/008_hotel_deposit_policies.sql
       - name: Apply replay-safe booking event deduplication schema
         run: psql -v ON_ERROR_STOP=1 -f migrations/009_booking_event_deduplication.sql
+      - name: Apply tenant-scoped booking payment session schema
+        run: psql -v ON_ERROR_STOP=1 -f migrations/010_booking_payment_sessions.sql
       - name: Verify row-level tenant isolation as restricted runtime role
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-tenant-isolation.sql
       - name: Verify login and session flows against restricted PostgreSQL role

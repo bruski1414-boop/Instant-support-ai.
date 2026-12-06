@@ -39,9 +39,17 @@ const TRANSITIONS = Object.freeze({
 // Booking amounts are stored as numeric(12,2). Convert decimal strings to
 // integer minor units before comparing them with provider webhook evidence.
 function amountToMinorUnits(value) {
-  const raw = typeof value === "number" && Number.isFinite(value)
-    ? value.toFixed(2)
-    : String(value ?? "");
+  // Reject numbers that would need rounding: silently rounding a deposit
+  // could make a payment amount differ from the hotel's quoted amount.
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value < 0 || value >= 10_000_000_000) return null;
+    const scaled = value * 100;
+    const rounded = Math.round(scaled);
+    if (Math.abs(scaled - rounded) > 1e-7 || !Number.isSafeInteger(rounded)) return null;
+    return rounded;
+  }
+
+  const raw = String(value ?? "");
   if (!/^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?$/.test(raw)) return null;
   const [whole, fraction = ""] = raw.split(".");
   const minor = Number(whole) * 100 + Number((fraction + "00").slice(0, 2));

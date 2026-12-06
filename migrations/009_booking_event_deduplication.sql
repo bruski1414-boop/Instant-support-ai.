@@ -38,6 +38,22 @@ ALTER TABLE booking_events
     )
   );
 
+CREATE FUNCTION reject_new_legacy_booking_event_rows() RETURNS trigger
+LANGUAGE plpgsql AS $
+BEGIN
+  IF NEW.provider_event_dedup_enabled = false THEN
+    RAISE EXCEPTION 'new booking events must have provider event deduplication enabled'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$;
+
+CREATE TRIGGER booking_events_no_new_legacy_bypass
+  BEFORE INSERT OR UPDATE OF provider_event_dedup_enabled ON booking_events
+  FOR EACH ROW
+  EXECUTE FUNCTION reject_new_legacy_booking_event_rows();
+
 CREATE UNIQUE INDEX booking_events_provider_event_dedupe_idx
   ON booking_events(tenant_id, provider_system, provider_event_ref)
   WHERE provider_event_ref IS NOT NULL

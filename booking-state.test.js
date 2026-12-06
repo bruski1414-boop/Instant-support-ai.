@@ -144,6 +144,9 @@ test("payment amount conversion uses exact minor units and rejects unsafe values
   const { amountToMinorUnits } = require("./booking-state");
   assert.equal(amountToMinorUnits("1250.00"), 125000);
   assert.equal(amountToMinorUnits("0.01"), 1);
+  assert.equal(amountToMinorUnits(1250.01), 125001);
+  assert.equal(amountToMinorUnits(1250.001), null);
   assert.equal(amountToMinorUnits("1250.001"), null);
   assert.equal(amountToMinorUnits("1e3"), null);
+  assert.equal(amountToMinorUnits(10_000_000_000), null);
 });

@@ -68,10 +68,10 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
-  IF OLD.status IN ('succeeded','refunded') AND
-     ROW(NEW.provider_payment_ref, NEW.paid_at) IS DISTINCT FROM
-     ROW(OLD.provider_payment_ref, OLD.paid_at) THEN
-    RAISE EXCEPTION 'verified payment reference and paid timestamp are immutable'
+  IF (OLD.provider_payment_ref IS NOT NULL AND
+      NEW.provider_payment_ref IS DISTINCT FROM OLD.provider_payment_ref)
+     OR (OLD.paid_at IS NOT NULL AND NEW.paid_at IS DISTINCT FROM OLD.paid_at) THEN
+    RAISE EXCEPTION 'provider payment reference and paid timestamp cannot be replaced'
       USING ERRCODE = '23514';
   END IF;
 

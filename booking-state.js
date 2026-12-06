@@ -36,6 +36,18 @@ const TRANSITIONS = Object.freeze({
   cancelled: [],
 });
 
+// Booking amounts are stored as numeric(12,2). Convert decimal strings to
+// integer minor units before comparing them with provider webhook evidence.
+function amountToMinorUnits(value) {
+  const raw = typeof value === "number" && Number.isFinite(value)
+    ? value.toFixed(2)
+    : String(value ?? "");
+  if (!/^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?$/.test(raw)) return null;
+  const [whole, fraction = ""] = raw.split(".");
+  const minor = Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
+  return Number.isSafeInteger(minor) ? minor : null;
+}
+
 function transitionBooking(current, nextState, evidence = {}) {
   if (!current || !STATES.includes(current.state)) {
     return { ok: false, code: "invalid_current_state" };
@@ -67,9 +79,22 @@ function transitionBooking(current, nextState, evidence = {}) {
 
   if (nextState === "payment_verified") {
     const verifiedAt = Date.parse(evidence.paymentVerifiedAt || "");
+    const expectedAmountMinor = amountToMinorUnits(current.depositAmount);
+    const operationMatches = typeof current.id === "string" &&
+      current.id.length > 0 &&
+      evidence.bookingOperationId === current.id;
+    const amountMatches = expectedAmountMinor !== null &&
+      Number.isSafeInteger(evidence.amountMinor) &&
+      evidence.amountMinor > 0 &&
+      evidence.amountMinor === expectedAmountMinor;
+    const currencyMatches = typeof current.currency === "string" &&
+      /^[A-Z]{3}$/.test(current.currency) &&
+      evidence.currency === current.currency;
+
     if (evidence.paymentVerified !== true || !evidence.paymentReference ||
         !["signed_webhook", "server_lookup"].includes(evidence.paymentVerificationSource) ||
-        !Number.isFinite(verifiedAt) || verifiedAt > Date.now()) {
+        !Number.isFinite(verifiedAt) || verifiedAt > Date.now() ||
+        !operationMatches || !amountMatches || !currencyMatches) {
       return { ok: false, code: "verified_payment_evidence_required" };
     }
   }
@@ -107,9 +132,13 @@ function transitionBooking(current, nextState, evidence = {}) {
       providerHoldRef: nextState === "held" ? evidence.providerHoldRef : undefined,
       holdExpiresAt: nextState === "held" ? evidence.holdExpiresAt : undefined,
       paymentReference: nextState === "payment_verified" ? evidence.paymentReference : undefined,
+      paymentAmountMinor: nextState === "payment_verified" ? evidence.amountMinor : undefined,
+      paymentCurrency: nextState === "payment_verified" ? evidence.currency : undefined,
+      paymentVerificationSource: nextState === "payment_verified" ? evidence.paymentVerificationSource : undefined,
+      paymentVerifiedAt: nextState === "payment_verified" ? evidence.paymentVerifiedAt : undefined,
       providerReservationRef: nextState === "confirmed" ? evidence.providerReservationRef : undefined,
     },
   };
 }
 
-module.exports = { STATES, TRANSITIONS, transitionBooking };
+module.exports = { STATES, TRANSITIONS, transitionBooking, amountToMinorUnits };

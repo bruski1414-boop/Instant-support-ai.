@@ -186,3 +186,10 @@ The development branch exposes authenticated workspace endpoints for the current
 - Staff can read but cannot change deposit policy. Database row-level security independently enforces tenant membership and owner/admin write access.
 
 This API only configures policy. It does not calculate a live quote, create a payment session, charge a guest, reserve inventory, or confirm a PMS booking. Before guest checkout is enabled, the booking flow must snapshot the policy version and calculated amount against the booking operation, then use the hotel's approved payment provider and verified server-side payment status.
+
+
+## 10. Provider event deduplication (database foundation)
+
+Migration 009 adds a canonical `provider_system` namespace to booking events and a unique index on `(tenant_id, provider_system, provider_event_ref)`. New provider-originated event records must persist the normalized provider namespace and the provider's stable event ID in the same database transaction as the state change. A duplicate insert must be treated as an already-seen event and must not apply the booking transition again. Provider namespaces are tenant-scoped so two hotels can safely receive the same provider event ID without colliding, while different providers within one hotel remain distinct.
+
+Rows that predate this migration are tagged `legacy_unscoped` and are deliberately excluded from the new uniqueness guarantee; they are not silently reclassified as verified or deduplicated. The schema change alone does not verify webhook signatures, enforce timestamp freshness, bind events to payment sessions, or implement an event handler. Those controls must be added in the server-side provider adapter before any live payment flow is enabled. The provider event insert, payment-session/booking ownership checks, and booking state transition must be committed atomically; a duplicate event must never trigger a second PMS reservation request.

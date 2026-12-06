@@ -46,15 +46,24 @@ CREATE FUNCTION protect_booking_payment_session_updates() RETURNS trigger
 LANGUAGE plpgsql AS $
 BEGIN
   IF ROW(
+    NEW.id,
     NEW.tenant_id, NEW.booking_operation_id, NEW.provider_system,
     NEW.provider_session_ref, NEW.idempotency_key, NEW.amount_minor,
     NEW.currency, NEW.expires_at
   ) IS DISTINCT FROM ROW(
+    OLD.id,
     OLD.tenant_id, OLD.booking_operation_id, OLD.provider_system,
     OLD.provider_session_ref, OLD.idempotency_key, OLD.amount_minor,
     OLD.currency, OLD.expires_at
   ) THEN
     RAISE EXCEPTION 'payment session binding and expected amount are immutable'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF OLD.status IN ('succeeded','refunded') AND
+     ROW(NEW.provider_payment_ref, NEW.paid_at) IS DISTINCT FROM
+     ROW(OLD.provider_payment_ref, OLD.paid_at) THEN
+    RAISE EXCEPTION 'verified payment reference and paid timestamp are immutable'
       USING ERRCODE = '23514';
   END IF;
 

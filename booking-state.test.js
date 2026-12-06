@@ -48,15 +48,25 @@ test("payment cannot start without a live provider hold and positive deposit", (
 });
 
 test("payment verification requires trusted verification evidence and a payment reference", () => {
-  const current = { state: "payment_pending", version: 4 };
-  assert.equal(transitionBooking(current, "payment_verified", { paymentReference: "pay-1" }).code,
-    "verified_payment_evidence_required");
-  assert.equal(transitionBooking(current, "payment_verified", {
+  const current = {
+    id: "booking-operation-1", state: "payment_pending", version: 4,
+    depositAmount: "1250.00", currency: "THB",
+  };
+  const evidence = {
+    bookingOperationId: "booking-operation-1",
     paymentVerified: true,
     paymentReference: "pay-1",
     paymentVerificationSource: "signed_webhook",
     paymentVerifiedAt: new Date().toISOString(),
-  }).ok, true);
+    amountMinor: 125000,
+    currency: "THB",
+  };
+  assert.equal(transitionBooking(current, "payment_verified", { paymentReference: "pay-1" }).code,
+    "verified_payment_evidence_required");
+  const result = transitionBooking(current, "payment_verified", evidence);
+  assert.equal(result.ok, true);
+  assert.equal(result.evidence.paymentAmountMinor, 125000);
+  assert.equal(result.evidence.paymentCurrency, "THB");
 });
 
 test("PMS confirmation cannot begin before the deposit is verified", () => {
@@ -102,4 +112,38 @@ test("terminal booking states cannot be reopened by an ordinary transition", () 
   for (const state of ["confirmed", "cancelled", "unavailable", "hold_expired", "payment_failed", "payment_expired"]) {
     assert.equal(transitionBooking({ state }, "staff_review").code, "transition_not_allowed");
   }
+});
+
+
+test("payment verification rejects a mismatched booking, amount, or currency", () => {
+  const current = {
+    id: "booking-operation-1", state: "payment_pending", version: 4,
+    depositAmount: "1250.00", currency: "THB",
+  };
+  const evidence = {
+    bookingOperationId: "booking-operation-1",
+    paymentVerified: true,
+    paymentReference: "pay-1",
+    paymentVerificationSource: "signed_webhook",
+    paymentVerifiedAt: new Date().toISOString(),
+    amountMinor: 125000,
+    currency: "THB",
+  };
+  for (const invalid of [
+    { ...evidence, bookingOperationId: "another-booking" },
+    { ...evidence, amountMinor: 124999 },
+    { ...evidence, amountMinor: 125001 },
+    { ...evidence, currency: "USD" },
+  ]) {
+    assert.equal(transitionBooking(current, "payment_verified", invalid).code,
+      "verified_payment_evidence_required");
+  }
+});
+
+test("payment amount conversion uses exact minor units and rejects unsafe values", () => {
+  const { amountToMinorUnits } = require("./booking-state");
+  assert.equal(amountToMinorUnits("1250.00"), 125000);
+  assert.equal(amountToMinorUnits("0.01"), 1);
+  assert.equal(amountToMinorUnits("1250.001"), null);
+  assert.equal(amountToMinorUnits("1e3"), null);
 });

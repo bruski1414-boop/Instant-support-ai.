@@ -42,6 +42,41 @@ CREATE TABLE booking_payment_sessions (
   )
 );
 
+CREATE FUNCTION protect_booking_payment_session_updates() RETURNS trigger
+LANGUAGE plpgsql AS $
+BEGIN
+  IF ROW(
+    NEW.tenant_id, NEW.booking_operation_id, NEW.provider_system,
+    NEW.provider_session_ref, NEW.idempotency_key, NEW.amount_minor,
+    NEW.currency, NEW.expires_at
+  ) IS DISTINCT FROM ROW(
+    OLD.tenant_id, OLD.booking_operation_id, OLD.provider_system,
+    OLD.provider_session_ref, OLD.idempotency_key, OLD.amount_minor,
+    OLD.currency, OLD.expires_at
+  ) THEN
+    RAISE EXCEPTION 'payment session binding and expected amount are immutable'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.status <> OLD.status AND NOT (
+    (OLD.status = 'created' AND NEW.status IN ('pending','failed','expired'))
+    OR (OLD.status = 'pending' AND NEW.status IN ('succeeded','failed','expired'))
+    OR (OLD.status = 'succeeded' AND NEW.status = 'refunded')
+  ) THEN
+    RAISE EXCEPTION 'invalid payment session status transition'
+      USING ERRCODE = '23514';
+  END IF;
+
+  NEW.updated_at := now();
+  RETURN NEW;
+END;
+$;
+
+CREATE TRIGGER booking_payment_sessions_protect_updates
+  BEFORE UPDATE ON booking_payment_sessions
+  FOR EACH ROW
+  EXECUTE FUNCTION protect_booking_payment_session_updates();
+
 CREATE UNIQUE INDEX booking_payment_sessions_provider_payment_idx
   ON booking_payment_sessions(tenant_id, provider_system, provider_payment_ref)
   WHERE provider_payment_ref IS NOT NULL;

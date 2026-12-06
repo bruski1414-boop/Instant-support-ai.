@@ -231,6 +231,23 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     NULL;
   END;
+
+  BEGIN
+    UPDATE booking_payment_sessions SET created_at = created_at - interval '1 day'
+      WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        AND provider_session_ref = 'checkout-shared-001';
+    RAISE EXCEPTION 'payment session creation time unexpectedly changed';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+  BEGIN
+    DELETE FROM booking_payment_sessions
+      WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        AND provider_session_ref = 'checkout-shared-001';
+    RAISE EXCEPTION 'payment session unexpectedly deleted';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
   UPDATE booking_events SET reason_code = 'tampered' WHERE booking_operation_id = '44444444-4444-4444-8444-444444444444';
   IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly modified append-only booking history'; END IF;
   DELETE FROM booking_events WHERE booking_operation_id = '44444444-4444-4444-8444-444444444444';

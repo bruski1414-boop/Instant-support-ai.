@@ -7,12 +7,12 @@ A parent/guardian or authorised adult operator must own the hosting, database, A
 ## 1. Current verified baseline
 
 - Development branch: `build/veyra-real-demo`.
-- Current checked development head: `f118e2d84076021a6d37102f734ec8c33bf027a2` (7 December 2026).
+- Latest application-code commit checked: `f118e2d84076021a6d37102f734ec8c33bf027a2` (7 December 2026). A later documentation-only commit refreshed this runbook; it did not change application code.
 - GitHub Actions run #2419 (`47610412796`) completed successfully on that head. Its single CI job passed `npm test`, Chromium guest/dashboard browser checks, all ten PostgreSQL migrations, restricted-role tenant-isolation checks, and authentication/session integration checks using synthetic data and disposable infrastructure: https://github.com/bruski1414-boop/Instant-support-ai./actions/runs/47610412796.
 - This CI result verifies the automated checks in that workflow only. It does not verify a live AI-provider evaluation, a hosted application/database connection, real staff alert delivery, live booking or payment execution, or hotel readiness.
 - The existing Render service `veyra-ai-prototype` remains configured to deploy `main`; its latest recorded live deployment is commit `cbbafc4f58ab604b12164d54e666d5f7781e78b3` (28 November 2026). It is not a deployment of the development branch. The other Veyra web services inspected are configured to different branches, not this PR head.
 - A Render PostgreSQL instance exists in the workspace, but its presence alone does not establish that it is an isolated staging database or connected to the current development service. Verify its ownership, connection, access controls, backup/restore, and expiry before relying on it.
-- The development branch and `main` have diverged (325 commits ahead, 452 behind at the time of this check); the PR is not mergeable. Do not merge or update branches until the histories have been reviewed and reconciled.
+- The development branch and `main` have diverged (326 commits ahead, 452 behind after the runbook refresh); the PR is not mergeable. Do not merge or update branches until the histories have been reviewed and reconciled.
 - No real hotel or paying pilot is verified as connected. The live-model evaluation is not part of the passing CI run.
 - Pull request #1 remains open and in draft; it is not approved for merge or production use.
 
@@ -46,7 +46,7 @@ Use a new isolated staging environment; do not repoint or overwrite the existing
 - [ ] Provision a private hosted PostgreSQL database in a region approved by the hotel and its privacy reviewer.
 - [ ] Create a separate database-owner/migration role and a separate least-privilege application runtime login. The web service must never use the owner connection string.
 - [ ] Require verified TLS for database connections.
-- [ ] Apply migrations 001 through 005 in order using the authorised migration role.
+- [ ] Apply migrations 001 through 010 in order using the authorised migration role. The current CI workflow applies and tests all ten migrations against disposable PostgreSQL; staging still requires an authorised operator to apply them to the approved staging database.
 - [ ] Configure `DATABASE_URL`, `DATABASE_SSL=true`, `APP_ORIGIN` (exact HTTPS origin), `NODE_ENV=production`, `OPENAI_API_KEY`, `OPENAI_MODEL`, and a randomly generated 32-byte base64 `TENANT_INTEGRATION_ENCRYPTION_KEY` as hosting-provider secrets. Never commit or paste secret values.
 - [ ] Keep `HANDOFF_INCLUDE_MESSAGE=false`; do not forward guest message contents to Slack during the first pilot.
 - [ ] Use an adult-controlled, approved AI-provider account with a strict spend limit.

@@ -1,7 +1,6 @@
 "use strict";
 
 const { PmsIntegrationError } = require("./pms-integration");
-const { recordVerifiedDeposit } = require("./booking-repository");
 const { loadPaymentConnectionByEndpointToken } = require("./payment-credential-vault");
 
 /**
@@ -10,6 +9,20 @@ const { loadPaymentConnectionByEndpointToken } = require("./payment-credential-v
  * This layer deliberately stops at payment_verified; PMS orchestration must
  * separately load the tenant-scoped booking and persist the PMS outcome.
  */
+async function recordVerifiedDeposit(...args) {
+  // The durable booking repository is not present in this branch yet. Keep the
+  // webhook module loadable for injected repository tests, but fail closed if
+  // a live caller attempts to persist without an implemented repository.
+  let repository;
+  try { repository = require("./booking-repository"); } catch {
+    throw new PmsIntegrationError("BOOKING_REPOSITORY_NOT_CONFIGURED", "Payment persistence is not configured.", 503);
+  }
+  if (typeof repository.recordVerifiedDeposit !== "function") {
+    throw new PmsIntegrationError("BOOKING_REPOSITORY_NOT_CONFIGURED", "Payment persistence is not configured.", 503);
+  }
+  return repository.recordVerifiedDeposit(...args);
+}
+
 async function processPaymentWebhook({
   verify,
   db,

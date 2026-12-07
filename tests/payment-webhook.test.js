@@ -106,3 +106,34 @@ test("endpoint handler fails closed for unknown tokens and unregistered provider
   });
   assert.equal((await unregistered({ endpointToken: token, headers: {}, rawBody: Buffer.from("{}") })).status, 503);
 });
+
+
+test("webhook reports persistence as unavailable instead of accepting or misclassifying payment", async () => {
+  const token = "C".repeat(43);
+  const crypto = require("node:crypto");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const handler = createPaymentWebhookRequestHandler({
+    db: {
+      async query(sql, params) {
+        assert.match(sql, /webhook_endpoint_token_hash/);
+        assert.equal(params[0], tokenHash);
+        return { rows: [{
+          organization_id: "tenant-a",
+          provider: "testpay",
+          encrypted_webhook_secret: "ciphertext",
+        }] };
+      },
+    },
+    vault: { configured: true, decrypt: () => "secret-long-enough-for-test" },
+    providerVerifiers: {
+      testpay: () => ({
+        signatureVerified: true, eventId: "evt_2", bookingId: "booking_2",
+        paymentId: "pay_2", amountMinor: 5000, currency: "THB", status: "succeeded",
+      }),
+    },
+  });
+  const result = await handler({ endpointToken: token, headers: {}, rawBody: Buffer.from("{}") });
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, "Payment webhook was rejected.");
+  assert.equal(result.body.code, "PAYMENT_WEBHOOK_REJECTED");
+});

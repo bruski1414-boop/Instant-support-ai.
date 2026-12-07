@@ -78,7 +78,7 @@ function createPaymentWebhookRequestHandler({ db, vault, providerVerifiers = {},
       });
       return { status: 200, body: { received: true, ...result } };
     } catch (error) {
-      const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 499
+      const status = Number.isInteger(error?.status) && (error.status === 503 || (error.status >= 400 && error.status <= 499))
         ? error.status : 400;
       const safeCodes = new Set([
         "INVALID_PAYMENT_WEBHOOK_CONTEXT","INVALID_PAYMENT_WEBHOOK_TIMESTAMP",

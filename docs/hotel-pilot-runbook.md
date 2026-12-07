@@ -7,17 +7,19 @@ A parent/guardian or authorised adult operator must own the hosting, database, A
 ## 1. Current verified baseline
 
 - Development branch: `build/veyra-real-demo`.
-- Latest checked development commit: `29997c06a85b07b1807a017d5201becc520ad6fd` (11 November 2026).
-- GitHub Actions run #372 (`42999500117`) completed successfully for that commit. The single CI job passed `npm test`, Chromium guest/dashboard browser checks, all five PostgreSQL migrations, restricted-role tenant-isolation checks, and authentication/session integration checks using synthetic data and disposable infrastructure.
-- This CI result verifies the automated checks in that workflow only. It does not verify a live AI-provider evaluation, a hosted database, real staff alert delivery, booking actions, or hotel readiness.
-- The existing Render service `veyra-ai-prototype` is configured to deploy `main`; its latest recorded live deployment is commit `9a97bce3a4c163149a0f17c2f1bf278a216f3d1c`. It is not a deployment of the development branch.
-- No isolated staging database/service, real hotel, or paying pilot is connected. The live-model evaluation has not been run.
+- Current checked development head: `f118e2d84076021a6d37102f734ec8c33bf027a2` (7 December 2026).
+- GitHub Actions run #2419 (`47610412796`) completed successfully on that head. Its single CI job passed `npm test`, Chromium guest/dashboard browser checks, all ten PostgreSQL migrations, restricted-role tenant-isolation checks, and authentication/session integration checks using synthetic data and disposable infrastructure: https://github.com/bruski1414-boop/Instant-support-ai./actions/runs/47610412796.
+- This CI result verifies the automated checks in that workflow only. It does not verify a live AI-provider evaluation, a hosted application/database connection, real staff alert delivery, live booking or payment execution, or hotel readiness.
+- The existing Render service `veyra-ai-prototype` remains configured to deploy `main`; its latest recorded live deployment is commit `cbbafc4f58ab604b12164d54e666d5f7781e78b3` (28 November 2026). It is not a deployment of the development branch. The other Veyra web services inspected are configured to different branches, not this PR head.
+- A Render PostgreSQL instance exists in the workspace, but its presence alone does not establish that it is an isolated staging database or connected to the current development service. Verify its ownership, connection, access controls, backup/restore, and expiry before relying on it.
+- The development branch and `main` have diverged (325 commits ahead, 452 behind at the time of this check); the PR is not mergeable. Do not merge or update branches until the histories have been reviewed and reconciled.
+- No real hotel or paying pilot is verified as connected. The live-model evaluation is not part of the passing CI run.
 - Pull request #1 remains open and in draft; it is not approved for merge or production use.
 
 ## 2. Product limits that must be disclosed
 
-The current build is a website guest-chat and staff-review queue prototype. It does **not** provide:
-- PMS, booking, reservation, room-inventory, payment, refund, CRM, or billing actions;
+The current build is a website guest-chat and staff-review queue prototype. It contains code-level foundations for tenant-scoped booking operations, hotel-configurable deposit policies, payment-session records, and guarded booking state transitions. These are **not live booking or payment integrations**: no production PMS/CRS adapter, payment processor, or live payment webhook is enabled. It does **not** provide:
+- Live PMS/CRS availability, reservation creation, modification, cancellation, room-inventory, payment, refund, CRM, or billing actions;
 - outbound guest replies from staff; staff messages in the dashboard are internal notes, not messages delivered to the guest;
 - email, SMS, WhatsApp, push notifications, or a guaranteed staff alert channel (Slack incoming webhooks are optional and must be tested);
 - scheduled retention deletion, a guest-data export workflow, or a complete privacy-request workflow;

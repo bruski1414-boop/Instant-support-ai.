@@ -12,7 +12,7 @@ A parent/guardian or authorised adult operator must own the hosting, database, A
 - This CI result verifies the automated checks in that workflow only. It does not verify a live AI-provider evaluation, a hosted application/database connection, real staff alert delivery, live booking or payment execution, or hotel readiness.
 - The existing Render service `veyra-ai-prototype` remains configured to deploy `main`; its latest recorded live deployment is commit `cbbafc4f58ab604b12164d54e666d5f7781e78b3` (28 November 2026). It is not a deployment of the development branch. The other Veyra web services inspected are configured to different branches, not this PR head.
 - A Render PostgreSQL instance exists in the workspace, but its presence alone does not establish that it is an isolated staging database or connected to the current development service. Verify its ownership, connection, access controls, backup/restore, and expiry before relying on it.
-- The development branch and `main` have diverged (326 commits ahead, 452 behind after the runbook refresh); the PR is not mergeable. Do not merge or update branches until the histories have been reviewed and reconciled.
+- The development branch and `main` have diverged substantially; the PR is not mergeable. Do not merge or update branches until the histories have been reviewed and reconciled.
 - No real hotel or paying pilot is verified as connected. The live-model evaluation is not part of the passing CI run.
 - Pull request #1 remains open and in draft; it is not approved for merge or production use.
 

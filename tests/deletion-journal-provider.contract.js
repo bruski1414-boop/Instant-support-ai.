@@ -50,6 +50,24 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
     }
   });
 
+  test("provider contract: concurrent retries with the same idempotency key return one durable position", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      const event = makeEvent(namespace, "concurrent-retry");
+      const [first, retry] = await Promise.all([
+        journal.append(event, event.eventId),
+        journal.append({ ...event }, event.eventId),
+      ]);
+      assert.deepEqual(retry, first,
+        "concurrent retries must resolve to the same durable position");
+      const page = await journal.readAfter(first.position - 1, 10);
+      assert.equal(page.events.length, 1, "one logical event must be stored for one idempotency key");
+    } finally {
+      await cleanup?.();
+    }
+  });
+
   test("provider contract: an idempotency-key collision with different content is rejected", async () => {
     const namespace = randomUUID();
     const { journal, cleanup } = await createIsolatedJournal({ namespace });

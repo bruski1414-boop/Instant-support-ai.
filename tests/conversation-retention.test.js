@@ -4,73 +4,133 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { cleanupExpiredConversations } = require("../conversation-retention");
 
-function fakeDb({ days = 30, deleted = ["conversation-a", "conversation-b"], failOnAudit = false } = {}) {
-  const calls = [];
-  let released = false;
-  const client = {
-    async query(sql, params = []) {
-      calls.push({ sql, params });
-      if (sql.startsWith("SELECT conversation_retention_days")) {
-        return { rowCount: days === null ? 0 : 1, rows: days === null ? [] : [{ conversation_retention_days: days }] };
+const ids = {
+  organizationId: "123e4567-e89b-42d3-a456-426614174000",
+  userId: "223e4567-e89b-42d3-a456-426614174000",
+  conversationId: "323e4567-e89b-42d3-a456-426614174000",
+};
+const cutoff = "2026-12-01T00:00:00.000Z";
+
+function setup({ days = 30, candidates = [ids.conversationId], found = true, escalations = [], failAppend = false } = {}) {
+  const order = [];
+  const journalEvents = [];
+  const db = {
+    async query(sql, params) {
+      if (sql.includes("SELECT conversation_retention_days")) {
+        order.push("policy");
+        return { rowCount: 1, rows: [{ conversation_retention_days: days, retention_cutoff: cutoff }] };
       }
-      if (sql.startsWith("DELETE FROM conversations")) {
-        return { rowCount: deleted.length, rows: deleted.map(id => ({ id })) };
+      if (sql.startsWith("SELECT c.id FROM conversations")) {
+        order.push("candidates");
+        assert.deepEqual(params, [ids.organizationId, cutoff]);
+        return { rowCount: candidates.length, rows: candidates.map(id => ({ id })) };
       }
-      if (failOnAudit && sql.startsWith("INSERT INTO audit_logs(")) throw new Error("simulated audit failure");
-      return { rowCount: 1, rows: [] };
+      if (sql.startsWith("INSERT INTO audit_logs")) {
+        order.push("batch-audit");
+        return { rowCount: 1, rows: [] };
+      }
+      throw new Error("Unexpected pool SQL: " + sql);
     },
-    release() { released = true; },
+    async connect() {
+      order.push("db-connect");
+      return {
+        async query(sql, params) {
+          if (sql === "BEGIN") { order.push("begin"); return { rowCount: null, rows: [] }; }
+          if (sql.startsWith("SELECT id FROM conversations")) {
+            order.push("eligibility-lock");
+            assert.deepEqual(params, [ids.conversationId, ids.organizationId, cutoff]);
+            return { rowCount: found ? 1 : 0, rows: found ? [{ id: ids.conversationId }] : [] };
+          }
+          if (sql.startsWith("SELECT id,status FROM escalations")) {
+            order.push("escalation-lock");
+            assert.deepEqual(params, [ids.organizationId, ids.conversationId]);
+            return { rowCount: escalations.length, rows: escalations };
+          }
+          if (sql.startsWith("DELETE FROM conversations")) {
+            order.push("deleted");
+            assert.deepEqual(params, [ids.conversationId, ids.organizationId]);
+            return { rowCount: 1, rows: [{ id: ids.conversationId }] };
+          }
+          if (sql.startsWith("INSERT INTO audit_logs")) {
+            order.push("conversation-audit");
+            return { rowCount: 1, rows: [] };
+          }
+          if (sql === "COMMIT") { order.push("commit"); return { rowCount: null, rows: [] }; }
+          if (sql === "ROLLBACK") { order.push("rollback"); return { rowCount: null, rows: [] }; }
+          throw new Error("Unexpected client SQL: " + sql);
+        },
+        release() { order.push("release"); },
+      };
+    },
   };
-  return { calls, get released() { return released; }, db: { async connect() { return client; } } };
+  const journal = {
+    async append(event, key) {
+      order.push("journal-append");
+      journalEvents.push(event);
+      assert.equal(key, event.eventId);
+      if (failAppend) return { durable: false, position: 0 };
+      return { durable: true, position: journalEvents.length };
+    },
+    async markApplied(eventId, receipt) {
+      order.push("journal-receipt");
+      assert.equal(eventId, journalEvents.at(-1).eventId);
+      assert.equal(receipt.position, journalEvents.length);
+      return { durable: true };
+    },
+  };
+  return { db, journal, order, journalEvents };
 }
 
-test("cleanup uses the locked tenant retention policy and audits the deletion count atomically", async () => {
-  const fake = fakeDb();
-  const result = await cleanupExpiredConversations({
-    db: fake.db, organizationId: "hotel-a", userId: "owner-a",
-  });
-  assert.deepEqual(result, { deleted: 2, retentionDays: 30 });
-  assert.equal(fake.calls[0].sql, "BEGIN");
-  assert.deepEqual(fake.calls[1].params, ["hotel-a"]);
-  assert.match(fake.calls[1].sql, /FOR UPDATE/);
-  assert.deepEqual(fake.calls[2].params, ["hotel-a", 30]);
-  assert.match(fake.calls[2].sql, /e\.organization_id=\$1 AND e\.conversation_id=c\.id/);
-  assert.deepEqual(fake.calls[3].params, ["hotel-a", "owner-a", "2"]);
-  assert.equal(fake.calls.at(-1).sql, "COMMIT");
-  assert.equal(fake.released, true);
+test("retention cleanup durably journals each candidate before tenant-scoped deletion", async () => {
+  const ctx = setup();
+  const result = await cleanupExpiredConversations({ ...ctx, ...ids });
+  assert.equal(result.deleted, 1);
+  assert.equal(result.candidates, 1);
+  assert.equal(result.retentionDays, 30);
+  assert.equal(ctx.journalEvents[0].type, "conversation.retention.delete");
+  assert.equal(ctx.journalEvents[0].organizationId, ids.organizationId);
+  assert.equal(ctx.journalEvents[0].actorId, ids.userId);
+  assert.equal(ctx.journalEvents[0].targetId, ids.conversationId);
+  assert.equal(ctx.journalEvents[0].retentionDays, 30);
+  assert.equal(ctx.journalEvents[0].retentionCutoff, cutoff);
+  assert.ok(ctx.order.indexOf("journal-append") < ctx.order.indexOf("db-connect"));
+  assert.ok(ctx.order.indexOf("journal-receipt") > ctx.order.indexOf("commit"));
+  assert.equal(ctx.order.includes("conversation-audit"), true);
 });
 
-test("disabled or missing tenant retention policy never deletes conversations", async () => {
-  for (const days of [0, null]) {
-    const fake = fakeDb({ days });
-    const result = await cleanupExpiredConversations({
-      db: fake.db, organizationId: "hotel-a", userId: "owner-a",
-    });
-    assert.deepEqual(result, { deleted: 0, retentionDays: 0 });
-    assert.equal(fake.calls.some(call => call.sql.startsWith("DELETE FROM conversations")), false);
-    assert.equal(fake.calls.at(-1).sql, "COMMIT");
-    assert.equal(fake.released, true);
-  }
+test("disabled retention policy performs no journal or deletion work", async () => {
+  const ctx = setup({ days: 0 });
+  const result = await cleanupExpiredConversations({ ...ctx, ...ids });
+  assert.deepEqual(result, { deleted: 0, retentionDays: 0, candidates: 0 });
+  assert.deepEqual(ctx.order, ["policy"]);
+  assert.equal(ctx.journalEvents.length, 0);
 });
 
-test("audit failure rolls back conversation deletion", async () => {
-  const fake = fakeDb({ failOnAudit: true });
-  await assert.rejects(
-    cleanupExpiredConversations({ db: fake.db, organizationId: "hotel-a", userId: "owner-a" }),
-    /simulated audit failure/,
-  );
-  const sql = fake.calls.map(call => call.sql);
-  assert.ok(sql.some(statement => statement.startsWith("DELETE FROM conversations")));
-  assert.equal(sql.includes("COMMIT"), false);
-  assert.equal(sql.at(-1), "ROLLBACK");
-  assert.equal(fake.released, true);
+test("journal durability failure prevents any conversation database mutation", async () => {
+  const ctx = setup({ failAppend: true });
+  await assert.rejects(cleanupExpiredConversations({ ...ctx, ...ids }), /durable storage and a valid position/);
+  assert.deepEqual(ctx.order, ["policy", "candidates", "journal-append"]);
 });
 
-test("incomplete tenant context is rejected before database access", async () => {
-  const fake = fakeDb();
-  await assert.rejects(
-    cleanupExpiredConversations({ db: fake.db, organizationId: "", userId: "owner-a" }),
-    /context is incomplete/,
-  );
-  assert.equal(fake.calls.length, 0);
+test("a conversation reopened after candidate discovery is not deleted", async () => {
+  const ctx = setup({ found: false });
+  const result = await cleanupExpiredConversations({ ...ctx, ...ids });
+  assert.equal(result.deleted, 0);
+  assert.equal(ctx.order.includes("deleted"), false);
+  assert.equal(ctx.order.includes("journal-receipt"), true);
+  assert.equal(ctx.order.includes("commit"), true);
+});
+
+test("a conversation with an unresolved escalation is not deleted", async () => {
+  const ctx = setup({ escalations: [{ id: "escalation-1", status: "open" }] });
+  const result = await cleanupExpiredConversations({ ...ctx, ...ids });
+  assert.equal(result.deleted, 0);
+  assert.equal(ctx.order.includes("deleted"), false);
+  assert.equal(ctx.order.includes("journal-receipt"), true);
+});
+
+test("invalid tenant and actor identifiers are rejected before database access", async () => {
+  const ctx = setup();
+  await assert.rejects(cleanupExpiredConversations({ ...ctx, organizationId: "not-a-uuid", userId: ids.userId }), /valid tenant actor/);
+  assert.deepEqual(ctx.order, []);
 });

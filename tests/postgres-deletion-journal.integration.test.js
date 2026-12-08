@@ -25,7 +25,7 @@ if (!connectionString) {
   registerDeletionJournalProviderContract({
     test,
     async createIsolatedJournal({ namespace }) {
-      const schema = "veyra_journal_test_" + randomUUID().replace(/-/g, "").slice(0, 24);
+      const schema = "veyra_journal_test_" + namespace.replace(/-/g, "").slice(0, 32);
       const journal = createPostgresDeletionJournal({ pool, schema });
       await journal.initialize();
       return {

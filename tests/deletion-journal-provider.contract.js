@@ -322,6 +322,45 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       await cleanup?.();
     }
   });
+  test("provider contract: acknowledged intents and application receipts survive adapter reinitialization", async () => {
+    const namespace = randomUUID();
+    let firstCleanup;
+    let reopenedCleanup;
+    try {
+      const firstConnection = await createIsolatedJournal({ namespace });
+      firstCleanup = firstConnection.cleanup;
+      const event = makeEvent(namespace, "reinitialize");
+      const appended = await firstConnection.journal.append(event, event.eventId);
+      assert.equal(appended?.durable, true);
+      const receiptPayload = {
+        position: appended.position,
+        appliedAt: "2026-12-04T00:05:00.000Z",
+      };
+      const originalReceipt = await firstConnection.journal.markApplied(event.eventId, receiptPayload);
+      assert.equal(originalReceipt?.durable, true);
+
+      // Recreate the adapter against the same isolated namespace, as after a process restart.
+      const reopenedConnection = await createIsolatedJournal({ namespace });
+      reopenedCleanup = reopenedConnection.cleanup;
+      const page = await reopenedConnection.journal.readAfter(appended.position - 1, 1);
+      assert.equal(page.events.length, 1);
+      assert.equal(page.events[0].eventId, event.eventId);
+      assert.equal(page.events[0].position, appended.position);
+
+      const retriedAppend = await reopenedConnection.journal.append({ ...event }, event.eventId);
+      assert.deepEqual(retriedAppend, appended,
+        "reopened adapter must return the original durable append receipt");
+      const retriedApplication = await reopenedConnection.journal.markApplied(
+        event.eventId, receiptPayload,
+      );
+      assert.deepEqual(retriedApplication, originalReceipt,
+        "reopened adapter must retain the original durable application receipt");
+    } finally {
+      await reopenedCleanup?.();
+      await firstCleanup?.();
+    }
+  });
+
 }
 
 module.exports = { registerDeletionJournalProviderContract };

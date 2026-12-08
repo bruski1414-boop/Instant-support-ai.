@@ -209,7 +209,9 @@ test("retention policy is tenant-controlled, disabled by default and requires ex
   const retention = fs.readFileSync("conversation-retention.js", "utf8");
   assert.match(retention, /c\.status='resolved'/);
   assert.match(retention, /e\.status<>'resolved'/);
-  assert.match(retention, /FOR UPDATE/);
+  assert.match(retention, /deleteExpiredConversationWithJournal/);
+  assert.match(retention, /retentionCutoff/);
+  assert.match(server, /if\(!deletionJournal\)return r\.status\(503\)/);
   assert.match(dashboard, /id="retentionDays"/);
   assert.match(dashboard, /id="runRetention"/);
   assert.match(dashboard, /Permanently delete eligible resolved conversations/);

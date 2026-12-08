@@ -177,7 +177,7 @@ test("failed provider refresh rolls back without overwriting encrypted credentia
     new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }),
   );
   options.db = fixture.db;
-  options.encryptionKey = fixture.cipher.keyText;
+  options.encryptionKey = fixture.keyText;
   const manager = createStorageTokenManager(options);
   await assert.rejects(
     manager.accessToken("hotel-alpha", "google"),
@@ -197,7 +197,7 @@ test("an already-valid token is returned without a refresh transaction", async (
     throw new Error("Provider should not be called");
   });
   options.db = fixture.db;
-  options.encryptionKey = fixture.cipher.keyText;
+  options.encryptionKey = fixture.keyText;
   const manager = createStorageTokenManager(options);
   assert.equal(await manager.accessToken("hotel-alpha", "google"), "still-valid");
 });

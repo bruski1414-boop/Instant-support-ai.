@@ -201,6 +201,48 @@ test("replay applies ordered events and records durable receipts", async () => {
   assert.deepEqual(receipts.map(item => item.id), ["delete-1", "delete-2"]);
 });
 
+test("replay retries an unreceipted event before advancing to later positions", async () => {
+  const entries = [event("retry-first", 1), event("retry-second", 2)];
+  const receiptAttempts = [];
+  const applied = [];
+  let failFirstReceipt = true;
+  const journal = {
+    async readAfter(position, limit) {
+      return {
+        events: entries.filter(item => item.position > position).slice(0, limit),
+        hasMore: position + entries.filter(item => item.position > position).length > limit,
+      };
+    },
+    async markApplied(id, receipt) {
+      receiptAttempts.push({ id, position: receipt.position });
+      if (id === "retry-first" && failFirstReceipt) {
+        failFirstReceipt = false;
+        return { durable: false };
+      }
+      return { durable: true };
+    },
+  };
+  const applyDeletion = async intent => {
+    applied.push(intent.eventId);
+  };
+
+  await assert.rejects(
+    replayDeletionIntents({ journal, applyDeletion, batchSize: 2 }),
+    /durable application receipt/,
+  );
+  assert.deepEqual(applied, ["retry-first"]);
+  assert.deepEqual(receiptAttempts, [{ id: "retry-first", position: 1 }]);
+
+  const result = await replayDeletionIntents({ journal, applyDeletion, batchSize: 2 });
+  assert.deepEqual(result, { applied: 2, lastPosition: 2 });
+  assert.deepEqual(applied, ["retry-first", "retry-first", "retry-second"]);
+  assert.deepEqual(receiptAttempts, [
+    { id: "retry-first", position: 1 },
+    { id: "retry-first", position: 1 },
+    { id: "retry-second", position: 2 },
+  ]);
+});
+
 test("replay stops on a sequence gap without applying later events", async () => {
   let calls = 0;
   const journal = {

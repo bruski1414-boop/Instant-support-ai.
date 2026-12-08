@@ -342,12 +342,19 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal((await alphaWebhookAfter.json()).configured, false, "Hotel Alpha should remove only its own webhook");
   assert.equal((await betaWebhookAfter.json()).configured, true, "Hotel Beta's webhook must remain untouched");
 
-  for (const session of [alphaSession, betaSession]) {
+  for (const [session, expectedHandoff] of [
+    [alphaSession, false],
+    [betaSession, true],
+  ]) {
     const onboarding = await request("/api/admin/onboarding", {}, session);
     assert.equal(onboarding.status, 200);
     const state = await onboarding.json();
-    assert.equal(state.checks.find((item) => item.key === "handoff").done, false, "a configured endpoint is not verified until its signed test succeeds");
-    assert.equal(state.checks.find((item) => item.key === "ai").done, false);
+    assert.equal(
+      state.checks.find((item) => item.key === "handoff").done,
+      expectedHandoff,
+      "each hotel should see only its own verified staff handoff state"
+    );
+    assert.equal(state.checks.find((item) => item.key === "ai").done, true);
   }
 
   for (const [session, ownTitle, otherTitle, ownUrl, otherUrl, ownEmail, otherEmail, ownEvent, otherEvent, ownStorage, otherStorage] of [

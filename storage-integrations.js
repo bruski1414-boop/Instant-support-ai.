@@ -26,7 +26,7 @@ function createStorageRouter({ db, auth, role, audit }) {
   const router = express.Router();
   const redirectBase = (process.env.STORAGE_OAUTH_REDIRECT_BASE || "").replace(/\/+$/, "");
   const tokenCipher = createTokenCipher(process.env.STORAGE_TOKEN_ENCRYPTION_KEY || "");
-  const tokenManager = createStorageTokenManager({
+  const tokenManager = db ? createStorageTokenManager({
     db,
     encryptionKey: process.env.STORAGE_TOKEN_ENCRYPTION_KEY || "",
     providers: {
@@ -42,7 +42,11 @@ function createStorageRouter({ db, auth, role, audit }) {
         clientSecret: () => process.env.MICROSOFT_OAUTH_CLIENT_SECRET,
       },
     },
-  });
+  }) : null;
+  const accessToken = (...args) => {
+    if (!tokenManager) throw new Error("The hotel storage database is unavailable.");
+    return tokenManager.accessToken(...args);
+  };
   const encrypt = tokenCipher.encrypt;
   const decrypt = tokenCipher.decrypt;
   const safeError = (res, error, status = 400) => res.status(status).json({ error });
@@ -159,8 +163,6 @@ function createStorageRouter({ db, auth, role, audit }) {
       res.redirect("/dashboard.html?storage=failed");
     } finally { client.release(); }
   });
-
-  const accessToken = tokenManager.accessToken;
 
   router.get("/sites/microsoft", auth, role("owner", "admin"), async (req, res) => {
     try {

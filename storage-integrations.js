@@ -5,6 +5,7 @@ const { encodeMicrosoftSourceReference } = require("./storage-live-reader");
 const { persistImportedDocument } = require("./storage-import-persistence");
 const { disconnectStorage } = require("./storage-disconnect");
 const { purgeImportedCopies } = require("./storage-import-purge");
+const { createStorageTokenManager } = require("./storage-token-manager");
 
 const PROVIDERS = {
   google: {
@@ -25,6 +26,23 @@ function createStorageRouter({ db, auth, role, audit }) {
   const router = express.Router();
   const redirectBase = (process.env.STORAGE_OAUTH_REDIRECT_BASE || "").replace(/\/+$/, "");
   const tokenCipher = createTokenCipher(process.env.STORAGE_TOKEN_ENCRYPTION_KEY || "");
+  const tokenManager = createStorageTokenManager({
+    db,
+    encryptionKey: process.env.STORAGE_TOKEN_ENCRYPTION_KEY || "",
+    providers: {
+      google: {
+        tokenUrl: PROVIDERS.google.token,
+        clientId: () => process.env.GOOGLE_OAUTH_CLIENT_ID,
+        clientSecret: () => process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+      },
+      microsoft: {
+        tokenUrl: PROVIDERS.microsoft.token,
+        scope: PROVIDERS.microsoft.scope,
+        clientId: () => process.env.MICROSOFT_OAUTH_CLIENT_ID,
+        clientSecret: () => process.env.MICROSOFT_OAUTH_CLIENT_SECRET,
+      },
+    },
+  });
   const encrypt = tokenCipher.encrypt;
   const decrypt = tokenCipher.decrypt;
   const safeError = (res, error, status = 400) => res.status(status).json({ error });
@@ -142,23 +160,7 @@ function createStorageRouter({ db, auth, role, audit }) {
     } finally { client.release(); }
   });
 
-  async function accessToken(organizationId, provider) {
-    const result = await db.query("SELECT encrypted_tokens FROM storage_connections WHERE organization_id=$1 AND provider=$2 AND status='connected'", [organizationId, provider]);
-    if (!result.rowCount) throw new Error("Connect this storage account first.");
-    const tokens = decrypt(result.rows[0].encrypted_tokens);
-    if (tokens.expires_at > Date.now() + 60000) return tokens.access_token;
-    if (!tokens.refresh_token) throw new Error("Storage authorization expired. Reconnect the account.");
-    const clientId = provider === "google" ? process.env.GOOGLE_OAUTH_CLIENT_ID : process.env.MICROSOFT_OAUTH_CLIENT_ID;
-    const clientSecret = provider === "google" ? process.env.GOOGLE_OAUTH_CLIENT_SECRET : process.env.MICROSOFT_OAUTH_CLIENT_SECRET;
-    const form = new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: tokens.refresh_token, grant_type: "refresh_token" });
-    if (provider === "microsoft") form.set("scope", PROVIDERS.microsoft.scope);
-    const response = await fetch(PROVIDERS[provider].token, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form, signal: AbortSignal.timeout(12000) });
-    const next = await response.json();
-    if (!response.ok || !next.access_token) throw new Error("Storage authorization expired. Reconnect the account.");
-    const merged = { ...tokens, access_token: next.access_token, refresh_token: next.refresh_token || tokens.refresh_token, expires_at: Date.now() + Number(next.expires_in || 3600) * 1000 };
-    await db.query("UPDATE storage_connections SET encrypted_tokens=$1 WHERE organization_id=$2 AND provider=$3", [encrypt(merged), organizationId, provider]);
-    return merged.access_token;
-  }
+  const accessToken = tokenManager.accessToken;
 
   router.get("/sites/microsoft", auth, role("owner", "admin"), async (req, res) => {
     try {

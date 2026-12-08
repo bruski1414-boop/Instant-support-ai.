@@ -17,8 +17,12 @@ function fakeDatabase(encryptedTokens) {
       if (sql.startsWith("SELECT encrypted_tokens")) {
         return { rowCount: 1, rows: [{ encrypted_tokens: encryptedTokens }] };
       }
-      if (sql.startsWith("UPDATE storage_connections")) return { rowCount: 1, rows: [] };
+      if (sql.startsWith("UPDATE storage_connections")) return { rowCount: 1, rows: [{ provider: params[2] }] };
+      if (sql.startsWith("SELECT pg_advisory_xact_lock") || ["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rowCount: 1, rows: [] };
       throw new Error("Unexpected database query: " + sql);
+    },
+    async connect() {
+      return { query: async (sql, params) => this.query(sql, params), release() {} };
     },
   };
 }

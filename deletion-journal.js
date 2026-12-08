@@ -2,6 +2,7 @@
 
 const EVENT_TYPES = new Set([
   "conversation.delete",
+  "conversation.retention.delete",
   "storage.google.imports.purge",
   "storage.microsoft.imports.purge",
   "backup.barrier",
@@ -33,7 +34,10 @@ function validateDeletionIntent(intent) {
       !validIdentifier(intent.actorId) ||
       !EVENT_TYPES.has(intent.type) ||
       !validIdentifier(intent.targetId) ||
-      (intent.requestedAt !== undefined && !validTimestamp(intent.requestedAt))) {
+      (intent.requestedAt !== undefined && !validTimestamp(intent.requestedAt)) ||
+      (intent.type === "conversation.retention.delete" &&
+        (!Number.isInteger(intent.retentionDays) || intent.retentionDays < 1 ||
+          intent.retentionDays > 3650 || !validTimestamp(intent.retentionCutoff)))) {
     throw new TypeError("Deletion journal intent is incomplete or unsupported.");
   }
   return Object.freeze({
@@ -44,6 +48,10 @@ function validateDeletionIntent(intent) {
     type: intent.type,
     targetId: intent.targetId,
     requestedAt: intent.requestedAt || new Date().toISOString(),
+    ...(intent.type === "conversation.retention.delete" ? {
+      retentionDays: intent.retentionDays,
+      retentionCutoff: intent.retentionCutoff,
+    } : {}),
   });
 }
 

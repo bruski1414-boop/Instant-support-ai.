@@ -465,4 +465,19 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.ok(capturedAiPrompts.some((prompt) =>
     prompt.includes("Beta serves breakfast at 8am.") && !prompt.includes("Alpha serves breakfast at 7am.")
   ));
+
+  const crossTenantGuestReplay = await request("/api/public/hotel-beta/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      message: "What time is breakfast?",
+      conversationId: alphaGuestBody.conversationId,
+      conversationToken: alphaGuestBody.conversationToken,
+    }),
+  });
+  assert.equal(
+    crossTenantGuestReplay.status,
+    404,
+    "a guest conversation ID and access token from Hotel Alpha must not work on Hotel Beta's endpoint"
+  );
 });

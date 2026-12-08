@@ -11,7 +11,7 @@ const ids = {
   eventId: "423e4567-e89b-42d3-a456-426614174000",
 };
 
-function setup({ found = true, failAudit = false, failAppend = false } = {}) {
+function setup({ found = true, failAudit = false, failAppend = false, failReceipt = false } = {}) {
   const order = [];
   const queries = [];
   let released = false;
@@ -51,7 +51,7 @@ function setup({ found = true, failAudit = false, failAppend = false } = {}) {
       order.push("journal-applied");
       assert.equal(eventId, ids.eventId);
       assert.equal(receipt.position, 4);
-      return { durable: true };
+      return { durable: !failReceipt };
     },
   };
   return { db, journal, order, queries, released: () => released };
@@ -100,6 +100,25 @@ test("conversation deletion rolls back if the audit record cannot be written", a
     /audit unavailable/,
   );
   assert.deepEqual(ctx.order, ["journal-append", "connect", "begin", "tenant-lock", "delete", "audit", "rollback"]);
+  assert.equal(ctx.released(), true);
+});
+
+test("conversation deletion never reports full success when the durable application receipt fails", async () => {
+  const ctx = setup({ failReceipt: true });
+  await assert.rejects(
+    deleteConversationWithJournal({ ...ids, ...ctx }),
+    /did not confirm durable application receipt/,
+  );
+  assert.deepEqual(ctx.order, [
+    "journal-append",
+    "connect",
+    "begin",
+    "tenant-lock",
+    "delete",
+    "audit",
+    "commit",
+    "journal-applied",
+  ]);
   assert.equal(ctx.released(), true);
 });
 

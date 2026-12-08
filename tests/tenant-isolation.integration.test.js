@@ -505,4 +505,22 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     message.role === "assistant" && message.content === "Breakfast is served at 7am."
   ), "the AI should receive the prior assistant reply for same-hotel continuity");
   assert.ok(!capturedAiPrompts[2].includes("Beta serves breakfast at 8am."));
+
+  const aiCallsBeforeBlockedTenant = capturedAiRequests.length;
+  await pool.query(
+    "DELETE FROM organization_integration_checks WHERE organization_id=$1 AND integration='ai_provider'",
+    [betaId]
+  );
+  const betaWithoutVerifiedAi = await request("/api/public/hotel-beta/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: "What time is breakfast?" }),
+  });
+  assert.equal(betaWithoutVerifiedAi.status, 503);
+  assert.match((await betaWithoutVerifiedAi.json()).error, /AI and staff notification integrations must be verified/);
+  assert.equal(
+    capturedAiRequests.length,
+    aiCallsBeforeBlockedTenant,
+    "a hotel with an unverified AI integration must be blocked before any AI request is made"
+  );
 });

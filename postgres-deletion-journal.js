@@ -284,7 +284,15 @@ function createPostgresDeletionJournal({ pool, schema = "veyra_deletion_journal"
       targetId: backupId,
       requestedAt: createdAt,
     };
-    return append(event, eventId);
+    const appended = await append(event, eventId);
+    const receipt = await markApplied(eventId, {
+      position: appended.position,
+      appliedAt: createdAt,
+    });
+    if (!receipt || receipt.durable !== true) {
+      throw new Error("Backup barrier application receipt was not durable.");
+    }
+    return appended;
   }
 
   return {

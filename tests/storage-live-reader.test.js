@@ -75,6 +75,9 @@ test("the same provider file ID uses each hotel's own encrypted storage credenti
         ? { rowCount: 1, rows: [{ encrypted_tokens: encrypted }] }
         : { rowCount: 0, rows: [] };
     },
+    async connect() {
+      return { query: async (sql, params) => this.query(sql, params), release() {} };
+    },
   };
   const providerCalls = [];
   const fetchImpl = async (url, options = {}) => {

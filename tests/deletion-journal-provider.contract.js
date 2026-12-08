@@ -146,6 +146,39 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
     }
   });
 
+  test("provider contract: backup barriers are durable ordered journal positions", async () => {
+    const namespace = randomUUID();
+    const { journal, cleanup } = await createIsolatedJournal({ namespace });
+    try {
+      assert.equal(typeof journal.writeBarrier, "function");
+      const input = {
+        backupId: "backup-" + namespace,
+        createdAt: "2026-12-04T00:02:00.000Z",
+      };
+      const first = await journal.writeBarrier(input);
+      assert.equal(first?.durable, true);
+      assert.ok(Number.isSafeInteger(first.position) && first.position > 0);
+      const retry = await journal.writeBarrier(input);
+      assert.deepEqual(retry, first, "backup barrier retries must retain their original position");
+      await assert.rejects(
+        journal.writeBarrier({ ...input, createdAt: "2026-12-04T00:03:00.000Z" }),
+        error => error instanceof Error,
+        "a backup ID must not be rebound to a different barrier timestamp",
+      );
+      const page = await journal.readAfter(first.position - 1, 10);
+      assert.equal(page.events.length, 1);
+      assert.equal(page.events[0].type, "backup.barrier");
+      assert.equal(page.events[0].targetId, input.backupId);
+      const receipt = await journal.markApplied(page.events[0].eventId, {
+        position: first.position,
+        appliedAt: input.createdAt,
+      });
+      assert.equal(receipt?.durable, true);
+    } finally {
+      await cleanup?.();
+    }
+  });
+
   test("provider contract: restore reads expose a stable head and verifiable contiguous interval", async () => {
     const namespace = randomUUID();
     const { journal, cleanup } = await createIsolatedJournal({ namespace });

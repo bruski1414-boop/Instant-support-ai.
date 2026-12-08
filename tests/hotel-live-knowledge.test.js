@@ -201,6 +201,49 @@ test("manually maintained approved knowledge does not require an external source
   assert.equal(db.calls.length, 0);
 });
 
+test("the same provider file reference resolves separately for each hotel's connected account", async () => {
+  const reads = [];
+  const reader = {
+    async read({ organizationId, sourceReference }) {
+      reads.push({ organizationId, sourceReference });
+      return {
+        content: organizationId === "hotel-alpha"
+          ? "Alpha's private breakfast policy."
+          : "Beta's private breakfast policy.",
+        version: "shared-file-version",
+      };
+    },
+  };
+  const document = sourceDocument({
+    id: "shared-document-id",
+    source_reference: "google:same-file-id",
+    source_version: "shared-file-version",
+  });
+  const [alpha, beta] = await Promise.all([
+    resolveLiveApprovedKnowledge({
+      db: makeDb(),
+      organizationId: "hotel-alpha",
+      documents: [document],
+      reader,
+    }),
+    resolveLiveApprovedKnowledge({
+      db: makeDb(),
+      organizationId: "hotel-beta",
+      documents: [document],
+      reader,
+    }),
+  ]);
+
+  assert.equal(alpha.length, 1);
+  assert.equal(beta.length, 1);
+  assert.equal(alpha[0].content, "Alpha's private breakfast policy.");
+  assert.equal(beta[0].content, "Beta's private breakfast policy.");
+  assert.deepEqual(reads, [
+    { organizationId: "hotel-alpha", sourceReference: "google:same-file-id" },
+    { organizationId: "hotel-beta", sourceReference: "google:same-file-id" },
+  ]);
+});
+
 test("matching source version with empty or oversized live content is excluded", async () => {
   for (const content of ["", "   ", "x".repeat(12001)]) {
     const db = makeDb();

@@ -33,10 +33,10 @@ The web service and database are currently on Render's free plans. The database 
 - Embeddable guest chat widget with multi-turn conversation continuity, bounded history and a per-conversation access token stored only as a hash server-side.
 - Public file allowlist so source files, tests and internal documentation are not served as website assets.
 - Baseline browser security headers (content-type sniffing, framing, referrer and permissions policies).
-- Tenant-scoped owner/admin conversation deletion from active database records (backup/provider retention may differ) with an audit record.
+- Tenant-scoped owner/admin conversation deletion through a separate PostgreSQL deletion journal. The live route is disabled with HTTP 503 unless `DELETION_JOURNAL_DATABASE_URL` is configured; the journal confirms a durable intent before the hotel database is changed, and Veyra replays the journal before accepting traffic on startup.
 - Hotel-configured conversation retention and explicit cleanup for eligible resolved conversations; this does not set the lifetime of database backup archives.
 - Provider-import purge removes the selected provider's imported Veyra copies and version history from the active database, not the hotel's original Drive/SharePoint files or older database backups. Disconnecting also does not itself revoke app consent in the provider account.
-- Restore caveat: a backup made before a deletion can reintroduce deleted records. The prototype does not yet maintain an independent deletion ledger that automatically replays deletions after restore; operators must review and reapply them before returning a restored database to service.
+- Restore protection: the separate journal retains deletion intents outside the hotel database. On startup, Veyra replays the journal before listening, so a restored hotel database is reconciled against recorded conversation deletions. This depends on the journal database remaining available and retained; it is not a substitute for tested backups, point-in-time recovery, or an operator restore runbook.
 - Tenant-scoped, read-only Google Drive and Microsoft OneDrive/SharePoint OAuth connectors. OAuth tokens are encrypted at rest with AES-256-GCM; each workspace stores its own provider connection; OAuth state is single-use and expires after ten minutes.
 - Hotel owners/admins can browse plain-text documents and Google Docs, choose individual files, and import them into that hotel's knowledge base. Imports are unapproved by default and must be manager-verified before guest use. SharePoint site discovery and site-root text-file browsing are included.
 - AI answer generation constrained to each hotel's approved knowledge, with conservative escalation for uncertain or sensitive requests.
@@ -66,6 +66,8 @@ The Render service currently starts with PostgreSQL connected. Live AI responses
 
 Important environment variables:
 - `DATABASE_URL`: Render Postgres internal connection string.
+- `DELETION_JOURNAL_DATABASE_URL`: connection string for a separately managed PostgreSQL instance dedicated to the deletion journal. It must not point to the same database as `DATABASE_URL`; keep its credentials in hosting secrets, enable durable storage/backups, and restrict access. The journal database must be provisioned and approved by an adult before use with real hotel data.
+- `DELETION_JOURNAL_DATABASE_SSL`: defaults to TLS enabled; set to `false` only for an explicitly trusted local test environment.
 - `DATABASE_SSL`: defaults to TLS enabled.
 - `OPENAI_API_KEY`: provider secret stored only in Render.
 - `OPENAI_MODEL`: defaults to `gpt-4.1-mini`.

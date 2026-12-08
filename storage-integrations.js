@@ -48,7 +48,6 @@ function createStorageRouter({ db, auth, role, audit }) {
     return tokenManager.accessToken(...args);
   };
   const encrypt = tokenCipher.encrypt;
-  const decrypt = tokenCipher.decrypt;
   const safeError = (res, error, status = 400) => res.status(status).json({ error });
   const providerValid = (p) => Object.prototype.hasOwnProperty.call(PROVIDERS, p);
   const callbackUrl = () => redirectBase + "/api/admin/storage/oauth/callback";

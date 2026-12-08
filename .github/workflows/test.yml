@@ -2,7 +2,7 @@ name: Veyra CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/atomic-live-source-invalidation]
   pull_request:
     branches: [main, fix/knowledge-review-expiry-main, feat/live-source-chat-review-safe, fix/atomic-storage-imports]
 

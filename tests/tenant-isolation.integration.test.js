@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 const { Pool } = require("pg");
 const { encryptWebhookConfig } = require("../staff-webhook-security");
 const { loadApprovedKnowledge } = require("../hotel-knowledge");
+const { generateGuestSupportAnswer } = require("../guest-support-engine");
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 test("two hotel workspaces remain isolated across live API resources", { skip: !databaseUrl }, async (t) => {
@@ -148,6 +149,39 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.deepEqual(betaApprovedKnowledge.rows.map((document) => document.title), ["Beta breakfast"]);
   assert.ok(!JSON.stringify(alphaApprovedKnowledge.rows).includes("Beta serves breakfast"));
   assert.ok(!JSON.stringify(betaApprovedKnowledge.rows).includes("Alpha serves breakfast"));
+
+  async function captureGuestAiPrompt(hotelName, documents) {
+    let systemPrompt = "";
+    const approvedKnowledge = documents.map((document) =>
+      "[" + document.category + "] " + document.title + "\\n" + document.content
+    ).join("\\n\\n").slice(0, 26000);
+    await generateGuestSupportAnswer({
+      ai: {
+        chat: {
+          completions: {
+            async create(request) {
+              systemPrompt = request.messages[0].content;
+              return { choices: [{ message: { content: "not-json" } }] };
+            },
+          },
+        },
+      },
+      model: "tenant-isolation-test",
+      hotelName,
+      approvedKnowledge,
+      message: "What time is breakfast?",
+    });
+    return systemPrompt;
+  }
+
+  const [alphaGuestPrompt, betaGuestPrompt] = await Promise.all([
+    captureGuestAiPrompt("Hotel Alpha", alphaApprovedKnowledge.rows),
+    captureGuestAiPrompt("Hotel Beta", betaApprovedKnowledge.rows),
+  ]);
+  assert.match(alphaGuestPrompt, /Alpha serves breakfast at 7am/);
+  assert.doesNotMatch(alphaGuestPrompt, /Beta serves breakfast at 8am/);
+  assert.match(betaGuestPrompt, /Beta serves breakfast at 8am/);
+  assert.doesNotMatch(betaGuestPrompt, /Alpha serves breakfast at 7am/);
   await pool.query(
     "INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,changed_by) VALUES($1,$2,'Alpha breakfast','food','Alpha serves breakfast at 7am.',true,$3)",
     [alphaId, alphaDoc.rows[0].id, alphaUser.rows[0].id]

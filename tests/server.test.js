@@ -140,10 +140,12 @@ test("conversation deletion fails closed without a database", async () => {
 
 test("conversation deletion is tenant scoped and owner controlled", () => {
   const server = fs.readFileSync("server.js", "utf8");
+  const deletion = fs.readFileSync("conversation-deletion.js", "utf8");
   const dashboard = fs.readFileSync("dashboard.html", "utf8");
   assert.match(server, /app\.delete\("\/api\/admin\/conversations\/:id",requireDb,auth,role\("owner","admin"\)/);
-  assert.match(server, /DELETE FROM conversations WHERE id=\$1 AND organization_id=\$2/);
-  assert.match(server, /conversation\.deleted/);
+  assert.match(server, /deleteConversationWithJournal/);
+  assert.match(deletion, /DELETE FROM conversations WHERE id=\$1 AND organization_id=\$2/);
+  assert.match(deletion, /conversation\.deleted/);
   assert.match(dashboard, /delete-conversation/);
 });
 

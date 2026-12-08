@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
+const http = require("node:http");
 const net = require("node:net");
 const crypto = require("node:crypto");
 const { Pool } = require("pg");
@@ -13,6 +14,8 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const pool = new Pool({ connectionString: databaseUrl });
   let child;
   let baseUrl;
+  let mockAiServer;
+  const capturedAiPrompts = [];
   const webhookEncryptionKey = crypto.randomBytes(32).toString("base64");
   const password = "test-password-for-hotel-owner";
 
@@ -54,8 +57,46 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
 
   t.after(async () => {
     if (child && child.exitCode === null) child.kill("SIGTERM");
+    if (mockAiServer) await new Promise((resolve) => mockAiServer.close(resolve));
     await pool.end();
   });
+
+  mockAiServer = http.createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const systemPrompt = payload.messages?.[0]?.content || "";
+    capturedAiPrompts.push(systemPrompt);
+    const isAlpha = systemPrompt.includes("Alpha serves breakfast at 7am.");
+    const evidence = isAlpha
+      ? "Alpha serves breakfast at 7am."
+      : "Beta serves breakfast at 8am.";
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({
+      id: "chatcmpl-tenant-isolation",
+      object: "chat.completion",
+      created: 1,
+      model: "tenant-isolation-test",
+      choices: [{
+        index: 0,
+        message: {
+          role: "assistant",
+          content: JSON.stringify({
+            reply: isAlpha ? "Breakfast is served at 7am." : "Breakfast is served at 8am.",
+            needsHuman: false,
+            handoffReason: "",
+            evidence: [evidence],
+          }),
+        },
+        finish_reason: "stop",
+      }],
+    }));
+  });
+  await new Promise((resolve, reject) => {
+    mockAiServer.once("error", reject);
+    mockAiServer.listen(0, "127.0.0.1", resolve);
+  });
+  const mockAiUrl = `http://127.0.0.1:${mockAiServer.address().port}/v1`;
 
   const port = await freePort();
   baseUrl = `http://127.0.0.1:${port}`;
@@ -69,11 +110,18 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
       NODE_ENV: "test",
       DATABASE_URL: databaseUrl,
       DATABASE_SSL: "false",
-      OPENAI_API_KEY: "",
+      OPENAI_API_KEY: "integration-test-key",
+      OPENAI_BASE_URL: mockAiUrl,
       BOOTSTRAP_TOKEN: bootstrapToken,
       PLATFORM_PROVISIONING_TOKEN: provisioningToken,
       STAFF_WEBHOOK_ENCRYPTION_KEY: webhookEncryptionKey,
-      GUEST_DATA_STORAGE_ENABLED: "false",
+      GUEST_DATA_STORAGE_ENABLED: "true",
+      DURABLE_BACKUPS_VERIFIED: "true",
+      TENANT_ISOLATION_TESTS_PASSED: "true",
+      PROVIDER_OAUTH_TESTED: "true",
+      HOTEL_PRIVACY_APPROVED: "true",
+      STAFF_HANDOFF_TESTED: "true",
+      PILOT_RELEASE_APPROVED: "true",
       ALLOWED_ORIGINS: "http://localhost:3000"
     },
     stdio: "ignore"
@@ -222,6 +270,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO storage_connections(organization_id,provider,account_email,encrypted_tokens,status) VALUES($1,'google','storage@alpha.test','encrypted-alpha-placeholder','connected'),($2,'microsoft','storage@beta.test','encrypted-beta-placeholder','connected')",
     [alphaId, betaId]
   );
+  await pool.query(
+    "INSERT INTO organization_integration_checks(organization_id,integration,verified_at) VALUES($1,'ai_provider',now()),($1,'staff_webhook',now()),($2,'ai_provider',now()),($2,'staff_webhook',now())",
+    [alphaId, betaId]
+  );
 
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
@@ -358,4 +410,31 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.match((await alphaTranscript.text()), /Private Alpha guest message/);
   const betaTranscript = await request(`/api/admin/conversations/${alphaConversation.rows[0].id}`, {}, betaSession);
   assert.equal(betaTranscript.status, 404);
+
+  const [alphaGuestChat, betaGuestChat] = await Promise.all([
+    request("/api/public/hotel-alpha/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "What time is breakfast?" }),
+    }),
+    request("/api/public/hotel-beta/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "What time is breakfast?" }),
+    }),
+  ]);
+  assert.equal(alphaGuestChat.status, 200, "Hotel Alpha guest chat should use its verified tenant context: " + await alphaGuestChat.clone().text());
+  assert.equal(betaGuestChat.status, 200, "Hotel Beta guest chat should use its verified tenant context: " + await betaGuestChat.clone().text());
+  const [alphaGuestBody, betaGuestBody] = await Promise.all([alphaGuestChat.json(), betaGuestChat.json()]);
+  assert.equal(alphaGuestBody.reply, "Breakfast is served at 7am.");
+  assert.equal(betaGuestBody.reply, "Breakfast is served at 8am.");
+  assert.ok(alphaGuestBody.conversationId);
+  assert.ok(betaGuestBody.conversationId);
+  assert.equal(capturedAiPrompts.length, 2);
+  assert.ok(capturedAiPrompts.some((prompt) =>
+    prompt.includes("Alpha serves breakfast at 7am.") && !prompt.includes("Beta serves breakfast at 8am.")
+  ));
+  assert.ok(capturedAiPrompts.some((prompt) =>
+    prompt.includes("Beta serves breakfast at 8am.") && !prompt.includes("Alpha serves breakfast at 7am.")
+  ));
 });

@@ -29,7 +29,7 @@ async function applyConversationDeletion(db, event) {
       [event.targetId, event.organizationId],
     );
     await client.query(
-      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,'conversation.deleted','conversation',$3)",
+      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) SELECT $1,CASE WHEN EXISTS(SELECT 1 FROM users WHERE id=$2 AND organization_id=$1) THEN $2 ELSE NULL END,'conversation.deleted','conversation',$3",
       [event.organizationId, event.actorId, event.targetId],
     );
     await client.query("COMMIT");

@@ -4,6 +4,7 @@ const EVENT_TYPES = new Set([
   "conversation.delete",
   "storage.google.imports.purge",
   "storage.microsoft.imports.purge",
+  "backup.barrier",
 ]);
 const MAX_BATCH_SIZE = 250;
 const MAX_IDENTIFIER_LENGTH = 256;
@@ -116,7 +117,9 @@ async function replayDeletionIntents({ journal, afterPosition = 0, applyDeletion
         throw new Error("Deletion journal contains a duplicate event ID.");
       }
       seenEventIds.add(normalized.eventId);
-      await applyDeletion({ ...normalized, journalPosition: event.position });
+      if (normalized.type !== "backup.barrier") {
+        await applyDeletion({ ...normalized, journalPosition: event.position });
+      }
       const receipt = await journal.markApplied(event.eventId, {
         position: event.position,
         appliedAt: new Date().toISOString(),

@@ -54,6 +54,60 @@ test("Google Drive live reader fetches current approved source content, not stor
   assert.deepEqual(db.calls[0].params, ["hotel-alpha", "google"]);
 });
 
+test("the same provider file ID uses each hotel's own encrypted storage credentials", async () => {
+  const key = crypto.randomBytes(32).toString("base64");
+  const cipher = createTokenCipher(key);
+  const accounts = new Map([
+    ["hotel-alpha", cipher.encrypt({ access_token: "alpha-access", expires_at: Date.now() + 3600000 })],
+    ["hotel-beta", cipher.encrypt({ access_token: "beta-access", expires_at: Date.now() + 3600000 })],
+  ]);
+  const databaseCalls = [];
+  const db = {
+    async query(sql, params) {
+      databaseCalls.push({ sql, params });
+      if (!sql.startsWith("SELECT encrypted_tokens")) throw new Error("Unexpected database query: " + sql);
+      const encrypted = accounts.get(params[0]);
+      return encrypted
+        ? { rowCount: 1, rows: [{ encrypted_tokens: encrypted }] }
+        : { rowCount: 0, rows: [] };
+    },
+  };
+  const providerCalls = [];
+  const fetchImpl = async (url, options = {}) => {
+    const value = String(url);
+    const authorization = options.headers?.authorization;
+    providerCalls.push({ url: value, authorization });
+    if (value.includes("?fields=")) {
+      return response(JSON.stringify({
+        id: "same-file-id",
+        name: "Shared file identifier",
+        mimeType: "text/plain",
+        modifiedTime: "shared-version",
+      }), 200, { "content-type": "application/json" });
+    }
+    if (value.includes("alt=media")) {
+      if (authorization === "Bearer alpha-access") return response("Alpha private content.");
+      if (authorization === "Bearer beta-access") return response("Beta private content.");
+    }
+    throw new Error("Unexpected provider request: " + value);
+  };
+
+  const reader = createStorageKnowledgeReader({ db, fetchImpl, encryptionKey: key });
+  const [alpha, beta] = await Promise.all([
+    reader.read({ organizationId: "hotel-alpha", sourceReference: "google:same-file-id" }),
+    reader.read({ organizationId: "hotel-beta", sourceReference: "google:same-file-id" }),
+  ]);
+
+  assert.equal(alpha.content, "Alpha private content.");
+  assert.equal(beta.content, "Beta private content.");
+  assert.deepEqual(databaseCalls.map(call => call.params), [
+    ["hotel-alpha", "google"],
+    ["hotel-beta", "google"],
+  ]);
+  assert.ok(providerCalls.some(call => call.authorization === "Bearer alpha-access"));
+  assert.ok(providerCalls.some(call => call.authorization === "Bearer beta-access"));
+});
+
 test("Microsoft live reader retains the selected SharePoint site context", async () => {
   const key = crypto.randomBytes(32).toString("base64");
   const cipher = createTokenCipher(key);

@@ -62,7 +62,18 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   });
 
   mockAiServer = http.createServer(async (request, response) => {
+    if (request.method === "GET" && request.url.startsWith("/v1/models/")) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({
+        id: "gpt-4.1-mini",
+        object: "model",
+        created: 1,
+        owned_by: "integration-test",
+      }));
+      return;
+    }
     const chunks = [];
+
     for await (const chunk of request) chunks.push(chunk);
     const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const systemPrompt = payload.messages?.[0]?.content || "";
@@ -297,7 +308,8 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(betaToAlphaCors.headers.get("access-control-allow-origin"), null, "Hotel Beta's website must not be allowed to call Hotel Alpha's guest API");
 
   const alphaAiCheck = await request("/api/admin/integrations/test-ai", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, alphaSession);
-  assert.equal(alphaAiCheck.status, 503, "missing provider key must be reported rather than pretending AI is verified");
+  assert.equal(alphaAiCheck.status, 200, "the isolated mock AI provider should pass the model-access verification");
+  assert.equal((await alphaAiCheck.json()).verified, true);
 
   for (const [session, expectedSlug] of [
     [alphaSession, "hotel-alpha"],
@@ -410,6 +422,15 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.match((await alphaTranscript.text()), /Private Alpha guest message/);
   const betaTranscript = await request(`/api/admin/conversations/${alphaConversation.rows[0].id}`, {}, betaSession);
   assert.equal(betaTranscript.status, 404);
+
+  await pool.query(
+    "INSERT INTO organization_staff_webhooks(organization_id,encrypted_config,status) VALUES($1,$2,'configured') ON CONFLICT(organization_id) DO UPDATE SET encrypted_config=EXCLUDED.encrypted_config,status='configured'",
+    [alphaId, encryptWebhookConfig({ url: "https://alpha.example.test/veyra", secret: "alpha-signing-secret-for-integration-test" }, webhookEncryptionKey)]
+  );
+  await pool.query(
+    "INSERT INTO organization_integration_checks(organization_id,integration,verified_at) VALUES($1,'staff_webhook',now()) ON CONFLICT(organization_id,integration) DO UPDATE SET verified_at=now()",
+    [alphaId]
+  );
 
   const [alphaGuestChat, betaGuestChat] = await Promise.all([
     request("/api/public/hotel-alpha/chat", {

@@ -5,6 +5,7 @@ const net = require("node:net");
 const crypto = require("node:crypto");
 const { Pool } = require("pg");
 const { encryptWebhookConfig } = require("../staff-webhook-security");
+const { loadApprovedKnowledge } = require("../hotel-knowledge");
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 test("two hotel workspaces remain isolated across live API resources", { skip: !databaseUrl }, async (t) => {
@@ -139,6 +140,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,review_due_at,updated_by) VALUES($1,'Beta breakfast','food','Beta serves breakfast at 8am.',true,CURRENT_DATE + INTERVAL '30 days',$2) RETURNING id",
     [betaId, betaUser.rows[0].id]
   );
+  const [alphaApprovedKnowledge, betaApprovedKnowledge] = await Promise.all([
+    loadApprovedKnowledge(pool, alphaId),
+    loadApprovedKnowledge(pool, betaId),
+  ]);
+  assert.deepEqual(alphaApprovedKnowledge.rows.map((document) => document.title), ["Alpha breakfast"]);
+  assert.deepEqual(betaApprovedKnowledge.rows.map((document) => document.title), ["Beta breakfast"]);
+  assert.ok(!JSON.stringify(alphaApprovedKnowledge.rows).includes("Beta serves breakfast"));
+  assert.ok(!JSON.stringify(betaApprovedKnowledge.rows).includes("Alpha serves breakfast"));
   await pool.query(
     "INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,changed_by) VALUES($1,$2,'Alpha breakfast','food','Alpha serves breakfast at 7am.',true,$3)",
     [alphaId, alphaDoc.rows[0].id, alphaUser.rows[0].id]

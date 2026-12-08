@@ -7,7 +7,8 @@ const { createTokenCipher } = require("../storage-security");
 const { createStorageTokenManager } = require("../storage-token-manager");
 
 function sharedDatabase(initialTokens) {
-  const cipher = createTokenCipher(crypto.randomBytes(32).toString("base64"));
+  const keyText = crypto.randomBytes(32).toString("base64");
+  const cipher = createTokenCipher(keyText);
   const state = {
     encrypted: cipher.encrypt(initialTokens),
     status: "connected",
@@ -73,7 +74,7 @@ function sharedDatabase(initialTokens) {
       };
     },
   };
-  return { db, state, cipher };
+  return { db, state, cipher, keyText };
 }
 
 function config(fetchImpl) {
@@ -111,9 +112,7 @@ test("two independent workers serialize an expired token refresh and persist rot
   };
   const options = config(fetchImpl);
   options.db = fixture.db;
-  options.encryptionKey = fixture.cipherKey || "";
-  // Use the same key that encrypted the fixture.
-  options.encryptionKey = fixture.key;
+  options.encryptionKey = fixture.keyText;
   const managerA = createStorageTokenManager(options);
   const managerB = createStorageTokenManager(options);
 
@@ -158,7 +157,7 @@ test("a disconnected provider cannot be refreshed after the tenant lock is acqui
     return new Response(JSON.stringify({ access_token: "should-not-exist" }), { status: 200 });
   });
   options.db = fixture.db;
-  options.encryptionKey = fixture.cipher.keyText;
+  options.encryptionKey = fixture.keyText;
   const manager = createStorageTokenManager(options);
   await assert.rejects(
     manager.accessToken("hotel-alpha", "google"),

@@ -153,8 +153,8 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   async function captureGuestAiPrompt(hotelName, documents) {
     let systemPrompt = "";
     const approvedKnowledge = documents.map((document) =>
-      "[" + document.category + "] " + document.title + "\\n" + document.content
-    ).join("\\n\\n").slice(0, 26000);
+      "[" + document.category + "] " + document.title + "\n" + document.content
+    ).join("\n\n").slice(0, 26000);
     await generateGuestSupportAnswer({
       ai: {
         chat: {

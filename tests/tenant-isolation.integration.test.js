@@ -16,6 +16,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   let baseUrl;
   let mockAiServer;
   const capturedAiPrompts = [];
+  const capturedAiRequests = [];
   const webhookEncryptionKey = crypto.randomBytes(32).toString("base64");
   const password = "test-password-for-hotel-owner";
 
@@ -78,6 +79,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const systemPrompt = payload.messages?.[0]?.content || "";
     capturedAiPrompts.push(systemPrompt);
+    capturedAiRequests.push(payload.messages);
     const isAlpha = systemPrompt.includes("Alpha serves breakfast at 7am.");
     const evidence = isAlpha
       ? "Alpha serves breakfast at 7am."
@@ -480,4 +482,27 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     404,
     "a guest conversation ID and access token from Hotel Alpha must not work on Hotel Beta's endpoint"
   );
+
+  const alphaFollowUp = await request("/api/public/hotel-alpha/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      message: "Can you repeat the breakfast time?",
+      conversationId: alphaGuestBody.conversationId,
+      conversationToken: alphaGuestBody.conversationToken,
+    }),
+  });
+  assert.equal(alphaFollowUp.status, 200, "a guest's valid token should continue its own hotel's conversation");
+  const alphaFollowUpBody = await alphaFollowUp.json();
+  assert.equal(alphaFollowUpBody.conversationId, alphaGuestBody.conversationId);
+  assert.equal(alphaFollowUpBody.conversationToken, alphaGuestBody.conversationToken);
+  assert.equal(alphaFollowUpBody.reply, "Breakfast is served at 7am.");
+  assert.equal(capturedAiRequests.length, 3);
+  assert.ok(capturedAiRequests[2].some((message) =>
+    message.role === "user" && message.content === "What time is breakfast?"
+  ), "the AI should receive the guest's prior message for same-hotel continuity");
+  assert.ok(capturedAiRequests[2].some((message) =>
+    message.role === "assistant" && message.content === "Breakfast is served at 7am."
+  ), "the AI should receive the prior assistant reply for same-hotel continuity");
+  assert.ok(!capturedAiPrompts[2].includes("Beta serves breakfast at 8am."));
 });

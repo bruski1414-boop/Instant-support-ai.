@@ -523,4 +523,25 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     aiCallsBeforeBlockedTenant,
     "a hotel with an unverified AI integration must be blocked before any AI request is made"
   );
+
+  await pool.query(
+    "INSERT INTO organization_integration_checks(organization_id,integration,verified_at) VALUES($1,'ai_provider',now()) ON CONFLICT(organization_id,integration) DO UPDATE SET verified_at=now()",
+    [betaId]
+  );
+  await pool.query(
+    "UPDATE organization_storage_connections SET status='paused' WHERE organization_id=$1",
+    [betaId]
+  );
+  const betaWithoutStorage = await request("/api/public/hotel-beta/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: "What time is breakfast?" }),
+  });
+  assert.equal(betaWithoutStorage.status, 503);
+  assert.match((await betaWithoutStorage.json()).error, /connect and authorize its own storage provider/);
+  assert.equal(
+    capturedAiRequests.length,
+    aiCallsBeforeBlockedTenant,
+    "a hotel without an active storage connection must be blocked before any AI request is made"
+  );
 });

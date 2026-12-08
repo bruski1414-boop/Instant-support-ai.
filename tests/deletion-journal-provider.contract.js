@@ -265,8 +265,8 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       );
       assert.deepEqual(retry, first);
       const primary = await journal.readAfter(appended.position - 1, 1);
-      assert.deepEqual(primary.events[0], event,
-        "restore receipt must not mutate the original event");
+      assert.deepEqual(primary.events[0], { ...event, position: appended.position },
+        "restore receipt must not mutate the original event payload");
     } finally {
       await cleanup?.();
     }

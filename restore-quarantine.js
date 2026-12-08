@@ -109,12 +109,14 @@ async function restoreIntoQuarantine({
         }
         seen.add(normalized.eventId);
 
-        await applyDeletion({
-          quarantineId: quarantine.quarantineId,
-          restoreId,
-          ...normalized,
-          journalPosition: event.position,
-        });
+        if (normalized.type !== "backup.barrier") {
+          await applyDeletion({
+            quarantineId: quarantine.quarantineId,
+            restoreId,
+            ...normalized,
+            journalPosition: event.position,
+          });
+        }
         const receipt = await recordRestoreReceipt({
           restoreId,
           quarantineId: quarantine.quarantineId,

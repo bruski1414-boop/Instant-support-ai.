@@ -50,6 +50,7 @@ function createPostgresDeletionJournal({ pool, schema = "veyra_deletion_journal"
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SET LOCAL synchronous_commit = on");
       const existing = await client.query(
         `SELECT position,event FROM ${table("events")} WHERE event_id=$1 FOR UPDATE`,
         [idempotencyKey],
@@ -67,6 +68,7 @@ function createPostgresDeletionJournal({ pool, schema = "veyra_deletion_journal"
       );
       if (counter.rowCount !== 1) throw new Error("Deletion journal counter is not initialized.");
       const position = safePosition(counter.rows[0].next_position);
+      if (position >= Number.MAX_SAFE_INTEGER) throw new Error("Deletion journal position capacity reached.");
       await client.query(
         `INSERT INTO ${table("events")}(event_id,position,event) VALUES($1,$2,$3::jsonb)`,
         [event.eventId, position, JSON.stringify(event)],
@@ -111,6 +113,7 @@ function createPostgresDeletionJournal({ pool, schema = "veyra_deletion_journal"
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SET LOCAL synchronous_commit = on");
       const found = await client.query(
         `SELECT position,applied_at FROM ${table("events")} WHERE event_id=$1 FOR UPDATE`,
         [eventId],

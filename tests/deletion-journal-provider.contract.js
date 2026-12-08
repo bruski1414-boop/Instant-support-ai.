@@ -356,11 +356,9 @@ function registerDeletionJournalProviderContract({ test, createIsolatedJournal }
       assert.deepEqual(retriedApplication, originalReceipt,
         "reopened adapter must retain the original durable application receipt");
     } finally {
-      await reopenedCleanup?.();
-      await firstCleanup?.();
+      await (firstCleanup || reopenedCleanup)?.();
     }
   });
-
 }
 
 module.exports = { registerDeletionJournalProviderContract };

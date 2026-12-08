@@ -202,6 +202,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,review_due_at,updated_by) VALUES($1,'Beta breakfast','food','Beta serves breakfast at 8am.',true,CURRENT_DATE + INTERVAL '30 days',$2) RETURNING id",
     [betaId, betaUser.rows[0].id]
   );
+  await pool.query(
+    "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,review_due_at) VALUES($1,'Alpha unapproved note','internal','Alpha unapproved staff-only note.',false,CURRENT_DATE + INTERVAL '30 days'),($2,'Beta unapproved note','internal','Beta unapproved staff-only note.',false,CURRENT_DATE + INTERVAL '30 days'),($1,'Alpha expired policy','internal','Alpha expired policy details.',true,CURRENT_DATE - INTERVAL '1 day'),($2,'Beta expired policy','internal','Beta expired policy details.',true,CURRENT_DATE - INTERVAL '1 day')",
+    [alphaId, betaId]
+  );
   const [alphaApprovedKnowledge, betaApprovedKnowledge] = await Promise.all([
     loadApprovedKnowledge(pool, alphaId),
     loadApprovedKnowledge(pool, betaId),
@@ -243,6 +247,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.doesNotMatch(alphaGuestPrompt, /Beta serves breakfast at 8am/);
   assert.match(betaGuestPrompt, /Beta serves breakfast at 8am/);
   assert.doesNotMatch(betaGuestPrompt, /Alpha serves breakfast at 7am/);
+  for (const prompt of [alphaGuestPrompt, betaGuestPrompt]) {
+    assert.doesNotMatch(prompt, /unapproved staff-only note/);
+    assert.doesNotMatch(prompt, /expired policy details/);
+  }
   await pool.query(
     "INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,changed_by) VALUES($1,$2,'Alpha breakfast','food','Alpha serves breakfast at 7am.',true,$3)",
     [alphaId, alphaDoc.rows[0].id, alphaUser.rows[0].id]

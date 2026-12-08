@@ -2,7 +2,7 @@ name: Veyra CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/atomic-live-source-invalidation]
   pull_request:
     branches: [main, fix/knowledge-review-expiry-main, feat/live-source-chat-review-safe, fix/atomic-storage-imports]
 
@@ -25,6 +25,8 @@ jobs:
           --health-retries 5
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/veyra_test
+      VEYRA_DELETION_JOURNAL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/veyra_test
+      VEYRA_DELETION_JOURNAL_TEST_DATABASE_SSL: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

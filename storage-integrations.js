@@ -3,6 +3,9 @@ const crypto = require("node:crypto");
 const { createTokenCipher, readTextLimited, fetchMicrosoftDownload } = require("./storage-security");
 const { encodeMicrosoftSourceReference } = require("./storage-live-reader");
 const { persistImportedDocument } = require("./storage-import-persistence");
+const { disconnectStorage } = require("./storage-disconnect");
+const { purgeImportedCopies } = require("./storage-import-purge");
+const { createStorageTokenManager } = require("./storage-token-manager");
 
 const PROVIDERS = {
   google: {
@@ -23,8 +26,28 @@ function createStorageRouter({ db, auth, role, audit }) {
   const router = express.Router();
   const redirectBase = (process.env.STORAGE_OAUTH_REDIRECT_BASE || "").replace(/\/+$/, "");
   const tokenCipher = createTokenCipher(process.env.STORAGE_TOKEN_ENCRYPTION_KEY || "");
+  const tokenManager = db ? createStorageTokenManager({
+    db,
+    encryptionKey: process.env.STORAGE_TOKEN_ENCRYPTION_KEY || "",
+    providers: {
+      google: {
+        tokenUrl: PROVIDERS.google.token,
+        clientId: () => process.env.GOOGLE_OAUTH_CLIENT_ID,
+        clientSecret: () => process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+      },
+      microsoft: {
+        tokenUrl: PROVIDERS.microsoft.token,
+        scope: PROVIDERS.microsoft.scope,
+        clientId: () => process.env.MICROSOFT_OAUTH_CLIENT_ID,
+        clientSecret: () => process.env.MICROSOFT_OAUTH_CLIENT_SECRET,
+      },
+    },
+  }) : null;
+  const accessToken = (...args) => {
+    if (!tokenManager) throw new Error("The hotel storage database is unavailable.");
+    return tokenManager.accessToken(...args);
+  };
   const encrypt = tokenCipher.encrypt;
-  const decrypt = tokenCipher.decrypt;
   const safeError = (res, error, status = 400) => res.status(status).json({ error });
   const providerValid = (p) => Object.prototype.hasOwnProperty.call(PROVIDERS, p);
   const callbackUrl = () => redirectBase + "/api/admin/storage/oauth/callback";
@@ -93,6 +116,7 @@ function createStorageRouter({ db, auth, role, audit }) {
       if (!found.rowCount) { await client.query("ROLLBACK"); return res.redirect("/dashboard.html?storage=invalid"); }
       const context = found.rows[0];
       const provider = context.provider;
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [context.organization_id, "storage:" + provider]);
       const actor = await client.query("SELECT u.active,u.role,o.status AS organization_status FROM users u JOIN organizations o ON o.id=u.organization_id WHERE u.id=$1 AND u.organization_id=$2", [context.user_id, context.organization_id]);
       if (!actor.rowCount || !actor.rows[0].active || !["owner", "admin"].includes(actor.rows[0].role) || actor.rows[0].organization_status === "suspended") {
         await client.query("ROLLBACK");
@@ -138,24 +162,6 @@ function createStorageRouter({ db, auth, role, audit }) {
       res.redirect("/dashboard.html?storage=failed");
     } finally { client.release(); }
   });
-
-  async function accessToken(organizationId, provider) {
-    const result = await db.query("SELECT encrypted_tokens FROM storage_connections WHERE organization_id=$1 AND provider=$2 AND status='connected'", [organizationId, provider]);
-    if (!result.rowCount) throw new Error("Connect this storage account first.");
-    const tokens = decrypt(result.rows[0].encrypted_tokens);
-    if (tokens.expires_at > Date.now() + 60000) return tokens.access_token;
-    if (!tokens.refresh_token) throw new Error("Storage authorization expired. Reconnect the account.");
-    const clientId = provider === "google" ? process.env.GOOGLE_OAUTH_CLIENT_ID : process.env.MICROSOFT_OAUTH_CLIENT_ID;
-    const clientSecret = provider === "google" ? process.env.GOOGLE_OAUTH_CLIENT_SECRET : process.env.MICROSOFT_OAUTH_CLIENT_SECRET;
-    const form = new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: tokens.refresh_token, grant_type: "refresh_token" });
-    if (provider === "microsoft") form.set("scope", PROVIDERS.microsoft.scope);
-    const response = await fetch(PROVIDERS[provider].token, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form, signal: AbortSignal.timeout(12000) });
-    const next = await response.json();
-    if (!response.ok || !next.access_token) throw new Error("Storage authorization expired. Reconnect the account.");
-    const merged = { ...tokens, access_token: next.access_token, refresh_token: next.refresh_token || tokens.refresh_token, expires_at: Date.now() + Number(next.expires_in || 3600) * 1000 };
-    await db.query("UPDATE storage_connections SET encrypted_tokens=$1 WHERE organization_id=$2 AND provider=$3", [encrypt(merged), organizationId, provider]);
-    return merged.access_token;
-  }
 
   router.get("/sites/microsoft", auth, role("owner", "admin"), async (req, res) => {
     try {
@@ -256,45 +262,30 @@ function createStorageRouter({ db, auth, role, audit }) {
     const provider = req.params.provider;
     if (!providerValid(provider)) return safeError(res, "Unsupported storage provider.");
     if (req.body?.confirm !== true) return safeError(res, "Explicit confirmation is required to delete imported copies.", 400);
-    const client = await db.connect();
     try {
-      await client.query("BEGIN");
-      const documents = await client.query(
-        "SELECT id FROM knowledge_documents WHERE organization_id=$1 AND source_reference LIKE $2 FOR UPDATE",
-        [req.actor.organization_id, provider + ":%"]
-      );
-      const ids = documents.rows.map(row => row.id);
-      if (ids.length) {
-        await client.query(
-          "DELETE FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=ANY($2::uuid[])",
-          [req.actor.organization_id, ids]
-        );
-        await client.query(
-          "DELETE FROM knowledge_documents WHERE organization_id=$1 AND id=ANY($2::uuid[])",
-          [req.actor.organization_id, ids]
-        );
-      }
-      await client.query(
-        "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type) VALUES($1,$2,$3,'storage_imports')",
-        [req.actor.organization_id, req.actor.user_id, "storage." + provider + ".imported_copies_purged"]
-      );
-      await client.query("COMMIT");
-      res.json({ deletedDocuments: ids.length, provider, purged: true });
+      const result = await purgeImportedCopies({
+        db,
+        organizationId: req.actor.organization_id,
+        userId: req.actor.user_id,
+        provider,
+      });
+      res.json(result);
     } catch (e) {
-      await client.query("ROLLBACK").catch(() => {});
       res.status(500).json({ error: "Could not delete imported copies." });
-    } finally { client.release(); }
+    }
   });
 
   router.delete("/connections/:provider", auth, role("owner", "admin"), async (req, res) => {
     const provider = req.params.provider;
     if (!providerValid(provider)) return safeError(res, "Unsupported storage provider.");
     try {
-      const result = await db.query("DELETE FROM storage_connections WHERE organization_id=$1 AND provider=$2 RETURNING provider", [req.actor.organization_id, provider]);
-      await db.query("DELETE FROM organization_storage_connections WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider === "google" ? "google_drive" : "microsoft_sharepoint"]);
-      await db.query("DELETE FROM storage_oauth_states WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider]);
-      await audit(req.actor, "storage." + provider + ".disconnected", "storage_connection");
-      res.json({ disconnected: Boolean(result.rowCount) });
+      const result = await disconnectStorage({
+        db,
+        organizationId: req.actor.organization_id,
+        userId: req.actor.user_id,
+        provider,
+      });
+      res.json(result);
     } catch (e) { res.status(500).json({ error: "Could not disconnect storage." }); }
   });
 

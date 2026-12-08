@@ -217,6 +217,20 @@ try {
   const pmsBAfterCrossDisconnectBody = await pmsBAfterCrossDisconnect.json();
   assert.equal(pmsBAfterCrossDisconnectBody.connections.some(x => x.provider === "tenant-b-private-adapter"), true, "tenant B's PMS connection must remain intact after tenant A's disconnect attempt");
   await Promise.all(tenants.map(seedConversation));
+  const unjournaledDelete = await fetch(baseUrl + "/api/admin/conversations/" + tenants[0].conversationId, {
+    method: "DELETE",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
+  });
+  assert.equal(unjournaledDelete.status, 503,
+    "conversation deletion must fail closed until an independent durable journal is configured");
+  const unjournaledDeleteBody = await unjournaledDelete.json();
+  assert.match(unjournaledDeleteBody.error, /independent durable deletion journal/);
+  const conversationAfterBlockedDelete = await pool.query(
+    "SELECT id FROM conversations WHERE id=$1 AND organization_id=(SELECT id FROM organizations WHERE slug=$2)",
+    [tenants[0].conversationId, tenants[0].slug],
+  );
+  assert.equal(conversationAfterBlockedDelete.rowCount, 1,
+    "blocked unjournaled deletion must leave the conversation intact");
   await Promise.all(tenants.map(seedKnowledge));
   await Promise.all(tenants.map(seedOffer));
   await Promise.all(tenants.map(seedOfferAttribution));

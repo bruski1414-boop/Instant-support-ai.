@@ -251,13 +251,21 @@ async function main() {
     assert.ok(inboxBody.handoffs.some((item) => item.id === escalation.conversationId), "escalated guest conversation should appear in the staff queue");
     const resolveEscalation = await fetch(base + "/api/conversations/" + escalation.conversationId + "/status", { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ status: "resolved" }) });
     assert.equal(resolveEscalation.status, 200, "staff should be able to resolve an escalated handoff");
+    const foreignConversation = (await admin.query("INSERT INTO conversations (tenant_id, channel) VALUES ($1, $2) RETURNING id", [OTHER_TENANT_ID, "website"])).rows[0].id;
+    const crossTenantDelete = await fetch(base + "/api/conversations/" + foreignConversation, { method: "DELETE", headers: workspaceHeaders });
+    assert.equal(crossTenantDelete.status, 404, "an owner must not discover or delete another tenant conversation");
+    const foreignStillExists = await admin.query("SELECT id FROM conversations WHERE tenant_id = $1 AND id = $2", [OTHER_TENANT_ID, foreignConversation]);
+    assert.equal(foreignStillExists.rowCount, 1, "cross-tenant deletion attempt must leave the other hotel record untouched");
     const deleteConversation = await fetch(base + "/api/conversations/" + escalation.conversationId, { method: "DELETE", headers: workspaceHeaders });
     assert.equal(deleteConversation.status, 200, "workspace owner should be able to permanently delete a conversation");
     assert.equal((await deleteConversation.json()).deleted, true);
     const deletedDetail = await fetch(base + "/api/conversations/" + escalation.conversationId, { headers: workspaceHeaders });
     assert.equal(deletedDetail.status, 404, "deleted conversation and its messages must no longer be accessible");
-    const deleteAudit = await admin.query("SELECT action FROM audit_events WHERE tenant_id = $1 AND resource_id = $2 AND action = 'conversation.deleted'", [TENANT_ID, escalation.conversationId]);
-    assert.equal(deleteAudit.rowCount, 1, "permanent deletion must leave an audit record");
+    const deletedMessages = await admin.query("SELECT id FROM messages WHERE tenant_id = $1 AND conversation_id = $2", [TENANT_ID, escalation.conversationId]);
+    assert.equal(deletedMessages.rowCount, 0, "permanent deletion must cascade to every associated message");
+    const deleteAudit = await admin.query("SELECT action, actor_user_id FROM audit_events WHERE tenant_id = $1 AND resource_id = $2 AND action = 'conversation.deleted'", [TENANT_ID, escalation.conversationId]);
+    assert.equal(deleteAudit.rowCount, 1, "permanent deletion must leave exactly one audit record");
+    assert.equal(deleteAudit.rows[0].actor_user_id, USER_ID, "deletion audit must identify the owner who performed the action");
 
     const removeIntegration = await fetch(base + "/api/integrations/slack", { method: "DELETE", headers: workspaceHeaders });
     assert.equal(removeIntegration.status, 200, "owner should be able to remove the Slack integration");

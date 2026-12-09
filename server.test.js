@@ -2,8 +2,25 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const { createApp, shouldEscalate, safeFallback, safeStaffReviewReply, validWebhookUrl } = require("./server");
+const { createApp, shouldEscalate, safeFallback, safeStaffReviewReply, validWebhookUrl, parseTaskCursor, encodeTaskCursor } = require("./server");
 const { hashPassword, verifyPassword, parseCookies } = require("./auth");
+
+test("staff task cursors validate canonical priority, timestamp, and task identity", () => {
+  const task = {
+    cursor_priority_bucket: 0,
+    cursor_updated_at: "2026-12-09T12:34:56.123456Z",
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  };
+  const token = encodeTaskCursor(task);
+  assert.deepEqual(parseTaskCursor(token), {
+    cursor: { priorityBucket: 0, updatedAt: task.cursor_updated_at, id: task.id },
+    error: false,
+  });
+  assert.deepEqual(parseTaskCursor(undefined), { cursor: null, error: false });
+  for (const invalid of ["", "not-a-cursor", Buffer.from(JSON.stringify({ priorityBucket: 3, updatedAt: task.cursor_updated_at, id: task.id })).toString("base64url"), Buffer.from(JSON.stringify({ priorityBucket: 0, updatedAt: "2026-12-09T12:34:56Z", id: task.id })).toString("base64url")]) {
+    assert.equal(parseTaskCursor(invalid).error, true);
+  }
+});
 
 const FAQ = "Check-in is 3:00 PM. Breakfast is served 7:00 AM to 10:30 AM at Ocean Terrace. Never invent room rates or availability.";
 const silentLogger = { error() {} };

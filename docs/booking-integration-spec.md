@@ -207,7 +207,7 @@ This is a ledger foundation only. It does not create a checkout link, verify a p
 
 The authenticated API currently provides:
 - `POST /api/bookings` — requires an authenticated workspace owner/admin/staff member, a valid idempotency key, validated guest/stay details, an explicit `availabilityConfirmed: true` staff attestation, and an enabled hotel deposit policy whose currency matches the quote. The server calculates the deposit from that policy and records the operation at `availability_checked` with an append-only event and audit record.
-- `GET /api/bookings` — lists only the selected tenant's booking operations, optionally filtered by a valid state.
+- `GET /api/bookings` — lists only the selected tenant's booking operations, optionally filtered by a valid state. Supports stable keyset pagination using `limit` (1–100, default 50) and an opaque `cursor`; responses include `page.hasMore` and `page.nextCursor`. Ordering uses `(created_at DESC, id DESC)` so equal timestamps remain deterministic. Invalid limits and malformed cursors are rejected.
 - `GET /api/bookings/:id` — returns one tenant-scoped operation and its event history.
 
 Concurrent duplicate create requests are serialized per tenant/idempotency key. Reusing a key with changed details returns a conflict. The create response explicitly states that no payment was taken and no hotel reservation was created. State changes remain blocked at the API boundary until an approved provider adapter, verified payment integration, webhook verification, and reconciliation workflow are implemented. The staff availability attestation is an operational assertion, not evidence from a PMS; the UI must label it accordingly.

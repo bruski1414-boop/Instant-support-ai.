@@ -63,6 +63,10 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f migrations/010_booking_payment_sessions.sql
       - name: Apply booking state transition guards
         run: psql -v ON_ERROR_STOP=1 -f migrations/011_booking_state_guards.sql
+      - name: Apply restricted scheduled retention runner
+        run: psql -v ON_ERROR_STOP=1 -f migrations/012_scheduled_retention_runner.sql
+      - name: Verify scheduled retention runner permissions and tenant-specific deletion
+        run: psql -v ON_ERROR_STOP=1 -f scripts/test-retention-runner.sql
       - name: Verify guarded booking fixtures and row-level tenant isolation as restricted runtime role
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-tenant-isolation.sql
       - name: Verify login and session flows against restricted PostgreSQL role

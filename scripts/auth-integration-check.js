@@ -161,6 +161,12 @@ async function main() {
     const taskOtherTenant = await fetch(base + "/api/tasks", { headers: { cookie: cookies, "x-veyra-workspace": OTHER_TENANT_ID } });
     assert.equal(taskOtherTenant.status, 403, "task API must reject a workspace without membership");
 
+    const skippedTaskState = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: 1, status: "completed" }) });
+    assert.equal(skippedTaskState.status, 409, "a task must not skip directly from pending to completed");
+    const taskAfterRejectedTransition = await fetch(base + "/api/tasks/" + createdTask.id, { headers: workspaceHeaders });
+    assert.equal(taskAfterRejectedTransition.status, 200);
+    assert.equal((await taskAfterRejectedTransition.json()).events.length, 1, "a rejected transition must not append a history event");
+
     const assignTask = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: 1, status: "assigned", assignedToUserId: USER_ID }) });
     assert.equal(assignTask.status, 200, "task should be assignable to a member of the same workspace");
     const assignedTask = (await assignTask.json()).task;
@@ -179,6 +185,9 @@ async function main() {
     const completedTask = (await completeTask.json()).task;
     assert.equal(completedTask.status, "completed");
     assert.ok(completedTask.completed_at, "completion timestamp should be recorded");
+
+    const reopenCompleted = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: completedTask.version, status: "pending" }) });
+    assert.equal(reopenCompleted.status, 409, "completed tasks must remain terminal in the first release");
 
     const reassignCompleted = await fetch(base + "/api/tasks/" + createdTask.id, { method: "PATCH", headers: workspaceHeaders, body: JSON.stringify({ version: completedTask.version, assignedToUserId: null }) });
     assert.equal(reassignCompleted.status, 409, "terminal tasks must not be reassigned");

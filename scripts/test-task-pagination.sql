@@ -1,7 +1,7 @@
 -- Verify the staff task queue cursor ordering against real PostgreSQL rows.
 -- Run after migrations/001_multi_tenant_foundation.sql and
 -- migrations/006_operations_tasks.sql. All fixtures are rolled back.
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 
 CREATE ROLE veyra_task_pagination_test NOLOGIN;
 GRANT USAGE ON SCHEMA public TO veyra_task_pagination_test;

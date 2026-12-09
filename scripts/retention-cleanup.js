@@ -13,6 +13,12 @@ async function runRetentionCleanup({
     max: 1,
     connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 5000,
+    // Bound a stuck maintenance query and make the connection identifiable
+    // in PostgreSQL activity views without including tenant or guest data.
+    statement_timeout: 120000,
+    query_timeout: 130000,
+    lock_timeout: 10000,
+    application_name: "veyra-retention-cleanup",
     ...(env.DATABASE_SSL === "true" ? { ssl: { rejectUnauthorized: true } } : {}),
   });
   try {

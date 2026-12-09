@@ -63,7 +63,7 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f migrations/010_booking_payment_sessions.sql
       - name: Apply booking state transition guards
         run: psql -v ON_ERROR_STOP=1 -f migrations/011_booking_state_guards.sql
-      - name: Verify row-level tenant isolation as restricted runtime role
+      - name: Verify guarded booking fixtures and row-level tenant isolation as restricted runtime role
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-tenant-isolation.sql
       - name: Verify login and session flows against restricted PostgreSQL role
         run: node scripts/auth-integration-check.js

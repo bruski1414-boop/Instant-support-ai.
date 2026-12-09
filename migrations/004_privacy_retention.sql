@@ -1,5 +1,5 @@
 -- Workspace-controlled conversation retention policy.
--- Expired conversations and their messages are deleted by the application on workspace access.
+-- Expired conversations and their messages are deleted by the application on authenticated workspace or public guest-chat activity.
 BEGIN;
 ALTER TABLE organizations
   ADD COLUMN conversation_retention_days integer NOT NULL DEFAULT 90

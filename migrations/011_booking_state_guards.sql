@@ -26,6 +26,13 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
+  IF OLD.provider_reservation_ref IS NOT NULL AND NEW.provider_reservation_ref IS DISTINCT FROM OLD.provider_reservation_ref THEN
+    RAISE EXCEPTION 'provider reservation references are immutable once recorded' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.provider_reservation_ref IS NOT NULL AND NEW.state <> 'confirmed' THEN
+    RAISE EXCEPTION 'provider reservation reference can only be recorded when confirmation succeeds' USING ERRCODE = '23514';
+  END IF;
+
   IF NEW.state = OLD.state THEN
     IF NEW.state = 'confirmed' AND
        (NEW.provider_reservation_ref IS NULL OR length(trim(NEW.provider_reservation_ref)) = 0) THEN

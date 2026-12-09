@@ -14,6 +14,11 @@ test("retention cleanup uses one restricted connection, calls only the maintenan
     logger: { info(message, details) { calls.push({ message, details }); } },
     poolFactory(config) {
       assert.equal(config.max, 1);
+      assert.equal(config.connectionTimeoutMillis, 10000);
+      assert.equal(config.statement_timeout, 120000);
+      assert.equal(config.query_timeout, 130000);
+      assert.equal(config.lock_timeout, 10000);
+      assert.equal(config.application_name, "veyra-retention-cleanup");
       assert.deepEqual(config.ssl, { rejectUnauthorized: true });
       return {
         async query(sql) {

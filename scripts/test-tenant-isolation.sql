@@ -65,7 +65,7 @@ INSERT INTO booking_operations (
   'ci-booking-operation-key-02'
 );
 UPDATE booking_operations SET state = 'hold_pending' WHERE tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' AND id = '55555555-5555-4555-8555-555555555555';
-UPDATE booking_operations SET state = 'held' WHERE tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' AND id = '55555555-5555-4555-8bbb-555555555555';
+UPDATE booking_operations SET state = 'held' WHERE tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' AND id = '55555555-5555-4555-8555-555555555555';
 INSERT INTO booking_events (
   tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
   provider_system,provider_event_ref

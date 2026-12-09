@@ -74,6 +74,38 @@ function validWebhookUrl(raw) {
   }
 }
 
+function parseTaskCursor(token) {
+  if (token === undefined) return { cursor: null, error: false };
+  if (typeof token !== "string" || token.length < 1 || token.length > 512 || !/^[A-Za-z0-9_-]+$/.test(token)) {
+    return { cursor: null, error: true };
+  }
+  try {
+    const decoded = Buffer.from(token, "base64url").toString("utf8");
+    const parsed = JSON.parse(decoded);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        !Number.isInteger(parsed.priorityBucket) || ![0, 1].includes(parsed.priorityBucket) ||
+        typeof parsed.updatedAt !== "string" ||
+        !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$/.test(parsed.updatedAt) ||
+        !Number.isFinite(Date.parse(parsed.updatedAt)) ||
+        typeof parsed.id !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.id) ||
+        Buffer.from(decoded).toString("base64url") !== token) {
+      return { cursor: null, error: true };
+    }
+    return { cursor: { priorityBucket: parsed.priorityBucket, updatedAt: parsed.updatedAt, id: parsed.id }, error: false };
+  } catch {
+    return { cursor: null, error: true };
+  }
+}
+
+function encodeTaskCursor(task) {
+  return Buffer.from(JSON.stringify({
+    priorityBucket: Number(task.cursor_priority_bucket),
+    updatedAt: task.cursor_updated_at,
+    id: task.id,
+  })).toString("base64url");
+}
+
 function createApp(options = {}) {
   const env = options.env || process.env;
   const model = env.OPENAI_MODEL || "gpt-4.1-mini";
@@ -560,15 +592,24 @@ function createApp(options = {}) {
     const category = typeof req.query.category === "string" ? req.query.category : "";
     const statuses = ["pending", "assigned", "in_progress", "completed", "cancelled", "needs_attention"];
     const categories = ["housekeeping_request", "buggy_transport_request", "maintenance_request", "restaurant_enquiry", "concierge_request", "other_staff_request"];
+    const limitRaw = req.query.limit === undefined ? "50" : String(req.query.limit);
+    const limit = Number(limitRaw);
+    const parsedCursor = parseTaskCursor(req.query.cursor);
     if ((status && !statuses.includes(status)) || (category && !categories.includes(category))) return res.status(400).json({ error: "Invalid task filter." });
+    if (!/^(?:[1-9]|[1-9][0-9]|100)$/.test(limitRaw) || !Number.isInteger(limit) || limit < 1 || limit > 100) return res.status(400).json({ error: "Task page limit must be an integer from 1 to 100." });
+    if (parsedCursor.error) return res.status(400).json({ error: "Invalid task page cursor." });
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner", "admin", "staff"].includes(role)) return { forbiddenRole: true };
         const result = await client.query(
-          "SELECT id, conversation_id, category, title, description, status, priority, assigned_to_user_id, created_by, version, created_at, updated_at, completed_at FROM tasks WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR category = $3) ORDER BY CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END, updated_at DESC LIMIT 100",
-          [tenantId, status, category],
+          "SELECT id, conversation_id, category, title, description, status, priority, assigned_to_user_id, created_by, version, created_at, updated_at, completed_at, CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END AS cursor_priority_bucket, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\\"T\\"HH24:MI:SS.US\\"Z\\"') AS cursor_updated_at FROM tasks WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR category = $3) AND ($4::integer IS NULL OR CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END > $4 OR (CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END = $4 AND (updated_at, id) < ($5::timestamptz, $6::uuid))) ORDER BY CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT $7",
+          [tenantId, status, category, parsedCursor.cursor?.priorityBucket ?? null, parsedCursor.cursor?.updatedAt ?? null, parsedCursor.cursor?.id ?? null, limit + 1],
         );
-        return { tasks: result.rows };
+        const hasMore = result.rows.length > limit;
+        const tasks = result.rows.slice(0, limit);
+        const last = tasks[tasks.length - 1];
+        const nextCursor = hasMore && last ? encodeTaskCursor(last) : null;
+        return { tasks, page: { limit, hasMore, nextCursor } };
       });
       if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
       if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view tasks." });
@@ -1269,4 +1310,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, createApp, shouldEscalate, safeFallback, safeStaffReviewReply, validWebhookUrl };
+module.exports = { app, createApp, shouldEscalate, safeFallback, safeStaffReviewReply, validWebhookUrl, parseTaskCursor, encodeTaskCursor };

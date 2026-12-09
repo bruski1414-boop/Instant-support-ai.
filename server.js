@@ -448,21 +448,16 @@ function createApp(options = {}) {
         if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);
         const existing = await client.query(
-          "SELECT id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at FROM booking_operations WHERE tenant_id = $1 AND idempotency_key = $2",
-          [tenantId, idempotencyKey],
+          "SELECT id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at, (provider = $3 AND guest_full_name = $4 AND guest_phone = $5 AND arrival_date = $6::date AND departure_date = $7::date AND room_type = $8 AND occupancy = $9 AND currency = $10 AND total_amount = $11::numeric) AS same_payload FROM booking_operations WHERE tenant_id = $1 AND idempotency_key = $2",
+          [tenantId, idempotencyKey, provider, guestFullName, guestPhone, arrivalDate, departureDate, roomType, occupancy, currency, body.totalAmount],
         );
         if (existing.rows[0]) {
           const prior = existing.rows[0];
-          const same = prior.provider === provider &&
-            prior.guest_full_name === guestFullName &&
-            prior.guest_phone === guestPhone &&
-            String(prior.arrival_date).slice(0, 10) === arrivalDate &&
-            String(prior.departure_date).slice(0, 10) === departureDate &&
-            prior.room_type === roomType &&
-            prior.occupancy === occupancy &&
-            prior.currency.trim() === currency &&
-            amountToMinorUnits(prior.total_amount, "Stored total amount") === totalMinor;
-          return same ? { booking: prior, replayed: true } : { idempotencyConflict: true };
+          // Compare normalized values inside PostgreSQL so DATE, NUMERIC, and CHAR
+          // driver representations cannot turn an identical retry into a false conflict.
+          return prior.same_payload === true
+            ? { booking: prior, replayed: true }
+            : { idempotencyConflict: true };
         }
         const policyResult = await client.query(
           "SELECT deposit_type, percentage, fixed_amount, currency, min_deposit_amount, max_deposit_amount, enabled, version FROM hotel_deposit_policies WHERE tenant_id = $1",

@@ -45,11 +45,11 @@ A transition must be validated server-side inside a transaction. Invalid transit
 
 ## Proposed API contract
 All staff endpoints require an authenticated session, CSRF protection for mutations, selected tenant membership, and server-side role checks. Tenant IDs must be derived from authenticated workspace membership, not trusted from arbitrary request bodies.
-- GET /api/tasks?status=&category=&limit= — list tasks for the active tenant; bounded pagination.
+- GET /api/tasks?status=&category= — list up to 100 tasks for the active tenant, prioritising pending and needs-attention work.
 - POST /api/tasks — create an internal task; validate category, title, description, conversation ownership, and idempotency key.
 - GET /api/tasks/:id — fetch one tenant-scoped task and its event history.
 - PATCH /api/tasks/:id — assign or transition a task using optimistic version checking.
-- POST /api/tasks/:id/events — staff note or supported operational event, with strict event-type allowlist.
+Task detail returns the bounded event history. A separate staff-note endpoint is not implemented in this release; do not imply that task comments can be added.
 
 The public guest chat must not gain direct access to staff task mutation endpoints. A future guest-intent classifier may propose a task, but staff-facing creation must be separately validated and marked as awaiting staff acceptance until the hotel approves an automation policy.
 

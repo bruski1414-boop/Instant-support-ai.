@@ -27,7 +27,7 @@ BEGIN
   END;
   BEGIN
     PERFORM body FROM public.messages LIMIT 1;
-    RAISE EXCEPTION 'retention runner unexpectedly read conversations directly';
+    RAISE EXCEPTION 'retention runner unexpectedly read guest message bodies directly';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;

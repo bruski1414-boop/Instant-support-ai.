@@ -46,7 +46,7 @@ Use a new isolated staging environment; do not repoint or overwrite the existing
 - [ ] Provision a private hosted PostgreSQL database in a region approved by the hotel and its privacy reviewer.
 - [ ] Create a separate database-owner/migration role and a separate least-privilege application runtime login. The web service must never use the owner connection string.
 - [ ] Require verified TLS for database connections.
-- [ ] Apply migrations 001 through 010 in order using the authorised migration role. The current CI workflow applies and tests all ten migrations against disposable PostgreSQL; staging still requires an authorised operator to apply them to the approved staging database.
+- [ ] Apply migrations 001 through 011 in order using the authorised migration role. The current CI workflow applies and tests all eleven migrations against disposable PostgreSQL; staging still requires an authorised operator to apply them to the approved staging database.
 - [ ] Configure `DATABASE_URL`, `DATABASE_SSL=true`, `APP_ORIGIN` (exact HTTPS origin), `NODE_ENV=production`, `OPENAI_API_KEY`, `OPENAI_MODEL`, and a randomly generated 32-byte base64 `TENANT_INTEGRATION_ENCRYPTION_KEY` as hosting-provider secrets. Never commit or paste secret values.
 - [ ] Keep `HANDOFF_INCLUDE_MESSAGE=false`; do not forward guest message contents to Slack during the first pilot.
 - [ ] Use an adult-controlled, approved AI-provider account with a strict spend limit.
@@ -130,3 +130,8 @@ Before any expansion or paying production contract:
 - [ ] Feature and pricing claims match what is actually implemented and measured.
 
 **Go-live decision:** an authorised adult/operator and the hotel owner/manager must jointly record approval. CI green alone is never a go-live approval.
+
+
+## Booking state guard
+
+Migration 011 enforces the booking operation transition graph. The database rejects direct jumps to confirmation, rejects payment verification without a successful tenant-scoped payment session, rejects confirmation without a provider reservation reference, and makes a recorded reservation reference immutable. CI exercises these invariants with synthetic records. This does not connect a real payment processor or PMS/CRS and does not authorise guest-facing booking or payment actions.

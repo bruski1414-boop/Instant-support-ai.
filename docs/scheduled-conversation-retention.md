@@ -12,8 +12,10 @@ pricing and obtain the account owner's approval before enabling paid hosting.
 2. Migration 012 creates:
    - `veyra_retention_owner`: NOLOGIN function owner, without SUPERUSER or
      BYPASSRLS. It has narrowly scoped grants and dedicated RLS policies for
-     organization retention settings, conversation deletion, and content-free
-     audit inserts.
+     organization retention settings, the membership identifiers required
+     by the existing organization RLS policy, conversation deletion, and
+     content-free audit inserts. Membership access is limited to tenant/user
+     identifiers; the runner login itself has no direct membership access.
    - `veyra_retention_runner`: NOLOGIN role granted EXECUTE on the one
      maintenance function. It has no direct table privileges.
 3. Create a separate login for the cron service using your database

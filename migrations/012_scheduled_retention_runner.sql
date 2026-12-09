@@ -16,6 +16,7 @@ END $$;
 GRANT USAGE ON SCHEMA public TO veyra_retention_owner;
 GRANT SELECT (id, conversation_retention_days) ON organizations TO veyra_retention_owner;
 GRANT DELETE ON conversations TO veyra_retention_owner;
+GRANT SELECT (tenant_id, started_at) ON conversations TO veyra_retention_owner;
 GRANT INSERT (tenant_id, action, resource_type, metadata) ON audit_events TO veyra_retention_owner;
 
 -- FORCE ROW LEVEL SECURITY remains enabled. These narrowly scoped policies

@@ -94,6 +94,11 @@ CREATE POLICY hotel_task_events_tenant_isolation ON hotel_task_events
 CREATE FUNCTION app_prevent_task_event_mutation() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  -- Permit only referential cleanup caused by deleting a parent task/tenant.
+  -- Direct application DELETE and every UPDATE remain forbidden.
+  IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
+    RETURN OLD;
+  END IF;
   RAISE EXCEPTION 'hotel task events are append-only'
     USING ERRCODE = '55000';
 END;

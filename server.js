@@ -11,7 +11,7 @@ const path = require("node:path");
 const { Pool } = require("pg");
 const { createAuthRouter } = require("./auth");
 const { encryptionKeyFromEnv, encryptSecret, decryptSecret } = require("./integration-secrets");
-const { validateDepositPolicyInput } = require("./hotel-deposit-policy");
+const { amountToMinorUnits, calculateDeposit, validateDepositPolicyInput } = require("./hotel-deposit-policy");
 
 function shouldEscalate(text) {
   const value = String(text || "");
@@ -379,6 +379,148 @@ function createApp(options = {}) {
       if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Only workspace owners and admins can change deposit settings." });
       return res.json(scoped.result);
     } catch (error) { return workspaceFailure(res, error, "Veyra deposit policy update failed:"); }
+  });
+
+  // Booking operations: staff-only intake and read APIs. No provider calls or state
+  // transitions are exposed here; live payment/PMS adapters must be implemented separately.
+  app.get("/api/bookings", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const state = typeof req.query.state === "string" ? req.query.state : "";
+    const allowedStates = new Set(["availability_checked","hold_pending","held","payment_pending","payment_verified","reservation_confirm_pending","confirmed","unavailable","hold_expired","payment_failed","payment_expired","confirmation_unknown","reconciliation_required","staff_review","cancelled"]);
+    if (state && !allowedStates.has(state)) return res.status(400).json({ error: "Invalid booking state filter." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        const result = await client.query(
+          "SELECT id, state, provider, guest_full_name, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at FROM booking_operations WHERE tenant_id = $1 AND ($2 = '' OR state = $2) ORDER BY created_at DESC LIMIT 100",
+          [tenantId, state],
+        );
+        return { bookings: result.rows };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view bookings." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra booking list failed:"); }
+  });
+
+  app.post("/api/bookings", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const body = req.body || {};
+    const idempotencyKey = String(req.get("idempotency-key") || "").trim();
+    const provider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
+    const guestFullName = typeof body.guestFullName === "string" ? body.guestFullName.trim() : "";
+    const guestPhone = typeof body.guestPhone === "string" ? body.guestPhone.trim() : "";
+    const arrivalDate = typeof body.arrivalDate === "string" ? body.arrivalDate : "";
+    const departureDate = typeof body.departureDate === "string" ? body.departureDate : "";
+    const roomType = typeof body.roomType === "string" ? body.roomType.trim() : "";
+    const occupancy = body.occupancy;
+    const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
+    if (idempotencyKey.length < 16 || idempotencyKey.length > 128 ||
+        !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(provider) ||
+        guestFullName.length < 2 || guestFullName.length > 160 ||
+        !/^\+[1-9][0-9]{7,14}$/.test(guestPhone) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(arrivalDate) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(departureDate) ||
+        !Number.isInteger(occupancy) || occupancy < 1 || occupancy > 20 ||
+        roomType.length < 1 || roomType.length > 120 ||
+        !/^[A-Z]{3}$/.test(currency) ||
+        body.availabilityConfirmed !== true) {
+      return res.status(400).json({ error: "Provide valid guest and stay details, an idempotency key, and explicit staff confirmation that availability was checked." });
+    }
+    const validDate = (value) => {
+      const date = new Date(value + "T00:00:00.000Z");
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    if (!validDate(arrivalDate) || !validDate(departureDate) || arrivalDate < today || departureDate <= arrivalDate) {
+      return res.status(400).json({ error: "Arrival and departure dates must be valid, non-past dates with departure after arrival." });
+    }
+    let totalMinor;
+    try {
+      totalMinor = amountToMinorUnits(body.totalAmount, "Total amount");
+      if (totalMinor <= 0) throw new Error("Total amount must be greater than zero.");
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        const existing = await client.query(
+          "SELECT id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at FROM booking_operations WHERE tenant_id = $1 AND idempotency_key = $2",
+          [tenantId, idempotencyKey],
+        );
+        if (existing.rows[0]) {
+          const prior = existing.rows[0];
+          const same = prior.provider === provider &&
+            prior.guest_full_name === guestFullName &&
+            prior.guest_phone === guestPhone &&
+            String(prior.arrival_date).slice(0, 10) === arrivalDate &&
+            String(prior.departure_date).slice(0, 10) === departureDate &&
+            prior.room_type === roomType &&
+            prior.occupancy === occupancy &&
+            prior.currency.trim() === currency &&
+            amountToMinorUnits(prior.total_amount, "Stored total amount") === totalMinor;
+          return same ? { booking: prior, replayed: true } : { idempotencyConflict: true };
+        }
+        const policyResult = await client.query(
+          "SELECT deposit_type, percentage, fixed_amount, currency, min_deposit_amount, max_deposit_amount, enabled, version FROM hotel_deposit_policies WHERE tenant_id = $1",
+          [tenantId],
+        );
+        const policy = policyResult.rows[0] || null;
+        let quote;
+        try { quote = calculateDeposit({ policy, totalAmount: body.totalAmount, currency }); }
+        catch (error) { return { policyError: error.message }; }
+        const created = await client.query(
+          "INSERT INTO booking_operations (tenant_id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, idempotency_key) VALUES ($1,'availability_checked',$2,$3,$4,$5::date,$6::date,$7,$8,$9,$10,$11,$12) RETURNING id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at",
+          [tenantId, provider, guestFullName, guestPhone, arrivalDate, departureDate, roomType, occupancy, currency, quote.totalAmount, quote.depositAmount, idempotencyKey],
+        );
+        const booking = created.rows[0];
+        await client.query(
+          "INSERT INTO booking_events (tenant_id, booking_operation_id, actor_source, event_type, from_state, to_state, reason_code) VALUES ($1,$2,'staff','created',NULL,'availability_checked',$3)",
+          [tenantId, booking.id, "staff_availability_confirmed;deposit_policy_version=" + String(quote.policyVersion)],
+        );
+        await client.query(
+          "INSERT INTO audit_events (tenant_id, actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1,$2,'booking.created','booking_operation',$3,$4::jsonb)",
+          [tenantId, req.auth.user.id, booking.id, JSON.stringify({ provider, currency, depositPolicyVersion: quote.policyVersion, availabilityConfirmedByStaff: true })],
+        );
+        return { booking, quote, replayed: false };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot create bookings." });
+      if (scoped.result.idempotencyConflict) return res.status(409).json({ error: "This idempotency key was already used for different booking details." });
+      if (scoped.result.policyError) return res.status(409).json({ error: scoped.result.policyError });
+      return res.status(scoped.result.replayed ? 200 : 201).json({
+        booking: scoped.result.booking,
+        ...(scoped.result.quote ? { quote: scoped.result.quote } : {}),
+        replayed: scoped.result.replayed,
+        message: "Booking operation recorded. No payment was taken and no hotel reservation was created.",
+      });
+    } catch (error) { return workspaceFailure(res, error, "Veyra booking creation failed:"); }
+  });
+
+  app.get("/api/bookings/:id", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    if (!validUuid(req.params.id)) return res.status(400).json({ error: "Invalid booking reference." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        const result = await client.query(
+          "SELECT id, state, provider, provider_operation_ref, provider_hold_ref, provider_reservation_ref, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, hold_expires_at, payment_expires_at, version, created_at, updated_at FROM booking_operations WHERE tenant_id = $1 AND id = $2",
+          [tenantId, req.params.id],
+        );
+        if (!result.rows[0]) return { notFound: true };
+        const events = await client.query(
+          "SELECT id, actor_source, event_type, from_state, to_state, provider_system, provider_event_ref, reason_code, created_at FROM booking_events WHERE tenant_id = $1 AND booking_operation_id = $2 ORDER BY created_at ASC LIMIT 200",
+          [tenantId, req.params.id],
+        );
+        return { booking: result.rows[0], events: events.rows };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view bookings." });
+      if (scoped.result.notFound) return res.status(404).json({ error: "Booking not found." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra booking detail failed:"); }
   });
 
   // Veyra Operations: authenticated, tenant-scoped internal work queue.

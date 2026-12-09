@@ -20,7 +20,7 @@ BEGIN
     RAISE EXCEPTION 'retention function owner must not be superuser or BYPASSRLS';
   END IF;
   BEGIN
-    PERFORM body FROM public.conversations LIMIT 1;
+    PERFORM body FROM public.messages LIMIT 1;
     RAISE EXCEPTION 'retention runner unexpectedly read conversations directly';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;

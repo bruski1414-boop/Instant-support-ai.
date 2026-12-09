@@ -46,6 +46,10 @@ database attributes.
 
 - The function uses a transaction-scoped advisory lock; overlapping invocations
   fail rather than run concurrently.
+- The cron connection has a 10-second connection timeout, 10-second lock
+  timeout, 120-second PostgreSQL statement timeout, and 130-second client query
+  timeout so a stuck maintenance run cannot occupy the scheduled worker
+  indefinitely. Its PostgreSQL application name is `veyra-retention-cleanup`.
 - Each hotel's own `conversation_retention_days` value is applied separately.
 - Expired conversation rows are deleted; message rows are removed by the
   existing foreign-key cascade.

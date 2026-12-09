@@ -239,6 +239,15 @@ async function main() {
     assert.equal(bookingReplay.booking.id, bookingCreated.booking.id);
     assert.equal(bookingReplay.replayed, true);
 
+    const concurrentBookingHeaders = { ...workspaceHeaders, "idempotency-key": "ci-booking-concurrent-0001" };
+    const concurrentBookingRequests = await Promise.all([
+      fetch(base + "/api/bookings", { method: "POST", headers: concurrentBookingHeaders, body: JSON.stringify(bookingPayload) }),
+      fetch(base + "/api/bookings", { method: "POST", headers: concurrentBookingHeaders, body: JSON.stringify(bookingPayload) }),
+    ]);
+    assert.deepEqual(concurrentBookingRequests.map((response) => response.status).sort(), [200, 201]);
+    const concurrentBookingBodies = await Promise.all(concurrentBookingRequests.map((response) => response.json()));
+    assert.equal(concurrentBookingBodies[0].booking.id, concurrentBookingBodies[1].booking.id, "concurrent duplicate requests must create only one booking operation");
+
     const bookingConflictResponse = await fetch(base + "/api/bookings", {
       method: "POST", headers: bookingHeaders, body: JSON.stringify({ ...bookingPayload, roomType: "Suite" }),
     });

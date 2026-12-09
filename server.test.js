@@ -647,6 +647,21 @@ test("website origin normalisation rejects insecure URLs, paths, credentials, po
   assert.match(source, /widget.allowed_origins_updated/);
 });
 
+test("public guest chat enforces tenant conversation retention without staff dashboard access", () => {
+  const source = fs.readFileSync(require("node:path").join(__dirname, "server.js"), "utf8");
+  const start = source.indexOf("async function withPublicTenantTransaction");
+  const end = source.indexOf('app.post("/api/public/:tenantId/chat"', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const transaction = source.slice(start, end);
+  const purge = transaction.indexOf("await purgeExpiredConversations(client, tenantId)");
+  const knowledge = transaction.indexOf("const docs = await client.query");
+  assert.notEqual(purge, -1, "public tenant transactions must run retention cleanup");
+  assert.ok(knowledge > purge, "retention cleanup must run before knowledge and chat processing");
+  assert.match(transaction, /if \(!docs\.rows\.length\) \{ await client\.query\("COMMIT"\); return \{ unavailable: true \}; \}/,
+    "retention cleanup must commit even when the hotel has no approved knowledge yet");
+});
+
 test("public guest chat applies a dedicated per-IP rate limit", async (t) => {
   const base = await withServer(t, makeApp({ publicChatRateLimit: 2 }));
   const url = base + "/api/public/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/chat";

@@ -7,6 +7,7 @@ const { chromium } = require("playwright");
 
 const root = path.join(__dirname, "..");
 const workspace = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const secondWorkspace = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 let browser;
 
 async function startStaticServer() {
@@ -154,6 +155,7 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
   const bookingId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
   const secondBookingId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
   const bookingPageRequests = [];
+  let delayNextWorkspaceABookings = false;
 
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -171,7 +173,7 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
     if (url.pathname === "/api/auth/me" && method === "GET") {
       body = { authenticated: true, user: { email: "owner@northstar.example" }, memberships: [{ tenant_id: workspace, role: "owner" }] };
     } else if (url.pathname === "/api/workspaces" && method === "GET") {
-      body = { workspaces: [{ id: workspace, name: "Northstar Hotel Demo", role: "owner" }] };
+      body = { workspaces: [{ id: workspace, name: "Northstar Hotel Demo", role: "owner" }, { id: secondWorkspace, name: "Harbor Hotel Demo", role: "owner" }] };
     } else if (url.pathname === "/api/health" && method === "GET") {
       body = { status: "ready", liveAIReady: true, businessKnowledgeConfigured: true, handoffConfigured: false };
     } else if (url.pathname === "/api/knowledge" && method === "GET") {
@@ -185,13 +187,22 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
       state.documents[0].approved_at = "2026-11-11T00:00:00.000Z";
       body = { document: state.documents[0] };
     } else if (url.pathname === "/api/bookings" && method === "GET") {
-      bookingPageRequests.push({ cursor: url.searchParams.get("cursor"), state: url.searchParams.get("state"), limit: url.searchParams.get("limit"), tenant: request.headers()["x-veyra-workspace"] });
+      const requestedTenant = request.headers()["x-veyra-workspace"];
+      bookingPageRequests.push({ cursor: url.searchParams.get("cursor"), state: url.searchParams.get("state"), limit: url.searchParams.get("limit"), tenant: requestedTenant });
+      if (requestedTenant === workspace && delayNextWorkspaceABookings) {
+        delayNextWorkspaceABookings = false;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      if (requestedTenant === secondWorkspace) {
+        body = { bookings: [{ id: secondBookingId, state: "staff_review", guest_full_name: "Harbor Guest", arrival_date: "2027-03-01", departure_date: "2027-03-04", room_type: "Harbor Suite", occupancy: 2, currency: "EUR", total_amount: "1500.00", deposit_amount: "750.00", version: 1 }], page: { limit: 20, hasMore: false, nextCursor: null } };
+      } else {
       const secondPage = url.searchParams.get("cursor") === "cursor-page-2";
       const firstBooking = { id: bookingId, state: "availability_checked", guest_full_name: "Alex Guest", arrival_date: "2027-01-10", departure_date: "2027-01-13", room_type: "Ocean Villa", occupancy: 2, currency: "EUR", total_amount: "1200.00", deposit_amount: "600.00", version: 1 };
       const secondBooking = { id: secondBookingId, state: "staff_review", guest_full_name: "Sam Guest", arrival_date: "2027-02-02", departure_date: "2027-02-05", room_type: "Garden Villa", occupancy: 3, currency: "EUR", total_amount: "900.00", deposit_amount: "450.00", version: 2 };
       body = secondPage
         ? { bookings: [secondBooking], page: { limit: 20, hasMore: false, nextCursor: null } }
         : { bookings: [firstBooking], page: { limit: 20, hasMore: url.searchParams.get("state") === null, nextCursor: url.searchParams.get("state") === null ? "cursor-page-2" : null } };
+      }
     } else if (url.pathname === "/api/bookings/" + bookingId && method === "GET") {
       body = { booking: { id: bookingId, state: "availability_checked", guest_full_name: "Alex Guest", guest_phone: "+441234567890", arrival_date: "2027-01-10", departure_date: "2027-01-13", room_type: "Ocean Villa", occupancy: 2, currency: "EUR", total_amount: "1200.00", deposit_amount: "600.00", version: 1 }, events: [{ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", event_type: "booking_request_created", from_state: null, to_state: "availability_checked", actor_source: "staff", reason_code: "guest_request", created_at: "2026-12-09T10:00:00.000Z" }] };
     } else if (url.pathname === "/api/tasks" && method === "GET") {
@@ -273,4 +284,14 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
     assert.equal(write.csrf, "csrf-test-token", "dashboard mutations must include the CSRF cookie token");
     assert.equal(write.tenant, workspace, "dashboard mutations must include the selected workspace");
   }
+
+  // A delayed response from the old hotel must not overwrite the new hotel's view.
+  delayNextWorkspaceABookings = true;
+  await page.locator("#refreshBookings").click();
+  await page.waitForTimeout(40);
+  await page.locator("#workspaceSelect").selectOption(secondWorkspace);
+  await page.getByText("Harbor Guest", { exact: true }).waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByText("Alex Guest", { exact: true }).count(), 0, "stale previous-workspace booking data must not remain visible");
+  assert.equal(await page.locator("#workspaceSelect").inputValue(), secondWorkspace);
 });

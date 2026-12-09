@@ -33,6 +33,12 @@ CREATE POLICY memberships_retention_owner_read ON memberships
   FOR SELECT TO veyra_retention_owner
   USING (current_user = 'veyra_retention_owner');
 
+-- DELETE also needs a matching SELECT policy to identify candidate rows;
+-- column-level grants restrict this read to tenant_id and started_at only.
+CREATE POLICY conversations_retention_owner_read ON conversations
+  FOR SELECT TO veyra_retention_owner
+  USING (current_user = 'veyra_retention_owner');
+
 CREATE POLICY conversations_retention_owner_delete ON conversations
   FOR DELETE TO veyra_retention_owner
   USING (current_user = 'veyra_retention_owner');

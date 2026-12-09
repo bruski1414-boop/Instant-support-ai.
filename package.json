@@ -9,7 +9,8 @@
     "test": "node --test",
     "test:live": "node scripts/live-eval.js",
     "provision:owner": "node scripts/provision-first-owner.js",
-    "preflight:production": "node scripts/deployment-preflight.js"
+    "preflight:production": "node scripts/deployment-preflight.js",
+    "retention:cleanup": "node scripts/retention-cleanup.js"
   },
   "engines": {
     "node": ">=20"

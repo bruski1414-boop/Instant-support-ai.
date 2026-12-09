@@ -50,7 +50,7 @@ RESET ROLE;
 -- The SECURITY DEFINER owner may read only the two conversation metadata
 -- columns needed by retention; it must never read guest message contents.
 SET LOCAL ROLE veyra_retention_owner;
-DO $
+DO $$
 BEGIN
   BEGIN
     PERFORM body FROM public.messages LIMIT 1;
@@ -58,7 +58,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
-END $;
+END $$;
 RESET ROLE;
 
 DO $$

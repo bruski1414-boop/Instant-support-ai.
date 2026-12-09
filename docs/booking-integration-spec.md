@@ -1,12 +1,12 @@
 # Veyra AI — hotel booking integration specification
 
-**Status: design only. No booking connector is implemented.**
+**Status: booking-operation intake/read API implemented; no live PMS or payment connector.**
 
 This document defines the requirements for adding real reservation capabilities. It is not evidence that Veyra can search inventory, hold rooms, create bookings, change reservations, cancel stays, or take payments.
 
 ## Current implementation status
 
-The development branch now contains a tenant-scoped booking-operation database migration, a pure booking-state transition guard, a fail-closed PMS adapter capability check, and a tenant-scoped hotel deposit policy schema with deterministic calculation tests. These are internal foundations only: there are no booking API routes, PMS adapter, inventory calls, payment sessions, verified payment webhooks, or guest-facing booking confirmations yet. The database currently stores guest name and phone on the operation record; a live release still requires a reviewed retention/deletion policy and operational purge workflow. Do not treat a local Veyra record as a PMS inventory hold.
+The development branch contains a tenant-scoped booking-operation ledger, database state-transition guard, tenant-scoped payment-session ledger, deposit-policy schema/calculator, and authenticated booking-operation API. The API supports staff-attested availability intake, hotel-policy deposit calculation, idempotent creation, tenant-scoped listing/detail, and an append-only creation event. It deliberately exposes no API for changing booking state, taking payment, or claiming confirmation. There is still no PMS adapter, inventory call, real hold, payment processor, verified payment webhook, or guest-facing booking confirmation. The database stores guest name and phone on the operation record; a live release still requires a reviewed retention/deletion policy and operational purge workflow. Do not treat a local Veyra record as a PMS inventory hold.
 
 ## 1. Why a hotel system must be selected first
 
@@ -88,7 +88,7 @@ Only collect additional personal information if the hotel and PMS require it. Ne
 
 #### 5.2 Preventing double bookings: hold inventory first
 
-A payment link alone does not reserve a room. The system must obtain an inventory hold or equivalent provisional reservation from the hotel's authoritative PMS/CRS before presenting the deposit link.
+A payment link alone does not reserve a room. The future live system must obtain an inventory hold or equivalent provisional reservation from the hotel's authoritative PMS/CRS before presenting the deposit link. The current intake API only records a staff-attested availability check and is not an inventory hold.
 
 - Use the PMS's official hold / provisional booking operation, scoped to the selected property, dates, room type, occupancy, rate and guest.
 - The hold must block competing reservations for that inventory and have a provider-confirmed expiry.
@@ -201,3 +201,13 @@ Migration 010 adds a tenant-scoped payment-session record linked by a composite 
 The database rejects deletion and changes to the booking/session binding, expected amount, currency, idempotency key, expiry, and creation timestamp after creation. Once a provider payment reference or paid timestamp is assigned, it cannot be replaced. A settled payment cannot move back to a pending or failed state. It also constrains status progression (created → pending → succeeded/failed/expired, with succeeded → refunded) and requires a provider payment reference plus paid timestamp for succeeded/refunded states. Payment-session rows use forced tenant row-level security.
 
 This is a ledger foundation only. It does not create a checkout link, verify a provider signature, prove that funds settled, or trigger a PMS reservation. The selected payment provider's official API and currency minor-unit rules must be implemented and tested before these records can be used for real payments. Do not store card details or treat a browser redirect as payment evidence.
+
+
+## 7. Current booking API boundary
+
+The authenticated API currently provides:
+- `POST /api/bookings` — requires an authenticated workspace owner/admin/staff member, a valid idempotency key, validated guest/stay details, an explicit `availabilityConfirmed: true` staff attestation, and an enabled hotel deposit policy whose currency matches the quote. The server calculates the deposit from that policy and records the operation at `availability_checked` with an append-only event and audit record.
+- `GET /api/bookings` — lists only the selected tenant's booking operations, optionally filtered by a valid state.
+- `GET /api/bookings/:id` — returns one tenant-scoped operation and its event history.
+
+Concurrent duplicate create requests are serialized per tenant/idempotency key. Reusing a key with changed details returns a conflict. The create response explicitly states that no payment was taken and no hotel reservation was created. State changes remain blocked at the API boundary until an approved provider adapter, verified payment integration, webhook verification, and reconciliation workflow are implemented. The staff availability attestation is an operational assertion, not evidence from a PMS; the UI must label it accordingly.

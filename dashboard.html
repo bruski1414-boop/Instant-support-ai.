@@ -77,6 +77,7 @@
   </form>
   <div class="actions" style="margin:18px 0 10px"><button class="btn" id="refreshTasks" type="button">Refresh tasks</button><select id="taskStatusFilter" class="btn" aria-label="Filter tasks"><option value="">All statuses</option><option value="pending">Pending</option><option value="needs_attention">Needs attention</option><option value="assigned">Assigned</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></div>
   <div id="taskList" class="muted" aria-live="polite">Select a workspace to load tasks.</div>
+  <div class="actions" style="margin-top:12px"><button class="btn" id="taskPrevious" type="button" disabled>← Previous page</button><button class="btn" id="taskNext" type="button" disabled>Next page →</button><span id="taskPageStatus" class="muted">Page 1</span></div>
 </section>
 <div class="sectionrow" id="conversations"><h2>Conversations</h2><span>Stored workspace records</span></div><div class="card"><div class="actions"><button class="btn primary" id="newConversation">＋ New conversation</button></div><div id="conversationList" class="muted" style="margin-top:14px">Select a workspace to load conversations.</div><div id="conversationDetail" style="margin-top:18px"></div></div>
 <div class="contentgrid">
@@ -185,8 +186,9 @@ document.getElementById("saveDepositPolicy").addEventListener("click",async()=>{
   }catch(error){feedback.textContent=String(error.message||"Could not save deposit policy");}
   finally{button.disabled=!["owner","admin"].includes(activeWorkspaceRole);}
 });
-async function loadWorkspaceData(){bookingCursorStack=[null];bookingPageIndex=0;bookingDetailRequestSequence++;document.getElementById("bookingDetail").replaceChildren();await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadTasks(),loadBookings(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains(),loadDepositPolicy()]);}
+async function loadWorkspaceData(){bookingCursorStack=[null];bookingPageIndex=0;bookingDetailRequestSequence++;taskCursorStack=[null];taskPageIndex=0;taskListRequestSequence++;document.getElementById("bookingDetail").replaceChildren();await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadTasks(),loadBookings(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains(),loadDepositPolicy()]);}
 let bookingCursorStack=[null];let bookingPageIndex=0;let bookingNextCursor=null;let bookingListRequestSequence=0;let bookingDetailRequestSequence=0;
+let taskCursorStack=[null];let taskPageIndex=0;let taskNextCursor=null;let taskListRequestSequence=0;
 function bookingStateLabel(value){return String(value||"unknown").replaceAll("_"," ");}
 function appendBookingText(parent,tagName,textValue,className){const node=document.createElement(tagName);if(className)node.className=className;node.textContent=String(textValue??"");parent.append(node);return node;}
 async function loadBookings(){
@@ -248,37 +250,57 @@ async function loadBookingDetail(id){
   }catch(error){if(requestSequence!==bookingDetailRequestSequence||requestedWorkspaceId!==activeWorkspaceId)return;panel.textContent=String(error.message||"Could not load booking details.");}
 }
 async function loadTasks(){
+  const requestSequence=++taskListRequestSequence,requestedWorkspaceId=activeWorkspaceId;
   const list=document.getElementById("taskList");list.textContent="Loading staff tasks…";
-  const filter=document.getElementById("taskStatusFilter").value,query=filter?"?status="+encodeURIComponent(filter):"";
-  const response=await fetch("/api/tasks"+query,{headers:apiHeaders(),cache:"no-store"}),data=await response.json().catch(()=>({}));
-  if(!response.ok){list.textContent=data.error||"Could not load tasks.";return;}
-  list.replaceChildren();if(!data.tasks?.length){list.textContent="No tasks match this workspace and filter.";return;}
-  const labels={pending:"Pending",assigned:"Assigned",in_progress:"In progress",completed:"Completed",cancelled:"Cancelled",needs_attention:"Needs attention"};
-  for(const task of data.tasks){
-    const item=document.createElement("div");item.className="alert";item.style.alignItems="flex-start";
-    const detail=document.createElement("div");detail.style.flex="1";detail.style.minWidth="0";
-    const heading=document.createElement("h3");heading.textContent=task.title;
-    const assigneeLabel=task.assigned_to_user_id?(task.assigned_to_user_id===currentUserId?"Assigned to you":"Assigned"):"Unassigned";const meta=document.createElement("p");meta.textContent=task.category.replaceAll("_"," ")+" · "+(labels[task.status]||task.status)+" · "+assigneeLabel+" · Version "+task.version;
-    const description=document.createElement("p");description.textContent=task.description||"No additional details.";
-    const tag=document.createElement("span");tag.className="tag "+(["completed","cancelled"].includes(task.status)?"green":task.status==="needs_attention"?"warn":"");tag.textContent=labels[task.status]||task.status;
-    detail.append(heading,meta,description,tag);item.append(detail);
-    const actions=document.createElement("div");actions.style.display="flex";actions.style.gap="6px";actions.style.flexWrap="wrap";
-    if(task.conversation_id){
-      const open=document.createElement("button");open.type="button";open.className="btn";open.textContent="Open conversation";
-      open.addEventListener("click",()=>{openConversation(task.conversation_id);document.getElementById("conversations").scrollIntoView({behavior:"smooth"});});
-      actions.append(open);
-    }
-    if(!["completed","cancelled"].includes(task.status)){
-      const choices=task.status==="pending"?[["needs_attention","Needs attention"],["cancelled","Cancel"]]:task.status==="assigned"?[["in_progress","Start"],["cancelled","Cancel"]]:task.status==="in_progress"?[["completed","Complete"],["needs_attention","Needs attention"]]:[["cancelled","Cancel"]];
-      if(currentUserId&&task.assigned_to_user_id!==currentUserId){const assign=document.createElement("button");assign.type="button";assign.className="btn";assign.textContent="Assign to me";assign.addEventListener("click",async()=>{assign.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:"assigned",assignedToUserId:currentUserId})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Could not assign task.";assign.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task assigned to you.";await loadTasks();});actions.append(assign);}
-      for(const [next,label] of choices){
-        const button=document.createElement("button");button.type="button";button.className="btn";button.textContent=label;
-        button.addEventListener("click",async()=>{button.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:next})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Task update failed.";button.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task updated.";await loadTasks();});
-        actions.append(button);
+  const filter=document.getElementById("taskStatusFilter").value;
+  const params=new URLSearchParams({limit:"20"});
+  if(filter)params.set("status",filter);
+  const cursor=taskCursorStack[taskPageIndex];
+  if(cursor)params.set("cursor",cursor);
+  try{
+    const response=await fetch("/api/tasks?"+params.toString(),{headers:{"Content-Type":"application/json","X-Veyra-Workspace":requestedWorkspaceId,"X-CSRF-Token":readCookie("veyra_csrf")},cache:"no-store"});
+    const data=await response.json().catch(()=>({}));
+    if(requestSequence!==taskListRequestSequence||requestedWorkspaceId!==activeWorkspaceId)return;
+    if(!response.ok)throw new Error(data.error||"Could not load tasks.");
+    taskNextCursor=data.page?.nextCursor||null;
+    list.replaceChildren();
+    if(!data.tasks?.length){list.textContent="No tasks match this workspace and filter.";}
+    const labels={pending:"Pending",assigned:"Assigned",in_progress:"In progress",completed:"Completed",cancelled:"Cancelled",needs_attention:"Needs attention"};
+    for(const task of data.tasks||[]){
+      const item=document.createElement("div");item.className="alert";item.style.alignItems="flex-start";
+      const detail=document.createElement("div");detail.style.flex="1";detail.style.minWidth="0";
+      const heading=document.createElement("h3");heading.textContent=task.title;
+      const assigneeLabel=task.assigned_to_user_id?(task.assigned_to_user_id===currentUserId?"Assigned to you":"Assigned"):"Unassigned";const meta=document.createElement("p");meta.textContent=task.category.replaceAll("_"," ")+" · "+(labels[task.status]||task.status)+" · "+assigneeLabel+" · Version "+task.version;
+      const description=document.createElement("p");description.textContent=task.description||"No additional details.";
+      const tag=document.createElement("span");tag.className="tag "+(["completed","cancelled"].includes(task.status)?"green":task.status==="needs_attention"?"warn":"");tag.textContent=labels[task.status]||task.status;
+      detail.append(heading,meta,description,tag);item.append(detail);
+      const actions=document.createElement("div");actions.style.display="flex";actions.style.gap="6px";actions.style.flexWrap="wrap";
+      if(task.conversation_id){
+        const open=document.createElement("button");open.type="button";open.className="btn";open.textContent="Open conversation";
+        open.addEventListener("click",()=>{openConversation(task.conversation_id);document.getElementById("conversations").scrollIntoView({behavior:"smooth"});});
+        actions.append(open);
       }
+      if(!["completed","cancelled"].includes(task.status)){
+        const choices=task.status==="pending"?[["needs_attention","Needs attention"],["cancelled","Cancel"]]:task.status==="assigned"?[["in_progress","Start"],["cancelled","Cancel"]]:task.status==="in_progress"?[["completed","Complete"],["needs_attention","Needs attention"]]:[["cancelled","Cancel"]];
+        if(currentUserId&&task.assigned_to_user_id!==currentUserId){const assign=document.createElement("button");assign.type="button";assign.className="btn";assign.textContent="Assign to me";assign.addEventListener("click",async()=>{assign.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:"assigned",assignedToUserId:currentUserId})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Could not assign task.";assign.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task assigned to you.";taskCursorStack=[null];taskPageIndex=0;await loadTasks();});actions.append(assign);}
+        for(const [next,label] of choices){
+          const button=document.createElement("button");button.type="button";button.className="btn";button.textContent=label;
+          button.addEventListener("click",async()=>{button.disabled=true;const changed=await fetch("/api/tasks/"+encodeURIComponent(task.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({version:task.version,status:next})});const result=await changed.json().catch(()=>({}));if(!changed.ok){document.getElementById("taskFeedback").textContent=result.error||"Task update failed.";button.disabled=false;return;}document.getElementById("taskFeedback").textContent="Task updated.";taskCursorStack=[null];taskPageIndex=0;await loadTasks();});
+          actions.append(button);
+        }
+      }
+      if(actions.childElementCount)item.append(actions);
+      list.append(item);
     }
-    if(actions.childElementCount)item.append(actions);
-    list.append(item);
+    document.getElementById("taskPrevious").disabled=taskPageIndex===0;
+    document.getElementById("taskNext").disabled=!data.page?.hasMore||!taskNextCursor;
+    document.getElementById("taskPageStatus").textContent="Page "+(taskPageIndex+1)+(data.page?.hasMore?" · more available":" · last page");
+  }catch(error){
+    if(requestSequence!==taskListRequestSequence||requestedWorkspaceId!==activeWorkspaceId)return;
+    list.textContent=String(error.message||"Could not load tasks.");
+    document.getElementById("taskPrevious").disabled=taskPageIndex===0;
+    document.getElementById("taskNext").disabled=true;
+    document.getElementById("taskPageStatus").textContent="Page "+(taskPageIndex+1);
   }
 }
 document.getElementById("taskCreateForm").addEventListener("submit",async event=>{
@@ -291,8 +313,10 @@ document.getElementById("taskCreateForm").addEventListener("submit",async event=
   }catch(error){feedback.textContent=String(error.message||"Task creation failed.");}
   finally{button.disabled=false;}
 });
-document.getElementById("refreshTasks").addEventListener("click",loadTasks);
-document.getElementById("taskStatusFilter").addEventListener("change",loadTasks);
+document.getElementById("refreshTasks").addEventListener("click",()=>{taskCursorStack=[null];taskPageIndex=0;loadTasks();});
+document.getElementById("taskStatusFilter").addEventListener("change",()=>{taskCursorStack=[null];taskPageIndex=0;loadTasks();});
+document.getElementById("taskPrevious").addEventListener("click",()=>{if(taskPageIndex>0){taskPageIndex--;loadTasks();}});
+document.getElementById("taskNext").addEventListener("click",()=>{if(taskNextCursor){taskCursorStack[taskPageIndex+1]=taskNextCursor;taskPageIndex++;loadTasks();}});
 async function loadWidgetDomains(){
   const field=document.getElementById("widgetDomains"),status=document.getElementById("widgetDomainStatus"),button=document.getElementById("saveWidgetDomains");
   const response=await fetch("/api/widget/domains",{headers:apiHeaders(),cache:"no-store"});

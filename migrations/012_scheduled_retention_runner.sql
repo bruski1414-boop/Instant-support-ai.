@@ -15,6 +15,9 @@ END $$;
 
 GRANT USAGE ON SCHEMA public TO veyra_retention_owner;
 GRANT SELECT (id, conversation_retention_days) ON organizations TO veyra_retention_owner;
+-- The organizations member-read RLS policy consults memberships; expose only
+-- tenant/user identifiers to the definer role for that policy evaluation.
+GRANT SELECT (tenant_id, user_id) ON memberships TO veyra_retention_owner;
 GRANT DELETE ON conversations TO veyra_retention_owner;
 GRANT SELECT (tenant_id, started_at) ON conversations TO veyra_retention_owner;
 GRANT INSERT (tenant_id, action, resource_type, metadata) ON audit_events TO veyra_retention_owner;
@@ -23,6 +26,10 @@ GRANT INSERT (tenant_id, action, resource_type, metadata) ON audit_events TO vey
 -- allow only the definer role to read tenant IDs/policies, delete conversations,
 -- and write content-free audit summaries. The role cannot SELECT guest content.
 CREATE POLICY organizations_retention_owner_read ON organizations
+  FOR SELECT TO veyra_retention_owner
+  USING (current_user = 'veyra_retention_owner');
+
+CREATE POLICY memberships_retention_owner_read ON memberships
   FOR SELECT TO veyra_retention_owner
   USING (current_user = 'veyra_retention_owner');
 

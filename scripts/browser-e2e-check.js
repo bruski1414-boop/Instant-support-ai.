@@ -151,6 +151,9 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
   const documentId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const state = { documents: [], retentionDays: 90, origins: [] };
   const writes = [];
+  const bookingId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const secondBookingId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const bookingPageRequests = [];
 
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -181,6 +184,20 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
     } else if (url.pathname === "/api/knowledge/" + documentId + "/approve" && method === "POST") {
       state.documents[0].approved_at = "2026-11-11T00:00:00.000Z";
       body = { document: state.documents[0] };
+    } else if (url.pathname === "/api/bookings" && method === "GET") {
+      bookingPageRequests.push({ cursor: url.searchParams.get("cursor"), state: url.searchParams.get("state"), limit: url.searchParams.get("limit"), tenant: request.headers()["x-veyra-workspace"] });
+      const secondPage = url.searchParams.get("cursor") === "cursor-page-2";
+      const firstBooking = { id: bookingId, state: "availability_checked", guest_full_name: "Alex Guest", arrival_date: "2027-01-10", departure_date: "2027-01-13", room_type: "Ocean Villa", occupancy: 2, currency: "EUR", total_amount: "1200.00", deposit_amount: "600.00", version: 1 };
+      const secondBooking = { id: secondBookingId, state: "staff_review", guest_full_name: "Sam Guest", arrival_date: "2027-02-02", departure_date: "2027-02-05", room_type: "Garden Villa", occupancy: 3, currency: "EUR", total_amount: "900.00", deposit_amount: "450.00", version: 2 };
+      body = secondPage
+        ? { bookings: [secondBooking], page: { limit: 20, hasMore: false, nextCursor: null } }
+        : { bookings: [firstBooking], page: { limit: 20, hasMore: url.searchParams.get("state") === null, nextCursor: url.searchParams.get("state") === null ? "cursor-page-2" : null } };
+    } else if (url.pathname === "/api/bookings/" + bookingId && method === "GET") {
+      body = { booking: { id: bookingId, state: "availability_checked", guest_full_name: "Alex Guest", guest_phone: "+441234567890", arrival_date: "2027-01-10", departure_date: "2027-01-13", room_type: "Ocean Villa", occupancy: 2, currency: "EUR", total_amount: "1200.00", deposit_amount: "600.00", version: 1 }, events: [{ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", event_type: "booking_request_created", from_state: null, to_state: "availability_checked", actor_source: "staff", reason_code: "guest_request", created_at: "2026-12-09T10:00:00.000Z" }] };
+    } else if (url.pathname === "/api/tasks" && method === "GET") {
+      body = { tasks: [] };
+    } else if (url.pathname === "/api/deposit-policy" && method === "GET") {
+      body = { policy: null };
     } else if (url.pathname === "/api/conversations" && method === "GET") {
       body = { conversations: [] };
     } else if (url.pathname === "/api/handoffs" && method === "GET") {
@@ -209,6 +226,30 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
   await page.waitForFunction(() => document.getElementById("workspaceName")?.textContent === "Northstar Hotel Demo");
   assert.equal(await page.locator("#accountEmail").textContent(), "owner@northstar.example");
   await page.getByText("No knowledge documents yet.").waitFor();
+
+  // Booking operations must use the selected workspace, follow opaque cursors,
+  // and expose the tenant-scoped audit history without offering payment actions.
+  await page.getByText("Alex Guest", { exact: true }).waitFor();
+  assert.equal(await page.locator("#bookingPageStatus").textContent(), "Page 1 · more available");
+  assert.equal(await page.locator("#bookingNext").isDisabled(), false);
+  await page.getByRole("button", { name: "View audit history" }).click();
+  await page.getByText("Booking detail · availability checked").waitFor();
+  await page.getByText("booking request created").waitFor();
+  await page.getByText(/Payment and PMS actions are not performed/).waitFor();
+
+  await page.locator("#bookingNext").click();
+  await page.getByText("Sam Guest", { exact: true }).waitFor();
+  assert.equal(await page.locator("#bookingPageStatus").textContent(), "Page 2 · last page");
+  assert.equal(await page.locator("#bookingNext").isDisabled(), true);
+  await page.locator("#bookingPrevious").click();
+  await page.getByText("Alex Guest", { exact: true }).waitFor();
+
+  await page.locator("#bookingStateFilter").selectOption("availability_checked");
+  await page.getByText("Alex Guest", { exact: true }).waitFor();
+  assert.equal(bookingPageRequests.at(-1).state, "availability_checked");
+  assert.equal(bookingPageRequests.at(-1).cursor, null);
+  assert.equal(bookingPageRequests.at(-1).tenant, workspace);
+  assert.ok(bookingPageRequests.every(item => item.limit === "20" && item.tenant === workspace));
 
   await page.locator("#knowledgeTitle").fill("Check-in policy");
   await page.locator("#knowledgeContent").fill("Check-in begins at 3:00 PM.");

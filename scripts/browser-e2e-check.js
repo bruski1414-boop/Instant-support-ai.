@@ -157,6 +157,7 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
   const bookingPageRequests = [];
   const taskPageRequests = [];
   let delayNextWorkspaceABookings = false;
+  let delayNextWorkspaceATasks = false;
 
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -209,6 +210,10 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
     } else if (url.pathname === "/api/tasks" && method === "GET") {
       const requestedTenant = request.headers()["x-veyra-workspace"];
       taskPageRequests.push({ cursor: url.searchParams.get("cursor"), status: url.searchParams.get("status"), limit: url.searchParams.get("limit"), tenant: requestedTenant });
+      if (requestedTenant === workspace && delayNextWorkspaceATasks) {
+        delayNextWorkspaceATasks = false;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
       const firstTask = { id: "11111111-1111-4111-8111-111111111111", title: "First staff task", description: "Initial queue item", category: "housekeeping_request", status: "pending", priority: "normal", version: 1 };
       const secondTask = { id: "22222222-2222-4222-8222-222222222222", title: "Second staff task", description: "Next queue item", category: "buggy_transport_request", status: "assigned", priority: "normal", assigned_to_user_id: "99999999-9999-4999-8999-999999999999", version: 1 };
       const harborTask = { id: "33333333-3333-4333-8333-333333333333", title: "Harbor staff task", description: "Other workspace queue item", category: "maintenance_request", status: "pending", priority: "normal", version: 1 };
@@ -316,11 +321,15 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
 
   // A delayed response from the old hotel must not overwrite the new hotel's view.
   delayNextWorkspaceABookings = true;
+  delayNextWorkspaceATasks = true;
   await page.locator("#refreshBookings").click();
+  await page.locator("#refreshTasks").click();
   await page.waitForTimeout(40);
   await page.locator("#workspaceSelect").selectOption(secondWorkspace);
   await page.getByText("Harbor Guest", { exact: true }).waitFor();
+  await page.getByText("Harbor staff task", { exact: true }).waitFor();
   await page.waitForTimeout(300);
   assert.equal(await page.getByText("Alex Guest", { exact: true }).count(), 0, "stale previous-workspace booking data must not remain visible");
+  assert.equal(await page.getByText("First staff task", { exact: true }).count(), 0, "stale previous-workspace task data must not remain visible");
   assert.equal(await page.locator("#workspaceSelect").inputValue(), secondWorkspace);
 });

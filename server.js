@@ -85,7 +85,7 @@ function parseTaskCursor(token) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
         !Number.isInteger(parsed.priorityBucket) || ![0, 1].includes(parsed.priorityBucket) ||
         typeof parsed.updatedAt !== "string" ||
-        !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$/.test(parsed.updatedAt) ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(parsed.updatedAt) ||
         !Number.isFinite(Date.parse(parsed.updatedAt)) ||
         typeof parsed.id !== "string" ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.id) ||
@@ -602,7 +602,7 @@ function createApp(options = {}) {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner", "admin", "staff"].includes(role)) return { forbiddenRole: true };
         const result = await client.query(
-          "SELECT id, conversation_id, category, title, description, status, priority, assigned_to_user_id, created_by, version, created_at, updated_at, completed_at, CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END AS cursor_priority_bucket, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\\"T\\"HH24:MI:SS.US\\"Z\\"') AS cursor_updated_at FROM tasks WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR category = $3) AND ($4::integer IS NULL OR CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END > $4 OR (CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END = $4 AND (updated_at, id) < ($5::timestamptz, $6::uuid))) ORDER BY CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT $7",
+          "SELECT id, conversation_id, category, title, description, status, priority, assigned_to_user_id, created_by, version, created_at, updated_at, completed_at, CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END AS cursor_priority_bucket, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_updated_at FROM tasks WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR category = $3) AND ($4::integer IS NULL OR CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END > $4 OR (CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END = $4 AND (updated_at, id) < ($5::timestamptz, $6::uuid))) ORDER BY CASE WHEN status IN ('pending','needs_attention') THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT $7",
           [tenantId, status, category, parsedCursor.cursor?.priorityBucket ?? null, parsedCursor.cursor?.updatedAt ?? null, parsedCursor.cursor?.id ?? null, limit + 1],
         );
         const hasMore = result.rows.length > limit;

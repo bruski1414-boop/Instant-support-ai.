@@ -155,6 +155,7 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
   const bookingId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
   const secondBookingId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
   const bookingPageRequests = [];
+  const taskPageRequests = [];
   let delayNextWorkspaceABookings = false;
 
   await page.route("**/api/**", async route => {
@@ -206,7 +207,20 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
     } else if (url.pathname === "/api/bookings/" + bookingId && method === "GET") {
       body = { booking: { id: bookingId, state: "availability_checked", guest_full_name: "Alex Guest", guest_phone: "+441234567890", arrival_date: "2027-01-10", departure_date: "2027-01-13", room_type: "Ocean Villa", occupancy: 2, currency: "EUR", total_amount: "1200.00", deposit_amount: "600.00", version: 1 }, events: [{ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", event_type: "booking_request_created", from_state: null, to_state: "availability_checked", actor_source: "staff", reason_code: "guest_request", created_at: "2026-12-09T10:00:00.000Z" }] };
     } else if (url.pathname === "/api/tasks" && method === "GET") {
-      body = { tasks: [] };
+      const requestedTenant = request.headers()["x-veyra-workspace"];
+      taskPageRequests.push({ cursor: url.searchParams.get("cursor"), status: url.searchParams.get("status"), limit: url.searchParams.get("limit"), tenant: requestedTenant });
+      const firstTask = { id: "11111111-1111-4111-8111-111111111111", title: "First staff task", description: "Initial queue item", category: "housekeeping_request", status: "pending", priority: "normal", version: 1 };
+      const secondTask = { id: "22222222-2222-4222-8222-222222222222", title: "Second staff task", description: "Next queue item", category: "buggy_transport_request", status: "assigned", priority: "normal", assigned_to_user_id: "99999999-9999-4999-8999-999999999999", version: 1 };
+      const harborTask = { id: "33333333-3333-4333-8333-333333333333", title: "Harbor staff task", description: "Other workspace queue item", category: "maintenance_request", status: "pending", priority: "normal", version: 1 };
+      if (requestedTenant === secondWorkspace) {
+        body = { tasks: [harborTask], page: { limit: 20, hasMore: false, nextCursor: null } };
+      } else if (url.searchParams.get("status") === "pending") {
+        body = { tasks: [firstTask], page: { limit: 20, hasMore: false, nextCursor: null } };
+      } else if (url.searchParams.get("cursor") === "task-cursor-page-2") {
+        body = { tasks: [secondTask], page: { limit: 20, hasMore: false, nextCursor: null } };
+      } else {
+        body = { tasks: [firstTask], page: { limit: 20, hasMore: true, nextCursor: "task-cursor-page-2" } };
+      }
     } else if (url.pathname === "/api/deposit-policy" && method === "GET") {
       body = { policy: null };
     } else if (url.pathname === "/api/conversations" && method === "GET") {
@@ -237,6 +251,21 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
   await page.waitForFunction(() => document.getElementById("workspaceName")?.textContent === "Northstar Hotel Demo");
   assert.equal(await page.locator("#accountEmail").textContent(), "owner@northstar.example");
   await page.getByText("No knowledge documents yet.").waitFor();
+
+  // Staff tasks must use opaque cursors, reset on filters, and remain workspace scoped.
+  await page.getByText("First staff task", { exact: true }).waitFor();
+  assert.equal(await page.locator("#taskPageStatus").textContent(), "Page 1 · more available");
+  assert.equal(await page.locator("#taskNext").isDisabled(), false);
+  await page.locator("#taskNext").click();
+  await page.getByText("Second staff task", { exact: true }).waitFor();
+  assert.equal(await page.locator("#taskPageStatus").textContent(), "Page 2 · last page");
+  assert.equal(await page.locator("#taskNext").isDisabled(), true);
+  await page.locator("#taskPrevious").click();
+  await page.getByText("First staff task", { exact: true }).waitFor();
+  await page.locator("#taskStatusFilter").selectOption("pending");
+  assert.equal(taskPageRequests.at(-1).status, "pending");
+  assert.equal(taskPageRequests.at(-1).cursor, null);
+  assert.ok(taskPageRequests.every(item => item.limit === "20" && item.tenant === workspace));
 
   // Booking operations must use the selected workspace, follow opaque cursors,
   // and expose the tenant-scoped audit history without offering payment actions.

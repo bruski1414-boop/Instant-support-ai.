@@ -264,6 +264,24 @@ async function main() {
     assert.equal(bookingListResponse.status, 200);
     assert.ok((await bookingListResponse.json()).bookings.some((item) => item.id === bookingCreated.booking.id));
 
+    const firstBookingPageResponse = await fetch(base + "/api/bookings?limit=1", { headers: workspaceHeaders });
+    assert.equal(firstBookingPageResponse.status, 200);
+    const firstBookingPage = await firstBookingPageResponse.json();
+    assert.equal(firstBookingPage.bookings.length, 1);
+    assert.equal(firstBookingPage.page.limit, 1);
+    assert.equal(firstBookingPage.page.hasMore, true, "the booking queue should signal another page when records remain");
+    assert.equal(typeof firstBookingPage.page.nextCursor, "string");
+    const secondBookingPageResponse = await fetch(base + "/api/bookings?limit=1&cursor=" + encodeURIComponent(firstBookingPage.page.nextCursor), { headers: workspaceHeaders });
+    assert.equal(secondBookingPageResponse.status, 200);
+    const secondBookingPage = await secondBookingPageResponse.json();
+    assert.equal(secondBookingPage.bookings.length, 1);
+    assert.notEqual(firstBookingPage.bookings[0].id, secondBookingPage.bookings[0].id, "cursor pagination must not repeat a booking");
+    assert.equal(secondBookingPage.page.hasMore, false, "the final booking page should not advertise another page");
+    const invalidBookingLimit = await fetch(base + "/api/bookings?limit=101", { headers: workspaceHeaders });
+    assert.equal(invalidBookingLimit.status, 400, "booking page size must be bounded");
+    const invalidBookingCursor = await fetch(base + "/api/bookings?cursor=not-a-valid-cursor", { headers: workspaceHeaders });
+    assert.equal(invalidBookingCursor.status, 400, "malformed booking cursors must be rejected");
+
     const bookingDetailResponse = await fetch(base + "/api/bookings/" + bookingCreated.booking.id, { headers: workspaceHeaders });
     assert.equal(bookingDetailResponse.status, 200);
     const bookingDetail = await bookingDetailResponse.json();

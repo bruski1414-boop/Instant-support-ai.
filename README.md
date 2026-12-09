@@ -110,7 +110,7 @@ The tenant-scoped staff task queue is implemented using `migrations/006_operatio
 
 ## Booking integration
 
-The authenticated, tenant-scoped booking-operation intake/read API is implemented at `POST/GET /api/bookings` and `GET /api/bookings/:id`. It requires a staff assertion that availability was checked, applies the hotel's enabled deposit policy, records an append-only creation event, and protects duplicate requests with tenant-scoped idempotency. It does not call a PMS, hold inventory, take payment, or confirm a reservation. The provider-neutral requirements for the future PMS/CRS connector are documented in [`docs/booking-integration-spec.md`](docs/booking-integration-spec.md). A hotel/operator must identify its actual system and approve official sandbox/API access before a live connector is built.
+The authenticated, tenant-scoped booking-operation intake/read API is implemented at `POST/GET /api/bookings` and `GET /api/bookings/:id`. The booking list supports stable cursor pagination (`limit` 1–100, default 50) and optional state filtering. It requires a staff assertion that availability was checked, applies the hotel's enabled deposit policy, records an append-only creation event, and protects duplicate requests with tenant-scoped idempotency. It does not call a PMS, hold inventory, take payment, or confirm a reservation. The provider-neutral requirements for the future PMS/CRS connector are documented in [`docs/booking-integration-spec.md`](docs/booking-integration-spec.md). A hotel/operator must identify its actual system and approve official sandbox/API access before a live connector is built.
 
 ## Next engineering milestones
 

@@ -53,8 +53,6 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f migrations/005_widget_domains.sql
       - name: Apply Veyra Operations task queue schema
         run: psql -v ON_ERROR_STOP=1 -f migrations/006_operations_tasks.sql
-      - name: Verify task cursor pagination ordering and tenant isolation in PostgreSQL
-        run: psql -v ON_ERROR_STOP=1 -f scripts/test-task-pagination.sql
       - name: Apply Veyra booking operation ledger schema
         run: psql -v ON_ERROR_STOP=1 -f migrations/007_booking_operations.sql
       - name: Apply hotel-specific deposit policy schema
@@ -67,6 +65,10 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f migrations/011_booking_state_guards.sql
       - name: Apply restricted scheduled retention runner
         run: psql -v ON_ERROR_STOP=1 -f migrations/012_scheduled_retention_runner.sql
+      - name: Apply staff task cursor ordering index
+        run: psql -v ON_ERROR_STOP=1 -f migrations/013_task_queue_cursor_index.sql
+      - name: Verify task cursor pagination ordering, index, and tenant isolation in PostgreSQL
+        run: psql -v ON_ERROR_STOP=1 -f scripts/test-task-pagination.sql
       - name: Verify scheduled retention runner permissions and tenant-specific deletion
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-retention-runner.sql
       - name: Verify guarded booking fixtures and row-level tenant isolation as restricted runtime role

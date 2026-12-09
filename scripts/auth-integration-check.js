@@ -197,6 +197,76 @@ async function main() {
     const taskHistory = await taskDetail.json();
     assert.equal(taskHistory.events.length, 5, "task history should record creation, assignment and each status transition");
 
+    // Booking intake API: staff-confirmed availability, tenant deposit policy,
+    // idempotent creation, and read-only access to the operation history.
+    const bookingPolicyResponse = await fetch(base + "/api/deposit-policy", {
+      method: "PUT",
+      headers: workspaceHeaders,
+      body: JSON.stringify({ depositType: "percentage", percentage: 50, fixedAmount: null, currency: "THB", enabled: true, minDepositAmount: "0.01", maxDepositAmount: null }),
+    });
+    assert.equal(bookingPolicyResponse.status, 200, "workspace owner should configure the booking deposit policy");
+    const arrivalDate = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const departureDate = new Date(Date.now() + 32 * 86400000).toISOString().slice(0, 10);
+    const bookingPayload = {
+      provider: "test-pms",
+      availabilityConfirmed: true,
+      guestFullName: "CI Booking Guest",
+      guestPhone: "+66812345678",
+      arrivalDate,
+      departureDate,
+      roomType: "Deluxe",
+      occupancy: 2,
+      currency: "THB",
+      totalAmount: "10000.00",
+    };
+    const bookingHeaders = { ...workspaceHeaders, "idempotency-key": "ci-booking-api-key-0001" };
+    const bookingCreateResponse = await fetch(base + "/api/bookings", {
+      method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
+    });
+    assert.equal(bookingCreateResponse.status, 201, "staff should create an availability-checked booking operation");
+    const bookingCreated = await bookingCreateResponse.json();
+    assert.equal(bookingCreated.booking.state, "availability_checked");
+    assert.equal(bookingCreated.booking.deposit_amount, "5000.00", "50 percent deposit policy should be applied");
+    assert.equal(bookingCreated.quote.remainingAmount, "5000.00");
+    assert.equal(bookingCreated.replayed, false);
+    assert.match(bookingCreated.message, /No payment was taken and no hotel reservation was created/);
+
+    const bookingReplayResponse = await fetch(base + "/api/bookings", {
+      method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
+    });
+    assert.equal(bookingReplayResponse.status, 200, "same idempotency key and payload should replay the original booking");
+    const bookingReplay = await bookingReplayResponse.json();
+    assert.equal(bookingReplay.booking.id, bookingCreated.booking.id);
+    assert.equal(bookingReplay.replayed, true);
+
+    const bookingConflictResponse = await fetch(base + "/api/bookings", {
+      method: "POST", headers: bookingHeaders, body: JSON.stringify({ ...bookingPayload, roomType: "Suite" }),
+    });
+    assert.equal(bookingConflictResponse.status, 409, "reusing a booking idempotency key with changed details must conflict");
+
+    const unverifiedAvailability = await fetch(base + "/api/bookings", {
+      method: "POST",
+      headers: { ...workspaceHeaders, "idempotency-key": "ci-booking-unverified-0001" },
+      body: JSON.stringify({ ...bookingPayload, availabilityConfirmed: false }),
+    });
+    assert.equal(unverifiedAvailability.status, 400, "booking intake must require explicit staff availability confirmation");
+
+    const bookingListResponse = await fetch(base + "/api/bookings", { headers: workspaceHeaders });
+    assert.equal(bookingListResponse.status, 200);
+    assert.ok((await bookingListResponse.json()).bookings.some((item) => item.id === bookingCreated.booking.id));
+
+    const bookingDetailResponse = await fetch(base + "/api/bookings/" + bookingCreated.booking.id, { headers: workspaceHeaders });
+    assert.equal(bookingDetailResponse.status, 200);
+    const bookingDetail = await bookingDetailResponse.json();
+    assert.equal(bookingDetail.booking.guest_phone, "+66812345678");
+    assert.equal(bookingDetail.events.length, 1);
+    assert.equal(bookingDetail.events[0].event_type, "created");
+
+    const bookingOtherTenant = await fetch(base + "/api/bookings", {
+      headers: { cookie: cookies, "x-veyra-workspace": OTHER_TENANT_ID },
+    });
+    assert.equal(bookingOtherTenant.status, 403, "booking API must reject a workspace without membership");
+
     // Booking state-machine integration: payment must succeed before reservation confirmation.
     const bookingInsert = await admin.query(
       "INSERT INTO booking_operations (tenant_id, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, idempotency_key) VALUES ($1, 'test-pms', 'CI Guest', '+66812345678', CURRENT_DATE + 30, CURRENT_DATE + 32, 'Deluxe', 2, 'THB', 10000.00, 5000.00, $2) RETURNING id",

@@ -1,6 +1,7 @@
 -- Verify the staff task queue cursor ordering against real PostgreSQL rows.
 -- Run after migrations/001_multi_tenant_foundation.sql and
--- migrations/006_operations_tasks.sql. All fixtures are rolled back.
+-- migrations/006_operations_tasks.sql and migrations/013_task_queue_cursor_index.sql.
+-- All fixtures are rolled back.
 \set ON_ERROR_STOP on
 
 CREATE ROLE veyra_task_pagination_test NOLOGIN;
@@ -68,7 +69,19 @@ DECLARE
   page_count integer;
   page_number integer := 0;
   total_count integer;
+  cursor_index_ready boolean;
 BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_index i
+    WHERE i.indexrelid = to_regclass('public.tasks_queue_cursor_idx')
+      AND i.indisvalid
+      AND i.indisready
+  ) INTO cursor_index_ready;
+  IF NOT cursor_index_ready THEN
+    RAISE EXCEPTION 'tenant-scoped task cursor index is missing or not ready';
+  END IF;
+
   SELECT count(*) INTO total_count FROM tasks;
   IF total_count <> 160 THEN
     RAISE EXCEPTION 'tenant RLS expected 160 Hotel A tasks, got %', total_count;

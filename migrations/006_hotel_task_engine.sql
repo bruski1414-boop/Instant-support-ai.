@@ -30,11 +30,11 @@ CREATE TABLE hotel_tasks (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, conversation_id)
-    REFERENCES conversations(tenant_id, id) ON DELETE SET NULL,
+    REFERENCES conversations(tenant_id, id) ON DELETE SET NULL (conversation_id),
   FOREIGN KEY (tenant_id, assigned_to_user_id)
-    REFERENCES memberships(tenant_id, user_id) ON DELETE SET NULL,
+    REFERENCES memberships(tenant_id, user_id) ON DELETE SET NULL (assigned_to_user_id),
   FOREIGN KEY (tenant_id, created_by_user_id)
-    REFERENCES memberships(tenant_id, user_id) ON DELETE SET NULL,
+    REFERENCES memberships(tenant_id, user_id) ON DELETE SET NULL (created_by_user_id),
   CHECK ((status = 'completed') = (completed_at IS NOT NULL))
 );
 
@@ -70,7 +70,7 @@ CREATE TABLE hotel_task_events (
   FOREIGN KEY (tenant_id, task_id)
     REFERENCES hotel_tasks(tenant_id, id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id, actor_user_id)
-    REFERENCES memberships(tenant_id, user_id) ON DELETE SET NULL,
+    REFERENCES memberships(tenant_id, user_id) ON DELETE SET NULL (actor_user_id),
   CHECK ((event_type = 'status_changed') = (from_status IS NOT NULL AND to_status IS NOT NULL))
 );
 

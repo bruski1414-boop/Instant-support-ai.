@@ -1,12 +1,12 @@
 -- Restricted cross-tenant conversation retention maintenance.
--- The BYPASSRLS owner is NOLOGIN and has privileges only on the three
--- objects needed by this fixed, non-dynamic maintenance function.
+-- The function owner is NOLOGIN, has no BYPASSRLS attribute, and receives
+-- explicit RLS policies plus table privileges only for this fixed operation.
 BEGIN;
 
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'veyra_retention_owner') THEN
-    CREATE ROLE veyra_retention_owner NOLOGIN BYPASSRLS;
+    CREATE ROLE veyra_retention_owner NOLOGIN;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'veyra_retention_runner') THEN
     CREATE ROLE veyra_retention_runner NOLOGIN;
@@ -17,6 +17,21 @@ GRANT USAGE ON SCHEMA public TO veyra_retention_owner;
 GRANT SELECT (id, conversation_retention_days) ON organizations TO veyra_retention_owner;
 GRANT DELETE ON conversations TO veyra_retention_owner;
 GRANT INSERT (tenant_id, action, resource_type, metadata) ON audit_events TO veyra_retention_owner;
+
+-- FORCE ROW LEVEL SECURITY remains enabled. These narrowly scoped policies
+-- allow only the definer role to read tenant IDs/policies, delete conversations,
+-- and write content-free audit summaries. The role cannot SELECT guest content.
+CREATE POLICY organizations_retention_owner_read ON organizations
+  FOR SELECT TO veyra_retention_owner
+  USING (current_user = 'veyra_retention_owner');
+
+CREATE POLICY conversations_retention_owner_delete ON conversations
+  FOR DELETE TO veyra_retention_owner
+  USING (current_user = 'veyra_retention_owner');
+
+CREATE POLICY audit_events_retention_owner_insert ON audit_events
+  FOR INSERT TO veyra_retention_owner
+  WITH CHECK (current_user = 'veyra_retention_owner');
 
 CREATE OR REPLACE FUNCTION public.run_conversation_retention_cleanup()
 RETURNS TABLE (processed_tenants integer, deleted_conversations bigint)

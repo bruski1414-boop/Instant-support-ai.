@@ -110,7 +110,7 @@ The tenant-scoped staff task queue is implemented using `migrations/006_operatio
 
 ## Booking integration
 
-The provider-neutral requirements for a future hotel PMS/CRS connector are documented in [`docs/booking-integration-spec.md`](docs/booking-integration-spec.md). This is a design specification only: no booking, availability, reservation-change, cancellation, or payment connector is implemented. A hotel/operator must first identify its actual PMS/CRS/booking engine and approve its official sandbox/API access. Never claim a reservation is confirmed without an authoritative provider confirmation.
+The authenticated, tenant-scoped booking-operation intake/read API is implemented at `POST/GET /api/bookings` and `GET /api/bookings/:id`. It requires a staff assertion that availability was checked, applies the hotel's enabled deposit policy, records an append-only creation event, and protects duplicate requests with tenant-scoped idempotency. It does not call a PMS, hold inventory, take payment, or confirm a reservation. The provider-neutral requirements for the future PMS/CRS connector are documented in [`docs/booking-integration-spec.md`](docs/booking-integration-spec.md). A hotel/operator must identify its actual system and approve official sandbox/API access before a live connector is built.
 
 ## Next engineering milestones
 
@@ -132,4 +132,4 @@ The provider-neutral requirements for a future hotel PMS/CRS connector are docum
 
 ## Hotel pilot readiness
 
-The current build is **not approved for hotel guest traffic**. It has no live hosted database or staging deployment, the live-model evaluation has not been run, and there has been no independent security/privacy review. It also has no PMS/booking/payment integrations, no outbound staff-to-guest reply channel, no scheduled retention purge, and no customer data-export workflow. Use the supervised checklist in [`docs/hotel-pilot-runbook.md`](docs/hotel-pilot-runbook.md); do not treat a green CI run as permission to launch.
+The current build is **not approved for hotel guest traffic**. It has no live hosted database or staging deployment, the live-model evaluation has not been run, and there has been no independent security/privacy review. It still has no live PMS/CRS or payment integrations, no real inventory holds or reservation confirmations, no outbound staff-to-guest reply channel, no scheduled retention purge, and no customer data-export workflow. Use the supervised checklist in [`docs/hotel-pilot-runbook.md`](docs/hotel-pilot-runbook.md); do not treat a green CI run as permission to launch.

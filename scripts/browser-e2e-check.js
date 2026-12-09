@@ -268,6 +268,7 @@ test("authenticated dashboard loads and saves knowledge, privacy, and website se
   await page.locator("#taskPrevious").click();
   await page.getByText("First staff task", { exact: true }).waitFor();
   await page.locator("#taskStatusFilter").selectOption("pending");
+  await page.waitForFunction(() => document.getElementById("taskPageStatus")?.textContent === "Page 1 · last page");
   assert.equal(taskPageRequests.at(-1).status, "pending");
   assert.equal(taskPageRequests.at(-1).cursor, null);
   assert.ok(taskPageRequests.every(item => item.limit === "20" && item.tenant === workspace));

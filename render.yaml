@@ -27,3 +27,16 @@ services:
           There is no verified information about Wi-Fi credentials, pet policies, parking policies, or room inventory.
           For missing information, say it cannot be verified and recommend contacting staff.
           Complaints, cancellations, booking changes, allergies, medical or safety concerns, and urgent matters require staff review.
+
+  - type: cron
+    name: veyra-conversation-retention
+    runtime: node
+    plan: starter
+    schedule: "17 18 * * *"
+    buildCommand: npm install
+    startCommand: npm run retention:cleanup
+    envVars:
+      - key: RETENTION_DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"

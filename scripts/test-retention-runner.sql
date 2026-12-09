@@ -26,6 +26,12 @@ BEGIN
     NULL;
   END;
   BEGIN
+    PERFORM tenant_id FROM public.memberships LIMIT 1;
+    RAISE EXCEPTION 'retention runner unexpectedly read membership metadata directly';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
     PERFORM count(*) FROM public.booking_operations;
     RAISE EXCEPTION 'retention runner unexpectedly read booking operations';
   EXCEPTION WHEN insufficient_privilege THEN

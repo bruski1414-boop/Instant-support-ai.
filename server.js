@@ -446,6 +446,7 @@ function createApp(options = {}) {
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);
         const existing = await client.query(
           "SELECT id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at FROM booking_operations WHERE tenant_id = $1 AND idempotency_key = $2",
           [tenantId, idempotencyKey],

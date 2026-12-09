@@ -20,6 +20,12 @@ BEGIN
     RAISE EXCEPTION 'retention function owner must not be superuser or BYPASSRLS';
   END IF;
   BEGIN
+    PERFORM tenant_id FROM public.conversations LIMIT 1;
+    RAISE EXCEPTION 'retention runner unexpectedly read conversation metadata directly';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
     PERFORM body FROM public.messages LIMIT 1;
     RAISE EXCEPTION 'retention runner unexpectedly read conversations directly';
   EXCEPTION WHEN insufficient_privilege THEN
@@ -39,6 +45,20 @@ BEGIN
   END;
 END $$;
 SELECT * FROM public.run_conversation_retention_cleanup();
+RESET ROLE;
+
+-- The SECURITY DEFINER owner may read only the two conversation metadata
+-- columns needed by retention; it must never read guest message contents.
+SET LOCAL ROLE veyra_retention_owner;
+DO $
+BEGIN
+  BEGIN
+    PERFORM body FROM public.messages LIMIT 1;
+    RAISE EXCEPTION 'retention function owner unexpectedly read guest message bodies';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $;
 RESET ROLE;
 
 DO $$

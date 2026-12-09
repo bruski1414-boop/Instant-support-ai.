@@ -104,7 +104,11 @@ The shared demo fixture is in `fixtures/northstar-hotel.js`. It defines fictiona
 
 The CI workflow installs a pinned Playwright version and Chromium to exercise the guest chat and hosted launcher in a real browser. These tests use a local static server and mocked chat responses; they do not verify the live hotel database, live AI provider, real Slack delivery, production hosting, or a hotel's actual website.
 
-## Operations task engine\n\nThe tenant-scoped task persistence schema and implementation contract are documented in [`docs/operations-task-engine-spec.md`](docs/operations-task-engine-spec.md). Migration 006 adds task records, per-tenant idempotency keys, tenant-scoped staff/conversation references, row-level security, and append-only task events. This is a database foundation only: task API routes, permission enforcement, staff inbox integration, and PostgreSQL integration tests are still required. It does not dispatch real-world hotel work.\n\n## Booking integration
+## Operations task engine
+
+The tenant-scoped task persistence schema and implementation contract are documented in [`docs/operations-task-engine-spec.md`](docs/operations-task-engine-spec.md). Migration 006 adds task records, per-tenant idempotency keys, tenant-scoped staff/conversation references, row-level security, and append-only task events. This is a database foundation only: task API routes, permission enforcement, staff inbox integration, and PostgreSQL integration tests are still required. It does not dispatch real-world hotel work.
+
+## Booking integration
 
 The provider-neutral requirements for a future hotel PMS/CRS connector are documented in [`docs/booking-integration-spec.md`](docs/booking-integration-spec.md). This is a design specification only: no booking, availability, reservation-change, cancellation, or payment connector is implemented. A hotel/operator must first identify its actual PMS/CRS/booking engine and approve its official sandbox/API access. Never claim a reservation is confirmed without an authoritative provider confirmation.
 

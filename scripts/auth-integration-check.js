@@ -197,6 +197,43 @@ async function main() {
     const taskHistory = await taskDetail.json();
     assert.equal(taskHistory.events.length, 5, "task history should record creation, assignment and each status transition");
 
+    // Booking state-machine integration: payment must succeed before reservation confirmation.
+    const bookingInsert = await admin.query(
+      "INSERT INTO booking_operations (tenant_id, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, idempotency_key) VALUES ($1, 'test-pms', 'CI Guest', '+66812345678', CURRENT_DATE + 30, CURRENT_DATE + 32, 'Deluxe', 2, 'THB', 10000.00, 5000.00, $2) RETURNING id",
+      [TENANT_ID, "booking-ci-valid-0001"],
+    );
+    const bookingId = bookingInsert.rows[0].id;
+    await assert.rejects(
+      admin.query("UPDATE booking_operations SET state = 'confirmed' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]),
+      /invalid booking operation state transition/,
+      "booking must not jump directly to confirmed",
+    );
+    await admin.query("UPDATE booking_operations SET state = 'hold_pending' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]);
+    await admin.query("UPDATE booking_operations SET state = 'held' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]);
+    await admin.query("UPDATE booking_operations SET state = 'payment_pending' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]);
+    await assert.rejects(
+      admin.query("UPDATE booking_operations SET state = 'payment_verified' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]),
+      /successful payment session is required/,
+      "booking must not be marked paid without a successful provider payment session",
+    );
+    const paymentSession = await admin.query(
+      "INSERT INTO booking_payment_sessions (tenant_id, booking_operation_id, provider_system, provider_session_ref, idempotency_key, amount_minor, currency, expires_at) VALUES ($1, $2, 'test-payments', 'ci-session-0001', 'booking-ci-payment-0001', 500000, 'THB', now() + interval '15 minutes') RETURNING id",
+      [TENANT_ID, bookingId],
+    );
+    await admin.query("UPDATE booking_payment_sessions SET status = 'pending' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, paymentSession.rows[0].id]);
+    await admin.query("UPDATE booking_payment_sessions SET status = 'succeeded', provider_payment_ref = 'ci-payment-0001', paid_at = now() WHERE tenant_id = $1 AND id = $2", [TENANT_ID, paymentSession.rows[0].id]);
+    await admin.query("UPDATE booking_operations SET state = 'payment_verified' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]);
+    await admin.query("UPDATE booking_operations SET state = 'reservation_confirm_pending' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]);
+    await assert.rejects(
+      admin.query("UPDATE booking_operations SET state = 'confirmed' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]),
+      /provider reservation reference/,
+      "payment alone must not mark a reservation confirmed",
+    );
+    await admin.query("UPDATE booking_operations SET state = 'confirmed', provider_reservation_ref = 'ci-reservation-0001' WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]);
+    const confirmedBooking = await admin.query("SELECT state, provider_reservation_ref FROM booking_operations WHERE tenant_id = $1 AND id = $2", [TENANT_ID, bookingId]);
+    assert.equal(confirmedBooking.rows[0].state, "confirmed");
+    assert.equal(confirmedBooking.rows[0].provider_reservation_ref, "ci-reservation-0001");
+
     const noteFollowup = await fetch(base + "/api/public/" + TENANT_ID + "/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: conversation.id, message: "What time is breakfast?" }) });
     assert.equal(noteFollowup.status, 200, "guest should be able to continue after an internal staff note");
     const latestAiPrompt = aiCalls.at(-1);

@@ -56,6 +56,8 @@ FROM generate_series(1, 31) AS i;
 
 SET LOCAL ROLE veyra_task_pagination_test;
 SELECT set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
+-- Make the planner consider the cursor index even with this deliberately small fixture.
+SET LOCAL enable_seqscan = off;
 
 DO $$
 DECLARE
@@ -70,6 +72,7 @@ DECLARE
   page_number integer := 0;
   total_count integer;
   cursor_index_ready boolean;
+  cursor_plan json;
 BEGIN
   SELECT EXISTS (
     SELECT 1
@@ -80,6 +83,21 @@ BEGIN
   ) INTO cursor_index_ready;
   IF NOT cursor_index_ready THEN
     RAISE EXCEPTION 'tenant-scoped task cursor index is missing or not ready';
+  END IF;
+
+  EXECUTE $explain$
+    EXPLAIN (FORMAT JSON)
+    SELECT id
+    FROM public.tasks
+    WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid
+    ORDER BY
+      CASE WHEN status IN ('pending', 'needs_attention') THEN 0 ELSE 1 END,
+      updated_at DESC,
+      id DESC
+    LIMIT 13
+  $explain$ INTO cursor_plan;
+  IF cursor_plan::text NOT LIKE '%tasks_queue_cursor_idx%' THEN
+    RAISE EXCEPTION 'task queue cursor query plan does not use tasks_queue_cursor_idx: %', cursor_plan;
   END IF;
 
   SELECT count(*) INTO total_count FROM tasks;

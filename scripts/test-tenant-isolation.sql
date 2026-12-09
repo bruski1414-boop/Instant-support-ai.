@@ -37,10 +37,12 @@ INSERT INTO booking_operations (
 ) VALUES (
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   '44444444-4444-4444-8444-444444444444',
-  'held','synthetic-pms','Synthetic Guest','+66812345678',
+  'availability_checked','synthetic-pms','Synthetic Guest','+66812345678',
   DATE '2027-01-10',DATE '2027-01-12','Deluxe Room',2,'THB',10000.00,2000.00,
   'ci-booking-operation-key-01'
 );
+UPDATE booking_operations SET state = 'hold_pending' WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id = '44444444-4444-4444-8444-444444444444';
+UPDATE booking_operations SET state = 'held' WHERE tenant_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id = '44444444-4444-4444-8444-444444444444';
 INSERT INTO booking_events (
   tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
   provider_system,provider_event_ref
@@ -58,10 +60,12 @@ INSERT INTO booking_operations (
 ) VALUES (
   'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
   '55555555-5555-4555-8555-555555555555',
-  'held','synthetic-pms','Synthetic Guest B','+66812345679',
+  'availability_checked','synthetic-pms','Synthetic Guest B','+66812345679',
   DATE '2027-01-10',DATE '2027-01-12','Deluxe Room',2,'THB',10000.00,2000.00,
   'ci-booking-operation-key-02'
 );
+UPDATE booking_operations SET state = 'hold_pending' WHERE tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' AND id = '55555555-5555-4555-8555-555555555555';
+UPDATE booking_operations SET state = 'held' WHERE tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' AND id = '55555555-5555-4555-8bbb-555555555555';
 INSERT INTO booking_events (
   tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,
   provider_system,provider_event_ref

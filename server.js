@@ -388,14 +388,44 @@ function createApp(options = {}) {
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const allowedStates = new Set(["availability_checked","hold_pending","held","payment_pending","payment_verified","reservation_confirm_pending","confirmed","unavailable","hold_expired","payment_failed","payment_expired","confirmation_unknown","reconciliation_required","staff_review","cancelled"]);
     if (state && !allowedStates.has(state)) return res.status(400).json({ error: "Invalid booking state filter." });
+    const limitRaw = req.query.limit === undefined ? "50" : String(req.query.limit);
+    const limit = Number(limitRaw);
+    if (!/^(?:[1-9]|[1-9][0-9]|100)$/.test(limitRaw) || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      return res.status(400).json({ error: "Booking page limit must be an integer from 1 to 100." });
+    }
+    let cursor = null;
+    if (req.query.cursor !== undefined) {
+      const token = String(req.query.cursor);
+      if (token.length < 1 || token.length > 512 || !/^[A-Za-z0-9_-]+$/.test(token)) {
+        return res.status(400).json({ error: "Invalid booking page cursor." });
+      }
+      try {
+        const decoded = Buffer.from(token, "base64url").toString("utf8");
+        const parsed = JSON.parse(decoded);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+            typeof parsed.createdAt !== "string" || !Number.isFinite(Date.parse(parsed.createdAt)) ||
+            !validUuid(parsed.id) || Buffer.from(decoded).toString("base64url") !== token) {
+          return res.status(400).json({ error: "Invalid booking page cursor." });
+        }
+        cursor = { createdAt: parsed.createdAt, id: parsed.id };
+      } catch {
+        return res.status(400).json({ error: "Invalid booking page cursor." });
+      }
+    }
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
         const result = await client.query(
-          "SELECT id, state, provider, guest_full_name, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at FROM booking_operations WHERE tenant_id = $1 AND ($2 = '' OR state = $2) ORDER BY created_at DESC LIMIT 100",
-          [tenantId, state],
+          "SELECT id, state, provider, guest_full_name, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at FROM booking_operations WHERE tenant_id = $1 AND ($2 = '' OR state = $2) AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid)) ORDER BY created_at DESC, id DESC LIMIT $5",
+          [tenantId, state, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
         );
-        return { bookings: result.rows };
+        const hasMore = result.rows.length > limit;
+        const bookings = result.rows.slice(0, limit);
+        const last = bookings[bookings.length - 1];
+        const nextCursor = hasMore && last
+          ? Buffer.from(JSON.stringify({ createdAt: last.created_at instanceof Date ? last.created_at.toISOString() : new Date(last.created_at).toISOString(), id: last.id })).toString("base64url")
+          : null;
+        return { bookings, page: { limit, hasMore, nextCursor } };
       });
       if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
       if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view bookings." });

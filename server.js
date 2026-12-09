@@ -403,7 +403,7 @@ function createApp(options = {}) {
         const decoded = Buffer.from(token, "base64url").toString("utf8");
         const parsed = JSON.parse(decoded);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
-            typeof parsed.createdAt !== "string" || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$/.test(parsed.createdAt) ||
+            typeof parsed.createdAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(parsed.createdAt) ||
             !Number.isFinite(Date.parse(parsed.createdAt)) || !validUuid(parsed.id) ||
             Buffer.from(decoded).toString("base64url") !== token) {
           return res.status(400).json({ error: "Invalid booking page cursor." });
@@ -417,7 +417,7 @@ function createApp(options = {}) {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
         const result = await client.query(
-          "SELECT id, state, provider, guest_full_name, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\\"T\\"HH24:MI:SS.US\\"Z\\"') AS cursor_created_at FROM booking_operations WHERE tenant_id = $1 AND ($2 = '' OR state = $2) AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid)) ORDER BY created_at DESC, id DESC LIMIT $5",
+          "SELECT id, state, provider, guest_full_name, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_created_at FROM booking_operations WHERE tenant_id = $1 AND ($2 = '' OR state = $2) AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid)) ORDER BY created_at DESC, id DESC LIMIT $5",
           [tenantId, state, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
         );
         const hasMore = result.rows.length > limit;

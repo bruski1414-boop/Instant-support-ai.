@@ -1,6 +1,6 @@
 # Veyra Operations — task workflow specification
 
-**Status: design specification. No task-execution API or task tables are implemented by this document.**
+**Status: internal task queue implemented; verification is automated in CI.** The repository contains migration `006_operations_tasks.sql`, authenticated tenant-scoped `/api/tasks` endpoints, a staff dashboard queue, and a PostgreSQL-backed lifecycle check in `scripts/auth-integration-check.js`. This is an internal staff workflow only; it does not dispatch physical hotel services.
 
 ## Product goal
 
@@ -93,14 +93,14 @@ All permissions must be checked server-side for every request. Hiding a dashboar
 10. Guest chat cannot claim a task was assigned, accepted, or completed without a persisted task record and authorised workflow event.
 
 ## Delivery checklist
-- [ ] Review this design against current auth, tenant transaction, RLS, audit, and dashboard patterns.
-- [ ] Add migration and restricted-runtime grants/policies.
-- [ ] Extend readiness checks to require the new tables and RLS policies.
-- [ ] Implement task service functions and authenticated endpoints.
-- [ ] Add dashboard task queue, filters, assignment, and status history.
-- [ ] Add unit, PostgreSQL integration, browser, and cross-tenant regression tests.
-- [ ] Update README and pilot runbook with exact migration and operator steps.
-- [ ] Run full CI and inspect actual results.
+- [x] Review this design against current auth, tenant transaction, RLS, audit, and dashboard patterns.
+- [x] Add migration and restricted-runtime grants/policies.
+- [x] Extend readiness checks to require the new tables and RLS policies.
+- [x] Implement task service functions and authenticated endpoints.
+- [x] Add dashboard task queue, filters, assignment, and status history.
+- [x] Add PostgreSQL lifecycle, RLS, append-only history, and cross-tenant regression tests. Browser-specific task interactions remain a follow-up.
+- [x] Update README with the actual migration sequence and current feature boundary. Pilot runbook alignment remains a follow-up.
+- [ ] Run full CI and inspect actual results (pending the current commit's workflow run).
 - [ ] Keep all external actions disabled until a hotel approves a specific integration and sandbox.
 
 ## Explicit non-goals for the first release

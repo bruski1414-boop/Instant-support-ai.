@@ -185,11 +185,12 @@ document.getElementById("saveDepositPolicy").addEventListener("click",async()=>{
   }catch(error){feedback.textContent=String(error.message||"Could not save deposit policy");}
   finally{button.disabled=!["owner","admin"].includes(activeWorkspaceRole);}
 });
-async function loadWorkspaceData(){bookingCursorStack=[null];bookingPageIndex=0;await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadTasks(),loadBookings(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains(),loadDepositPolicy()]);}
-let bookingCursorStack=[null];let bookingPageIndex=0;let bookingNextCursor=null;
+async function loadWorkspaceData(){bookingCursorStack=[null];bookingPageIndex=0;bookingDetailRequestSequence++;document.getElementById("bookingDetail").replaceChildren();await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadTasks(),loadBookings(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains(),loadDepositPolicy()]);}
+let bookingCursorStack=[null];let bookingPageIndex=0;let bookingNextCursor=null;let bookingListRequestSequence=0;let bookingDetailRequestSequence=0;
 function bookingStateLabel(value){return String(value||"unknown").replaceAll("_"," ");}
 function appendBookingText(parent,tagName,textValue,className){const node=document.createElement(tagName);if(className)node.className=className;node.textContent=String(textValue??"");parent.append(node);return node;}
 async function loadBookings(){
+  const requestSequence=++bookingListRequestSequence,requestedWorkspaceId=activeWorkspaceId;
   const list=document.getElementById("bookingList"),feedback=document.getElementById("bookingFeedback");
   list.textContent="Loading booking operations…";feedback.textContent="";
   const state=document.getElementById("bookingStateFilter").value;
@@ -198,8 +199,9 @@ async function loadBookings(){
   const cursor=bookingCursorStack[bookingPageIndex];
   if(cursor)params.set("cursor",cursor);
   try{
-    const response=await fetch("/api/bookings?"+params.toString(),{headers:apiHeaders(),cache:"no-store"});
+    const response=await fetch("/api/bookings?"+params.toString(),{headers:{"Content-Type":"application/json","X-Veyra-Workspace":requestedWorkspaceId,"X-CSRF-Token":readCookie("veyra_csrf")},cache:"no-store"});
     const data=await response.json().catch(()=>({}));
+    if(requestSequence!==bookingListRequestSequence||requestedWorkspaceId!==activeWorkspaceId)return;
     if(!response.ok)throw new Error(data.error||"Could not load bookings.");
     list.replaceChildren();bookingNextCursor=data.page?.nextCursor||null;
     if(!data.bookings?.length){appendBookingText(list,"p","No booking operations match this workspace and filter.","muted");}
@@ -218,13 +220,15 @@ async function loadBookings(){
     document.getElementById("bookingPrevious").disabled=bookingPageIndex===0;
     document.getElementById("bookingNext").disabled=!data.page?.hasMore||!bookingNextCursor;
     document.getElementById("bookingPageStatus").textContent="Page "+(bookingPageIndex+1)+(data.page?.hasMore?" · more available":" · last page");
-  }catch(error){list.textContent=String(error.message||"Could not load bookings.");document.getElementById("bookingPrevious").disabled=bookingPageIndex===0;document.getElementById("bookingNext").disabled=true;feedback.textContent="Refresh to retry.";}
+  }catch(error){if(requestSequence!==bookingListRequestSequence||requestedWorkspaceId!==activeWorkspaceId)return;list.textContent=String(error.message||"Could not load bookings.");document.getElementById("bookingPrevious").disabled=bookingPageIndex===0;document.getElementById("bookingNext").disabled=true;feedback.textContent="Refresh to retry.";}
 }
 async function loadBookingDetail(id){
+  const requestSequence=++bookingDetailRequestSequence,requestedWorkspaceId=activeWorkspaceId;
   const panel=document.getElementById("bookingDetail");panel.textContent="Loading booking audit history…";
   try{
-    const response=await fetch("/api/bookings/"+encodeURIComponent(id),{headers:apiHeaders(),cache:"no-store"});
+    const response=await fetch("/api/bookings/"+encodeURIComponent(id),{headers:{"Content-Type":"application/json","X-Veyra-Workspace":requestedWorkspaceId,"X-CSRF-Token":readCookie("veyra_csrf")},cache:"no-store"});
     const data=await response.json().catch(()=>({}));
+    if(requestSequence!==bookingDetailRequestSequence||requestedWorkspaceId!==activeWorkspaceId)return;
     if(!response.ok)throw new Error(data.error||"Could not load booking details.");
     panel.replaceChildren();
     appendBookingText(panel,"h3","Booking detail · "+bookingStateLabel(data.booking.state));
@@ -241,7 +245,7 @@ async function loadBookingDetail(id){
       panel.append(line);
     }
     appendBookingText(panel,"p","Operational boundary: the current prototype records booking requests only. Payment and PMS actions are not performed from this screen.","muted");
-  }catch(error){panel.textContent=String(error.message||"Could not load booking details.");}
+  }catch(error){if(requestSequence!==bookingDetailRequestSequence||requestedWorkspaceId!==activeWorkspaceId)return;panel.textContent=String(error.message||"Could not load booking details.");}
 }
 async function loadTasks(){
   const list=document.getElementById("taskList");list.textContent="Loading staff tasks…";

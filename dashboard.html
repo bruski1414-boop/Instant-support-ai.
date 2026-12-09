@@ -17,7 +17,7 @@
 <aside class="side">
 <a class="brand" href="index.html"><span class="logo">V</span> VEYRA AI</a>
 <div class="workspace"><small>AUTHENTICATED WORKSPACE</small><strong id="workspaceName">Loading…</strong><small id="workspaceRole">Verifying membership</small></div>
-<div class="navlabel">WORKSPACE</div><nav class="nav"><a class="active" href="#overview">◫ Overview</a><a href="#conversations">☷ Conversations</a><a href="#tasks">▣ Staff tasks</a><a href="#knowledge">✧ Knowledge base</a><a href="#handoffs">↗ Human handoffs</a><a href="#settings">⚙ Settings</a></nav>
+<div class="navlabel">WORKSPACE</div><nav class="nav"><a class="active" href="#overview">◫ Overview</a><a href="#bookings">▤ Bookings</a><a href="#conversations">☷ Conversations</a><a href="#tasks">▣ Staff tasks</a><a href="#knowledge">✧ Knowledge base</a><a href="#handoffs">↗ Human handoffs</a><a href="#settings">⚙ Settings</a></nav>
 <div class="navlabel">ACCOUNT</div><nav class="nav"><a href="index.html">↖ Back to website</a></nav>
 <div class="bottom">Veyra AI · Prototype environment<br><br>Not approved for real hotel guest data.</div>
 </aside>
@@ -42,6 +42,25 @@
 <div class="card"><div class="metriclabel">Live AI</div><div class="metric" id="aiState">Checking…</div><div class="muted" id="aiDetail">Checking provider and approved knowledge</div></div>
 <div class="card"><div class="metriclabel">Approved knowledge</div><div class="metric" id="knowledgeState">Checking…</div><div class="muted" id="knowledgeDetail">Checking server configuration</div></div>
 <div class="card"><div class="metriclabel">Staff alerts</div><div class="metric" id="handoffState">Checking…</div><div class="muted" id="handoffDetail">Checking webhook configuration</div></div>
+</section>
+<div class="sectionrow" id="bookings"><h2>Booking operations</h2><span>Workspace-scoped · staff read-only</span></div>
+<section class="card" aria-labelledby="bookingQueueTitle">
+  <p class="muted" id="bookingQueueTitle">Review booking requests and their audit history. This screen does not take deposits, contact a payment provider, hold inventory, or create/confirm a hotel reservation.</p>
+  <div class="actions" style="margin:14px 0 10px;align-items:center">
+    <label for="bookingStateFilter" class="muted">State</label>
+    <select id="bookingStateFilter" class="btn" aria-label="Filter bookings by state">
+      <option value="">All states</option><option value="availability_checked">Availability checked</option><option value="hold_pending">Hold pending</option><option value="held">Held</option><option value="payment_pending">Payment pending</option><option value="payment_verified">Payment verified</option><option value="reservation_confirm_pending">Reservation confirmation pending</option><option value="confirmed">Confirmed</option><option value="unavailable">Unavailable</option><option value="hold_expired">Hold expired</option><option value="payment_failed">Payment failed</option><option value="payment_expired">Payment expired</option><option value="confirmation_unknown">Confirmation unknown</option><option value="reconciliation_required">Reconciliation required</option><option value="staff_review">Staff review</option><option value="cancelled">Cancelled</option>
+    </select>
+    <button class="btn" id="refreshBookings" type="button">Refresh bookings</button>
+    <span id="bookingFeedback" class="muted" role="status" aria-live="polite"></span>
+  </div>
+  <div id="bookingList" class="muted" aria-live="polite">Select a workspace to load booking operations.</div>
+  <div class="actions" style="margin-top:12px">
+    <button class="btn" id="bookingPrevious" type="button" disabled>← Previous page</button>
+    <button class="btn" id="bookingNext" type="button" disabled>Next page →</button>
+    <span id="bookingPageStatus" class="muted">Page 1</span>
+  </div>
+  <div id="bookingDetail" style="margin-top:18px"></div>
 </section>
 <div class="sectionrow" id="tasks"><h2>Staff task queue</h2><span>Workspace-scoped operational requests</span></div>
 <section class="card" aria-labelledby="taskQueueTitle">
@@ -166,7 +185,64 @@ document.getElementById("saveDepositPolicy").addEventListener("click",async()=>{
   }catch(error){feedback.textContent=String(error.message||"Could not save deposit policy");}
   finally{button.disabled=!["owner","admin"].includes(activeWorkspaceRole);}
 });
-async function loadWorkspaceData(){await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadTasks(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains(),loadDepositPolicy()]);}
+async function loadWorkspaceData(){bookingCursorStack=[null];bookingPageIndex=0;await Promise.all([loadKnowledge(),loadConversations(),loadHandoffs(),loadTasks(),loadBookings(),loadSlackIntegration(),loadRetentionSettings(),loadWidgetDomains(),loadDepositPolicy()]);}
+let bookingCursorStack=[null];let bookingPageIndex=0;let bookingNextCursor=null;
+function bookingStateLabel(value){return String(value||"unknown").replaceAll("_"," ");}
+function appendBookingText(parent,tagName,textValue,className){const node=document.createElement(tagName);if(className)node.className=className;node.textContent=String(textValue??"");parent.append(node);return node;}
+async function loadBookings(){
+  const list=document.getElementById("bookingList"),feedback=document.getElementById("bookingFeedback");
+  list.textContent="Loading booking operations…";feedback.textContent="";
+  const state=document.getElementById("bookingStateFilter").value;
+  const params=new URLSearchParams({limit:"20"});
+  if(state)params.set("state",state);
+  const cursor=bookingCursorStack[bookingPageIndex];
+  if(cursor)params.set("cursor",cursor);
+  try{
+    const response=await fetch("/api/bookings?"+params.toString(),{headers:apiHeaders(),cache:"no-store"});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||"Could not load bookings.");
+    list.replaceChildren();bookingNextCursor=data.page?.nextCursor||null;
+    if(!data.bookings?.length){appendBookingText(list,"p","No booking operations match this workspace and filter.","muted");}
+    for(const booking of data.bookings||[]){
+      const item=document.createElement("div");item.className="alert";item.style.alignItems="flex-start";
+      const detail=document.createElement("div");detail.style.flex="1";detail.style.minWidth="0";
+      appendBookingText(detail,"h3",booking.guest_full_name||"Guest name unavailable");
+      appendBookingText(detail,"p",bookingStateLabel(booking.state)+" · "+(booking.room_type||"Room type unavailable")+" · "+(booking.arrival_date||"Arrival unknown")+" → "+(booking.departure_date||"Departure unknown"));
+      const amount=String(booking.currency||"")+" "+String(booking.total_amount??"—")+" total · "+String(booking.currency||"")+" "+String(booking.deposit_amount??"—")+" deposit";
+      appendBookingText(detail,"p",amount);
+      const tag=appendBookingText(detail,"span",bookingStateLabel(booking.state),"tag "+(["confirmed"].includes(booking.state)?"green":["staff_review","reconciliation_required","confirmation_unknown"].includes(booking.state)?"warn":""));
+      const actions=document.createElement("div");actions.style.display="flex";actions.style.gap="6px";actions.style.flexWrap="wrap";
+      const open=document.createElement("button");open.type="button";open.className="btn";open.textContent="View audit history";
+      open.addEventListener("click",()=>loadBookingDetail(booking.id));actions.append(open);item.append(detail,actions);list.append(item);
+    }
+    document.getElementById("bookingPrevious").disabled=bookingPageIndex===0;
+    document.getElementById("bookingNext").disabled=!data.page?.hasMore||!bookingNextCursor;
+    document.getElementById("bookingPageStatus").textContent="Page "+(bookingPageIndex+1)+(data.page?.hasMore?" · more available":" · last page");
+  }catch(error){list.textContent=String(error.message||"Could not load bookings.");document.getElementById("bookingPrevious").disabled=bookingPageIndex===0;document.getElementById("bookingNext").disabled=true;feedback.textContent="Refresh to retry.";}
+}
+async function loadBookingDetail(id){
+  const panel=document.getElementById("bookingDetail");panel.textContent="Loading booking audit history…";
+  try{
+    const response=await fetch("/api/bookings/"+encodeURIComponent(id),{headers:apiHeaders(),cache:"no-store"});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||"Could not load booking details.");
+    panel.replaceChildren();
+    appendBookingText(panel,"h3","Booking detail · "+bookingStateLabel(data.booking.state));
+    appendBookingText(panel,"p",(data.booking.guest_full_name||"Guest")+" · "+(data.booking.guest_phone||"Phone not available"));
+    appendBookingText(panel,"p",(data.booking.room_type||"Room type")+" · "+(data.booking.arrival_date||"")+" → "+(data.booking.departure_date||"")+" · "+String(data.booking.occupancy??"")+" guest(s)");
+    appendBookingText(panel,"p",String(data.booking.currency||"")+" "+String(data.booking.total_amount??"—")+" total · deposit "+String(data.booking.deposit_amount??"—")+" · Version "+String(data.booking.version??""));
+    appendBookingText(panel,"h4","Audit events");
+    if(!data.events?.length)appendBookingText(panel,"p","No audit events recorded.","muted");
+    for(const event of data.events||[]){
+      const line=document.createElement("div");line.className="alert";line.style.display="block";
+      appendBookingText(line,"strong",bookingStateLabel(event.event_type));
+      appendBookingText(line,"p",bookingStateLabel(event.from_state||"initial")+" → "+bookingStateLabel(event.to_state||"unchanged")+" · "+(event.actor_source||"unknown actor"));
+      appendBookingText(line,"p",(event.created_at?new Date(event.created_at).toLocaleString():"Time unavailable")+(event.reason_code?" · "+event.reason_code:""));
+      panel.append(line);
+    }
+    appendBookingText(panel,"p","Operational boundary: the current prototype records booking requests only. Payment and PMS actions are not performed from this screen.","muted");
+  }catch(error){panel.textContent=String(error.message||"Could not load booking details.");}
+}
 async function loadTasks(){
   const list=document.getElementById("taskList");list.textContent="Loading staff tasks…";
   const filter=document.getElementById("taskStatusFilter").value,query=filter?"?status="+encodeURIComponent(filter):"";
@@ -235,6 +311,10 @@ async function loadHandoffs(){const list=document.getElementById("handoffList");
 async function openConversation(id){const panel=document.getElementById("conversationDetail");panel.textContent="Loading conversation…";const response=await fetch("/api/conversations/"+encodeURIComponent(id),{headers:apiHeaders()});const data=await response.json();if(!response.ok){panel.textContent=data.error||"Could not load conversation";return;}panel.innerHTML="<h3>Conversation · "+safeText(data.conversation.status)+"</h3>";const messages=document.createElement("div");for(const msg of data.messages){const p=document.createElement("p");p.textContent=msg.sender_type+": "+msg.body;messages.append(p);}panel.append(messages);const statusButton=document.createElement("button");statusButton.className="btn";statusButton.textContent=data.conversation.status==="resolved"?"Reopen conversation":"Mark resolved";statusButton.addEventListener("click",async()=>{const status=data.conversation.status==="resolved"?"open":"resolved";const changed=await fetch("/api/conversations/"+encodeURIComponent(id)+"/status",{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({status})});if(changed.ok){await openConversation(id);await loadConversations();await loadHandoffs();}});panel.append(statusButton);const form=document.createElement("form");form.innerHTML='<p class="muted">Internal notes are visible only to hotel staff and are not sent to the guest.</p><label>Internal staff note (not sent to guest)</label><textarea name="body" required maxlength="20000" rows="3" style="width:100%;padding:10px;background:#080e17;color:white;border:1px solid #35465b;border-radius:8px"></textarea><button class="btn primary" type="submit">Save internal note</button>';form.addEventListener("submit",async event=>{event.preventDefault();const body=form.elements.body.value;const saved=await fetch("/api/conversations/"+encodeURIComponent(id)+"/messages",{method:"POST",headers:apiHeaders(),body:JSON.stringify({body})});if(saved.ok){await openConversation(id);await loadConversations();await loadHandoffs();}else{const result=await saved.json();alert(result.error||"Could not save message");}});panel.append(form);const deleteButton=document.createElement("button");deleteButton.className="btn";deleteButton.textContent="Permanently delete conversation";deleteButton.style.marginTop="12px";deleteButton.addEventListener("click",async()=>{if(!window.confirm("Permanently delete this conversation and all its messages? This cannot be undone."))return;deleteButton.disabled=true;const removed=await fetch("/api/conversations/"+encodeURIComponent(id),{method:"DELETE",headers:apiHeaders()});const result=await removed.json().catch(()=>({}));if(removed.ok){panel.textContent="Conversation permanently deleted.";await loadConversations();await loadHandoffs();}else{deleteButton.disabled=false;alert(result.error||"Could not delete conversation");}});panel.append(deleteButton);}
 document.getElementById("workspaceSelect").addEventListener("change",async event=>{activeWorkspaceId=event.target.value;const option=event.target.selectedOptions[0];activeWorkspaceRole=option?.dataset.role||"";document.getElementById("guestSupportLink").href=activeWorkspaceId?"/guest.html?workspace="+encodeURIComponent(activeWorkspaceId):"#";document.getElementById("workspaceName").textContent=option?.textContent||"No workspace";await loadWorkspaceData();});
 document.getElementById("knowledgeForm").addEventListener("submit",async event=>{event.preventDefault();const status=document.getElementById("knowledgeStatus");status.textContent="Saving draft…";const id=document.getElementById("knowledgeId").value;const version=Number(document.getElementById("knowledgeVersion").value);const response=await fetch(id?"/api/knowledge/"+encodeURIComponent(id):"/api/knowledge",{method:id?"PUT":"POST",headers:apiHeaders(),body:JSON.stringify({title:document.getElementById("knowledgeTitle").value,content:document.getElementById("knowledgeContent").value,...(id?{version}:{})})});const data=await response.json().catch(()=>({}));status.textContent=response.ok?"Draft saved. Approve it before use.":(data.error||"Could not save draft.");if(response.ok){event.target.reset();document.getElementById("knowledgeId").value="";document.getElementById("knowledgeVersion").value="";document.getElementById("knowledgeSave").textContent="Save as draft";document.getElementById("knowledgeCancel").hidden=true;await loadKnowledge();}});
+document.getElementById("refreshBookings").addEventListener("click",loadBookings);
+document.getElementById("bookingStateFilter").addEventListener("change",()=>{bookingCursorStack=[null];bookingPageIndex=0;document.getElementById("bookingDetail").replaceChildren();loadBookings();});
+document.getElementById("bookingNext").addEventListener("click",()=>{if(!bookingNextCursor)return;bookingCursorStack=bookingCursorStack.slice(0,bookingPageIndex+1);bookingCursorStack.push(bookingNextCursor);bookingPageIndex++;loadBookings();});
+document.getElementById("bookingPrevious").addEventListener("click",()=>{if(bookingPageIndex<1)return;bookingPageIndex--;loadBookings();});
 document.getElementById("refreshHandoffs").addEventListener("click",loadHandoffs);
 document.getElementById("newConversation").addEventListener("click",async()=>{const response=await fetch("/api/conversations",{method:"POST",headers:apiHeaders(),body:JSON.stringify({channel:"website"})});const data=await response.json();if(response.ok){await loadConversations();await openConversation(data.conversation.id);}else{document.getElementById("conversationList").textContent=data.error||"Could not create conversation";}});
 function readCookie(name){const item=document.cookie.split("; ").find(part=>part.startsWith(name+"="));return item?decodeURIComponent(item.slice(name.length+1)):"";}

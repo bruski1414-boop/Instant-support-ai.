@@ -14,7 +14,7 @@ INSERT INTO messages (tenant_id, conversation_id, sender_type, body) VALUES
  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '11111111-1111-4111-8111-111111111111', 'guest', 'synthetic expired message');
 
 SET LOCAL ROLE veyra_retention_runner;
-DO $
+DO $$
 BEGIN
   IF (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = 'veyra_retention_owner') THEN
     RAISE EXCEPTION 'retention function owner must not be superuser or BYPASSRLS';

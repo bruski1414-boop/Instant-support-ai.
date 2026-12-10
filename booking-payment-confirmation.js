@@ -134,8 +134,10 @@ async function applyVerifiedBookingPayment({
         return { accepted: true, duplicate: true, state: booking.state, requiresStaffReview: booking.state === "staff_review" };
       }
       reasonCode = "payment_session_already_succeeded_or_conflicted";
+      if (booking.state === "payment_pending") nextState = "staff_review";
     } else if (session.status !== "pending") {
       reasonCode = "payment_session_not_pending";
+      if (booking.state === "payment_pending") nextState = "staff_review";
     } else if (booking.state === "payment_pending" && evidenceMatches && !latePayment) {
       nextState = "payment_verified";
       eventType = "payment_verified";

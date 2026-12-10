@@ -142,10 +142,17 @@ test("routes a verified but incorrectly valued payment to staff review without t
 });
 
 test("records a late but verified payment and prevents automatic reservation handoff", async () => {
-  const h = harness();
+  const h = harness({
+    session: {
+      id: "33333333-3333-4333-8333-333333333333",
+      status: "pending", provider_payment_ref: null,
+      amount_minor: "5000", currency: "THB",
+      created_at: "2026-12-09T10:00:00.000Z",
+      expires_at: "2026-12-10T09:00:00.000Z",
+    },
+  });
   const result = await applyVerifiedBookingPayment({
-    db: h.db, tenantId, bookingOperationId,
-    verifiedEvent: event({ paidAt: "2026-12-12T10:00:00.000Z" }), rawBody, now,
+    db: h.db, tenantId, bookingOperationId, verifiedEvent: event(), rawBody, now,
   });
   assert.equal(result.requiresStaffReview, true);
   assert.equal(result.state, "staff_review");

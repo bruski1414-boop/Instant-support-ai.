@@ -27,6 +27,9 @@ function decimalToMinorUnits(value) {
 function canonicalTimestamp(value) {
   if (typeof value !== "string" ||
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
+  const datePart = value.slice(0, 10);
+  const calendarDate = new Date(datePart + "T00:00:00.000Z");
+  if (!Number.isFinite(calendarDate.getTime()) || calendarDate.toISOString().slice(0, 10) !== datePart) return null;
   const time = new Date(value);
   if (!Number.isFinite(time.getTime())) return null;
   return time.toISOString();

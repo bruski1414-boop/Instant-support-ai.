@@ -25,7 +25,8 @@ function decimalToMinorUnits(value) {
 }
 
 function canonicalTimestamp(value) {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" ||
+      !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value)) return null;
   const time = new Date(value);
   if (!Number.isFinite(time.getTime())) return null;
   return time.toISOString();
@@ -52,8 +53,12 @@ function validateInput({ db, tenantId, bookingOperationId, verifiedEvent, rawBod
     throw new BookingPaymentError("INVALID_PAYMENT_BODY", "The original webhook body is unavailable or exceeds the size limit.", 400);
   }
   const current = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const paidAt = new Date(verifiedEvent.paidAt).getTime();
   if (!Number.isFinite(current)) {
     throw new BookingPaymentError("INVALID_RECEIVED_TIME", "The payment event processing time is invalid.", 400);
+  }
+  if (!Number.isFinite(paidAt) || paidAt > current + 5 * 60 * 1000) {
+    throw new BookingPaymentError("INVALID_PAYMENT_TIMESTAMP", "The provider payment timestamp is invalid or too far in the future.", 400);
   }
 }
 
@@ -98,7 +103,7 @@ async function applyVerifiedBookingPayment({
     if (priorEvent.rowCount) {
       const prior = priorEvent.rows[0];
       if (prior.booking_operation_id !== bookingOperationId ||
-          prior.reason_code !== digestReason ||
+          !String(prior.reason_code || "").endsWith(";sha256:" + digest) ||
           !["payment_verified", "staff_review"].includes(prior.event_type)) {
         throw new BookingPaymentError("PROVIDER_EVENT_CONFLICT", "The provider reused an event reference with different payment content.", 409);
       }
@@ -141,7 +146,7 @@ async function applyVerifiedBookingPayment({
     } else if (booking.state === "payment_pending" && evidenceMatches && !latePayment) {
       nextState = "payment_verified";
       eventType = "payment_verified";
-      reasonCode = digestReason;
+      reasonCode = "payment_verified";
     } else if (booking.state === "payment_pending" && evidenceMatches && latePayment) {
       nextState = "staff_review";
     } else if (booking.state === "payment_pending") {
@@ -168,9 +173,10 @@ async function applyVerifiedBookingPayment({
       }
     }
 
+    const storedReasonCode = reasonCode.slice(0, 40) + ";sha256:" + digest;
     await client.query(
       "INSERT INTO booking_events (tenant_id,booking_operation_id,actor_source,event_type,from_state,to_state,provider_system,provider_event_ref,provider_event_dedup_enabled,reason_code) VALUES ($1,$2,'provider',$3,$4,$5,$6,$7,true,$8)",
-      [tenantId, bookingOperationId, eventType, booking.state, nextState, verifiedEvent.providerSystem, verifiedEvent.providerEventRef, reasonCode],
+      [tenantId, bookingOperationId, eventType, booking.state, nextState, verifiedEvent.providerSystem, verifiedEvent.providerEventRef, storedReasonCode],
     );
     await client.query(
       "INSERT INTO audit_events (tenant_id,actor_user_id,action,resource_type,resource_id,metadata) VALUES ($1,NULL,$2,'booking_operation',$3,$4::jsonb)",

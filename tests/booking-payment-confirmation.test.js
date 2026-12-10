@@ -202,3 +202,22 @@ test("preserves an already successful payment reference and sends inconsistent s
   assert.equal(h.state.booking.state, "staff_review");
   assert.equal(h.state.session.provider_payment_ref, "old-payment");
 });
+
+test("rejects impossible calendar dates and provider timestamps too far in the future", async () => {
+  const h = harness();
+  await assert.rejects(
+    applyVerifiedBookingPayment({
+      db: h.db, tenantId, bookingOperationId,
+      verifiedEvent: event({ paidAt: "2026-02-31T09:59:30.000Z" }), rawBody, now,
+    }),
+    error => error.code === "UNVERIFIED_OR_INVALID_PAYMENT_EVENT",
+  );
+  await assert.rejects(
+    applyVerifiedBookingPayment({
+      db: h.db, tenantId, bookingOperationId,
+      verifiedEvent: event({ paidAt: "2026-12-10T10:10:00.000Z" }), rawBody, now,
+    }),
+    error => error.code === "INVALID_PAYMENT_TIMESTAMP",
+  );
+  assert.equal(h.state.connectCount || 0, 0);
+});

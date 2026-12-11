@@ -138,6 +138,9 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
       evidence.amountMinor <= 0 || !/^[A-Z]{3}$/.test(evidence.currency || "")) {
     throw new PmsIntegrationError("INVALID_VERIFIED_PAYMENT_EVENT", "Verified payment evidence is incomplete.", 400);
   }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(evidence.bookingId)) {
+    throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+  }
   const client = await db.connect();
   const payloadHash = crypto.createHash("sha256").update(JSON.stringify({
     eventId:evidence.eventId,bookingId:evidence.bookingId,paymentId:evidence.paymentId,
@@ -151,10 +154,21 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
     );
     if (!booking.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
     const row = booking.rows[0];
+    const priorEvent = await client.query(
+      "SELECT payload_sha256 FROM payment_events WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
+      [organizationId,provider,evidence.eventId],
+    );
+    if (priorEvent.rowCount) {
+      if (priorEvent.rows[0].payload_sha256 !== payloadHash) {
+        throw new PmsIntegrationError("WEBHOOK_EVENT_ID_COLLISION", "The provider reused an event ID with different payment data.", 409);
+      }
+      await client.query("COMMIT");
+      return { accepted:false,duplicate:true,state:"payment_verified" };
+    }
     if (Number(row.deposit_amount_minor) !== evidence.amountMinor || row.currency.trim() !== evidence.currency) {
       throw new PmsIntegrationError("PAYMENT_AMOUNT_MISMATCH", "The verified payment does not match the booking deposit.", 409);
     }
-    if (row.state !== "payment_pending" && row.state !== "payment_verified") {
+    if (row.state !== "payment_pending") {
       throw new PmsIntegrationError("INVALID_BOOKING_PAYMENT_STATE", "The booking is not awaiting a verified deposit.", 409);
     }
     const inserted = await client.query(

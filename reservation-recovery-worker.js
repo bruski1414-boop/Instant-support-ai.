@@ -4,6 +4,8 @@ const { claimReservationRecoveryLease, renewReservationRecoveryLease, releaseRes
   require("./reservation-recovery-lease");
 const { decidePersistedReservationRecovery } =
   require("./reservation-recovery-service");
+const { beginReservationRecoverySubmission } =
+  require("./reservation-recovery-dispatch");
 
 /**
  * Acquires the database lease before loading the recovery decision.
@@ -48,12 +50,16 @@ async function preparePersistedReservationRecovery({
       return { status: "completed_without_worker_action", decision };
     }
 
+    const safeDecision = decision.action === "submit_once"
+      ? { ...decision, mayCreateReservation: false, submissionIntentRequired: true }
+      : decision;
+
     return {
       status: "claimed",
       ownerToken: lease.ownerToken,
       leaseExpiresAt: renewed.leaseExpiresAt,
       claimCount: lease.claimCount,
-      decision,
+      decision: safeDecision,
     };
   } catch (error) {
     await releaseReservationRecoveryLease({
@@ -61,6 +67,14 @@ async function preparePersistedReservationRecovery({
     }).catch(() => false);
     throw error;
   }
+}
+
+async function beginPreparedReservationSubmission({
+  db, tenantId, bookingOperationId, ownerToken,
+} = {}) {
+  return beginReservationRecoverySubmission({
+    db, tenantId, bookingOperationId, ownerToken,
+  });
 }
 
 async function renewPreparedReservationRecovery({
@@ -81,6 +95,7 @@ async function releasePreparedReservationRecovery({
 
 module.exports = {
   preparePersistedReservationRecovery,
+  beginPreparedReservationSubmission,
   renewPreparedReservationRecovery,
   releasePreparedReservationRecovery,
 };

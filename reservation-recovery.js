@@ -1,0 +1,102 @@
+"use strict";
+
+const SAFE_KEY = /^[A-Za-z0-9._:-]{16,128}$/;
+const SAFE_REF = /^[A-Za-z0-9._:-]{1,200}$/;
+const STATES = new Set(["not_submitted", "submitted", "unknown", "rejected", "confirmed"]);
+
+function review(code) {
+  return { action: "staff_review", code, mayCreateReservation: false };
+}
+
+/**
+ * Decide the next safe action after a reservation-create attempt.
+ * This function never calls a PMS. Its inputs must come from persisted server
+ * state and an authenticated, tenant-scoped provider lookup.
+ */
+function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} } = {}) {
+  if (!attempt || typeof attempt !== "object" || Array.isArray(attempt) ||
+      !STATES.has(attempt.state) ||
+      !SAFE_KEY.test(attempt.idempotencyKey || "") ||
+      !SAFE_KEY.test(attempt.bookingOperationId || "") ||
+      !SAFE_KEY.test(attempt.requestFingerprint || "")) {
+    return review("invalid_or_incomplete_attempt");
+  }
+
+  if (attempt.state === "confirmed") {
+    if (!SAFE_REF.test(attempt.providerReservationRef || "")) {
+      return review("confirmed_attempt_missing_provider_reference");
+    }
+    return {
+      action: "already_confirmed",
+      code: "persisted_confirmation",
+      providerReservationRef: attempt.providerReservationRef,
+      mayCreateReservation: false,
+    };
+  }
+
+  if (attempt.state === "not_submitted") {
+    return {
+      action: "submit_once",
+      code: "no_create_request_has_been_sent",
+      idempotencyKey: attempt.idempotencyKey,
+      mayCreateReservation: true,
+    };
+  }
+
+  if (attempt.state === "rejected") {
+    return review("provider_rejection_requires_staff_resolution");
+  }
+
+  if (!lookup || typeof lookup !== "object" || Array.isArray(lookup)) {
+    return review("authoritative_lookup_required");
+  }
+  if (lookup.status === "unavailable" || lookup.status === "unknown") {
+    return review("provider_lookup_unavailable_or_ambiguous");
+  }
+
+  if (lookup.status === "found") {
+    const reservation = lookup.reservation;
+    if (!reservation || reservation.bookingOperationId !== attempt.bookingOperationId ||
+        reservation.idempotencyKey !== attempt.idempotencyKey ||
+        reservation.requestFingerprint !== attempt.requestFingerprint ||
+        !SAFE_REF.test(reservation.providerReservationRef || "")) {
+      return review("provider_record_does_not_match_booking_attempt");
+    }
+    if (reservation.status === "confirmed") {
+      return {
+        action: "record_confirmation",
+        code: "authoritative_matching_reservation_found",
+        providerReservationRef: reservation.providerReservationRef,
+        mayCreateReservation: false,
+      };
+    }
+    if (["pending", "processing"].includes(reservation.status)) {
+      return {
+        action: "wait_and_reconcile",
+        code: "provider_reservation_still_processing",
+        mayCreateReservation: false,
+      };
+    }
+    return review("matching_provider_record_has_unexpected_status");
+  }
+
+  if (lookup.status === "not_found") {
+    if (lookup.authoritative !== true || lookup.absenceFinal !== true) {
+      return review("provider_absence_not_final");
+    }
+    if (providerCapabilities.idempotencyKeys !== true ||
+        providerCapabilities.lookupByIdempotencyKey !== true) {
+      return review("provider_cannot_guarantee_safe_retry");
+    }
+    return {
+      action: "retry_same_key",
+      code: "authoritative_absence_and_provider_idempotency_confirmed",
+      idempotencyKey: attempt.idempotencyKey,
+      mayCreateReservation: true,
+    };
+  }
+
+  return review("unrecognized_provider_lookup_result");
+}
+
+module.exports = { decideReservationRecovery };

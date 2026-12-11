@@ -1,6 +1,6 @@
 "use strict";
 
-const OUTCOMES = Object.freeze(["available", "unavailable", "held", "released", "confirmed", "pending", "rejected", "unknown", "needs_staff"]);
+const OUTCOMES = Object.freeze(["available", "unavailable", "held", "released", "confirmed", "not_found", "pending", "rejected", "unknown", "needs_staff"]);
 const REF = /^[A-Za-z0-9._:-]{1,200}$/;
 const CURRENCY = /^[A-Z]{3}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -33,6 +33,13 @@ function validateProviderOutcome(method, result, options = {}) {
   if (!Number.isFinite(nowMs)) return invalid("invalid_validation_clock");
   if (!result || typeof result !== "object" || Array.isArray(result)) return invalid("invalid_provider_response");
   if (!OUTCOMES.includes(result.status)) return invalid("unknown_provider_status");
+
+  if (result.status === "not_found") {
+    if (method !== "getReservationByIdempotencyKey" || result.authoritative !== true || result.absenceFinal !== true) {
+      return invalid("provider_absence_not_authoritative");
+    }
+    return { ok: true, status: "not_found", actionable: true };
+  }
 
   // Unknown, pending, rejected and staff-required outcomes are never promoted.
   if (["unknown", "pending", "rejected", "needs_staff"].includes(result.status)) {

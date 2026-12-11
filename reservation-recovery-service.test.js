@@ -23,7 +23,7 @@ const payment = {
   paid_at: "2026-12-10T09:59:30.000Z",
 };
 
-function harness({ bookingRow = booking, paymentRows = [payment], failAttemptRead = false } = {}) {
+function harness({ bookingRow = booking, paymentRows = [payment], failAttemptRead = false, failPaymentRead = false } = {}) {
   const state = { connects: 0, attemptReads: 0, paymentReads: 0, released: 0, committed: 0, rolledBack: 0, begins: 0, tenantScopes: 0 };
   const db = { async connect() {
     state.connects++;
@@ -43,6 +43,7 @@ function harness({ bookingRow = booking, paymentRows = [payment], failAttemptRea
         }
         if (sql.includes("FROM booking_operations b")) {
           state.paymentReads++;
+          if (failPaymentRead) throw Error("payment evidence database unavailable");
           return { rowCount: paymentRows.length, rows: paymentRows };
         }
         throw Error("unexpected query: " + sql);
@@ -67,6 +68,20 @@ test("loads attempt identity, state, idempotency key and fingerprint from persis
   assert.equal(h.state.tenantScopes, 1);
 });
 
+
+
+test("payment evidence read failure rolls back the shared transaction and releases its connection", async () => {
+  const h = harness({ failPaymentRead: true });
+  await assert.rejects(
+    decidePersistedReservationRecovery({ db: h.db, tenantId, bookingOperationId }),
+    /payment evidence database unavailable/,
+  );
+  assert.equal(h.state.connects, 1);
+  assert.equal(h.state.begins, 1);
+  assert.equal(h.state.rolledBack, 1);
+  assert.equal(h.state.committed, 0);
+  assert.equal(h.state.released, 1);
+});
 
 test("invalid tenant or booking identifiers are rejected before opening a database connection", async () => {
   const h = harness();

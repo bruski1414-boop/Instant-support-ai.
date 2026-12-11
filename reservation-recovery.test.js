@@ -10,7 +10,19 @@ const attempt = {
   bookingOperationId: "booking-operation-0001",
   idempotencyKey: "veyra-create-00000001",
   requestFingerprint: "request-fingerprint-0001",
-  paymentStatus: "paid",
+  paymentReference: "payment-provider-ref-0001",
+  depositAmountMinor: 5000,
+  currency: "THB",
+  paymentVerification: {
+    source: "booking_payment_session",
+    status: "succeeded",
+    tenantId: "hotel-tenant-0001",
+    bookingOperationId: "booking-operation-0001",
+    providerPaymentRef: "payment-provider-ref-0001",
+    amountMinor: 5000,
+    currency: "THB",
+    paidAt: "2026-12-10T10:00:00.000Z",
+  },
 };
 const capabilities = { idempotencyKeys: true, lookupByIdempotencyKey: true };
 const found = {
@@ -34,14 +46,24 @@ test("a never-submitted attempt may be submitted exactly once", () => {
   assert.equal(result.idempotencyKey, attempt.idempotencyKey);
 });
 
-test("a never-submitted attempt cannot create a reservation before verified deposit payment", () => {
-  for (const paymentStatus of ["pending", "failed", "refunded", undefined]) {
-    const { paymentStatus: ignored, ...baseAttempt } = attempt;
+test("a never-submitted attempt cannot create a reservation without complete persisted payment evidence", () => {
+  const invalidEvidence = [
+    undefined,
+    { ...attempt.paymentVerification, status: "pending" },
+    { ...attempt.paymentVerification, status: "refunded" },
+    { ...attempt.paymentVerification, tenantId: "different-hotel-tenant-02" },
+    { ...attempt.paymentVerification, bookingOperationId: "different-booking-0001" },
+    { ...attempt.paymentVerification, providerPaymentRef: "different-payment-0001" },
+    { ...attempt.paymentVerification, amountMinor: 4999 },
+    { ...attempt.paymentVerification, currency: "USD" },
+    { ...attempt.paymentVerification, paidAt: "not-a-date" },
+  ];
+  for (const paymentVerification of invalidEvidence) {
     const result = decideReservationRecovery({
-      attempt: { ...baseAttempt, state: "not_submitted", ...(paymentStatus ? { paymentStatus } : {}) },
+      attempt: { ...attempt, state: "not_submitted", paymentVerification },
     });
     assert.equal(result.action, "staff_review");
-    assert.equal(result.code, "verified_deposit_payment_required");
+    assert.equal(result.code, "verified_deposit_evidence_required");
     assert.equal(result.mayCreateReservation, false);
   }
 });
@@ -103,12 +125,12 @@ test("a final authoritative absence permits retry only with the same provider id
 
 test("an authoritative absence cannot trigger a retry until deposit payment is verified", () => {
   const result = decideReservationRecovery({
-    attempt: { ...attempt, paymentStatus: "pending" },
+    attempt: { ...attempt, paymentVerification: { ...attempt.paymentVerification, status: "pending" } },
     lookup: { tenantId: attempt.tenantId, status: "not_found", authoritative: true, absenceFinal: true },
     providerCapabilities: capabilities,
   });
   assert.equal(result.action, "staff_review");
-  assert.equal(result.code, "verified_deposit_payment_required");
+  assert.equal(result.code, "verified_deposit_evidence_required");
   assert.equal(result.mayCreateReservation, false);
 });
 

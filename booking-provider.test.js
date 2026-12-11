@@ -98,3 +98,37 @@ test("unsupported provider methods are never invoked", async () => {
   assert.equal(result.ok, false);
   assert.equal(calls, 0);
 });
+
+
+test("authoritative final absence is exposed only through idempotency lookup", async () => {
+  const provider = fakeProvider({
+    getReservationByIdempotencyKey: async () => ({
+      status: "not_found",
+      authoritative: true,
+      absenceFinal: true,
+      vendorTrace: "must-not-escape",
+    }),
+  });
+  const result = await invokeBookingProvider(provider, "getReservationByIdempotencyKey", [], {
+    now: new Date("2026-12-11T12:00:00.000Z"),
+  });
+  assert.equal(result.status, "not_found");
+  assert.equal(result.actionable, true);
+  assert.equal(result.result.authoritative, true);
+  assert.equal(result.result.absenceFinal, true);
+  assert.equal(JSON.stringify(result).includes("must-not-escape"), false);
+});
+
+test("non-final provider absence cannot be used as a safe retry signal", async () => {
+  const provider = fakeProvider({
+    getReservationByIdempotencyKey: async () => ({
+      status: "not_found", authoritative: true, absenceFinal: false,
+    }),
+  });
+  const result = await invokeBookingProvider(provider, "getReservationByIdempotencyKey", [], {
+    now: new Date("2026-12-11T12:00:00.000Z"),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "needs_staff");
+  assert.equal(result.code, "provider_absence_not_authoritative");
+});

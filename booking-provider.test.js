@@ -41,3 +41,10 @@ test("a valid provider adapter is returned unchanged", () => {
   const provider = fakeProvider();
   assert.equal(requireBookingProvider(provider), provider);
 });
+
+test("a provider without authoritative lookup by idempotency key is not reservation-ready", () => {
+  const provider = fakeProvider({ getReservationByIdempotencyKey: undefined });
+  const result = inspectBookingProvider(provider);
+  assert.equal(result.ready, false);
+  assert.ok(result.missingMethods.includes("getReservationByIdempotencyKey"));
+});

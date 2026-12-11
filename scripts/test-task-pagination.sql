@@ -54,6 +54,10 @@ SELECT
   timestamptz '2026-12-02 00:00:00+00' + (i % 3) * interval '1 microsecond'
 FROM generate_series(1, 31) AS i;
 
+-- Refresh estimates after the deliberately skewed fixture insert so the
+-- planner compares the cursor index against realistic tenant row counts.
+ANALYZE tasks;
+
 SET LOCAL ROLE veyra_task_pagination_test;
 SELECT set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
 -- Make the planner consider the cursor index even with this deliberately small fixture.

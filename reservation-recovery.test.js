@@ -155,7 +155,7 @@ test("a reservation belonging to another booking or request is never accepted", 
     { ...found.reservation, requestFingerprint: "different-fingerprint-0001" },
     { ...found.reservation, providerReservationRef: "" },
   ]) {
-    const result = decideReservationRecovery({ attempt, lookup: { status: "found", reservation } });
+    const result = decideReservationRecovery({ attempt, lookup: { tenantId: attempt.tenantId, status: "found", reservation } });
     assert.equal(result.action, "staff_review");
     assert.equal(result.mayCreateReservation, false);
   }

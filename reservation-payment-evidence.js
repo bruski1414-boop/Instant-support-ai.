@@ -25,7 +25,9 @@ async function loadVerifiedReservationPaymentEvidence({db,tenantId,bookingOperat
       ORDER BY s.paid_at DESC LIMIT 2 FOR SHARE OF b,s`,[tenantId,bookingOperationId]);
     if(result.rowCount!==1){await client.query("COMMIT");return null;}
     const r=result.rows[0], expected=decimalToMinorUnits(r.deposit_amount), amount=Number(r.amount_minor);
-    const paidAt=r.paid_at instanceof Date?r.paid_at.toISOString():new Date(r.paid_at).toISOString();
+    const paidAtDate=r.paid_at instanceof Date?r.paid_at:new Date(r.paid_at);
+    if(!Number.isFinite(paidAtDate.getTime())){await client.query("COMMIT");return null;}
+    const paidAt=paidAtDate.toISOString();
     if(r.booking_operation_id!==bookingOperationId||
       !["payment_verified","reservation_confirm_pending","confirmed","confirmation_unknown","reconciliation_required","staff_review"].includes(r.booking_state)||
       !UUID.test(r.payment_session_id||"")||!PROVIDER.test(r.provider_system||"")||

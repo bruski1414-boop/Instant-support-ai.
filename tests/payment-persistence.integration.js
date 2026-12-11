@@ -81,6 +81,10 @@ async function run() {
   const recorded = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
   assert.deepEqual(recorded, { accepted: true, duplicate: false, state: "payment_verified" });
 
+  await pool.query(
+    "UPDATE booking_intents SET state='booking_pending' WHERE id=$1 AND organization_id=$2",
+    [created.id,organizationA],
+  );
   const duplicate = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
   assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "payment_verified" });
 

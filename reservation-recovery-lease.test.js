@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const {
   claimReservationRecoveryLease,
+  renewReservationRecoveryLease,
   releaseReservationRecoveryLease,
 } = require("./reservation-recovery-lease");
 
@@ -25,6 +26,9 @@ function harness({ claimRows = [{ lease_expires_at: "2026-12-11T12:01:00.000Z", 
         }
         if (sql.includes("UPDATE booking_recovery_leases")) {
           if (fail) throw new Error("lease database unavailable");
+          if (sql.includes("now() + ($4::integer * interval")) {
+            return { rowCount: releaseRows.length, rows: [{ lease_expires_at: "2026-12-11T12:02:00.000Z", claim_count: 2 }] };
+          }
           return { rowCount: releaseRows.length, rows: releaseRows };
         }
         throw new Error("unexpected query");
@@ -104,6 +108,32 @@ test("database failures roll back and propagate", async () => {
     /lease database unavailable/,
   );
   assert.ok(h.calls.some(x => x.sql === "ROLLBACK"));
+});
+
+test("renews only a live lease owned by the supplied token", async () => {
+  const h = harness();
+  const token = "c".repeat(48);
+  const result = await renewReservationRecoveryLease({
+    db: h.db, tenantId, bookingOperationId, ownerToken: token, leaseSeconds: 90,
+  });
+  assert.equal(result.renewed, true);
+  assert.equal(result.claimCount, 2);
+  const update = h.calls.find(x => x.sql?.includes("UPDATE booking_recovery_leases"));
+  assert.deepEqual(update.params[2], crypto.createHash("sha256").update(token).digest());
+  assert.equal(update.params[3], 90);
+  assert.ok(update.sql.includes("lease_expires_at > now()"));
+});
+
+test("expired, replaced, or invalid lease cannot be renewed", async () => {
+  const h = harness({ releaseRows: [] });
+  const result = await renewReservationRecoveryLease({
+    db: h.db, tenantId, bookingOperationId, ownerToken: "d".repeat(48),
+  });
+  assert.deepEqual(result, { renewed: false, code: "lease_lost" });
+  const invalid = await renewReservationRecoveryLease({
+    db: h.db, tenantId, bookingOperationId, ownerToken: "short", leaseSeconds: 500,
+  });
+  assert.deepEqual(invalid, { renewed: false, code: "invalid_lease_renewal" });
 });
 
 test("invalid release credentials fail without connecting", async () => {

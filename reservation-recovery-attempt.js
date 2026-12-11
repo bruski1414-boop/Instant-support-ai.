@@ -36,7 +36,7 @@ async function loadPersistedReservationAttempt({ db, tenantId, bookingOperationI
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const result = await client.query(`SELECT id,state,provider,provider_reservation_ref,
       guest_full_name,guest_phone,arrival_date,departure_date,room_type,occupancy,
-      currency,total_amount,deposit_amount,idempotency_key
+      currency,total_amount,deposit_amount,payment_reference,idempotency_key
       FROM booking_operations
       WHERE tenant_id=$1 AND id=$2
       FOR SHARE`, [tenantId, bookingOperationId]);

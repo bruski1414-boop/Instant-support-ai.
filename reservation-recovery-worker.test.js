@@ -46,7 +46,7 @@ function harness({ leaseClaim = true, failAttempt = false } = {}) {
         }
         if (sql.includes("UPDATE booking_recovery_leases")) {
           state.releases++;
-          const expected = crypto.createHash("sha256").update("worker-token-placeholder").digest();
+          state.releaseHash = params[2];
           return { rowCount: 1, rows: [{ booking_operation_id: bookingOperationId }] };
         }
         if (sql.includes("FROM booking_operations b") && sql.includes("JOIN booking_payment_sessions")) {

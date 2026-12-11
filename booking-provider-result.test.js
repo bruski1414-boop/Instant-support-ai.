@@ -21,6 +21,7 @@ test("offer lookup requires provider references, exact money and future expiry",
   assert.equal(validateProviderOutcome("getOffer", { status: "available", ...OFFER }, { now: NOW }).actionable, true);
   assert.equal(validateProviderOutcome("getOffer", { status: "available", ...OFFER, totalAmountMinor: 0 }, { now: NOW }).ok, false);
   assert.equal(validateProviderOutcome("getOffer", { status: "available", ...OFFER, currency: "eur" }, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("getOffer", { status: "available", ...OFFER, expiresAt: "2026-02-30T13:00:00.000Z" }, { now: NOW }).ok, false);
 });
 
 test("a hold is accepted only with authoritative provider reference and future expiry", () => {

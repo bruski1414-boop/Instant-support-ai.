@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const {
+  createPaymentWebhookSecretVault,
   createPaymentWebhookConnection,
   resolvePaymentWebhookConnection,
   revokePaymentWebhookConnection,
@@ -116,5 +117,26 @@ test("fails closed when encryption is unavailable or connection input is invalid
       organizationId: "hotel-a", provider: "testpay", secret: "short",
     }),
     /valid hotel, provider and webhook signing secret/,
+  );
+});
+
+test("uses a dedicated authenticated-encryption key for payment webhook secrets", () => {
+  const key = crypto.randomBytes(32).toString("base64");
+  const vault = createPaymentWebhookSecretVault(key);
+  const plaintext = { webhookSecret: "a-long-webhook-signing-secret" };
+  const encrypted = vault.encrypt(plaintext);
+  assert.equal(encrypted.includes(plaintext.webhookSecret), false);
+  assert.deepEqual(vault.decrypt(encrypted), plaintext);
+  const parts = encrypted.split(".");
+  parts[2] = (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
+  assert.throws(() => vault.decrypt(parts.join(".")));
+});
+
+test("dedicated payment encryption fails closed without a valid key", () => {
+  const vault = createPaymentWebhookSecretVault("");
+  assert.equal(vault.configured, false);
+  assert.throws(
+    () => vault.encrypt({ webhookSecret: "a-long-webhook-signing-secret" }),
+    /PAYMENT_WEBHOOK_ENCRYPTION_KEY/,
   );
 });

@@ -1,6 +1,6 @@
 "use strict";
 
-const OUTCOMES = Object.freeze(["available", "unavailable", "held", "confirmed", "pending", "rejected", "unknown", "needs_staff"]);
+const OUTCOMES = Object.freeze(["available", "unavailable", "held", "released", "confirmed", "pending", "rejected", "unknown", "needs_staff"]);
 const REF = /^[A-Za-z0-9._:-]{1,200}$/;
 const CURRENCY = /^[A-Z]{3}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -73,10 +73,10 @@ function validateProviderOutcome(method, result, options = {}) {
   }
 
   if (method === "releaseHold") {
-    if (result.status !== "rejected" && result.status !== "unavailable") {
+    if (result.status !== "released" || !validRef(result.providerHoldRef)) {
       return invalid("unverified_hold_release");
     }
-    return { ok: true, status: result.status, actionable: true };
+    return { ok: true, status: "released", actionable: true };
   }
 
   return invalid("unsupported_provider_method");

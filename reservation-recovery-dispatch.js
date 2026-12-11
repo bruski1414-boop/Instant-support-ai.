@@ -95,7 +95,7 @@ async function beginReservationRecoverySubmission({
       version: changed.rows[0].version,
       idempotencyKey: changed.rows[0].idempotency_key,
       provider: changed.rows[0].provider,
-      fencingToken: lease.rows[0].claim_count,
+      leaseEpoch: lease.rows[0].claim_count,
       paymentSessionId: evidence.paymentSessionId,
     };
   } catch (error) {

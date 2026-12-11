@@ -15,7 +15,9 @@ const {selectRelevantOffers,buildOfferContext}=require("./hotel-offers");
 const {buildPilotReadiness}=require("./pilot-readiness");
 const {PmsIntegrationError,createPmsRegistry,createSandboxAdapter}=require("./pms-integration");
 const {createPmsCredentialVault}=require("./pms-credential-vault");
-const {ensurePaymentSchema}=require("./payment-persistence");
+const {ensurePaymentSchema,recordVerifiedDeposit}=require("./payment-persistence");
+const {createPaymentWebhookSecretVault,resolvePaymentWebhookConnection}=require("./payment-connection-vault");
+const {createPaymentWebhookRequestHandler}=require("./payment-webhook");
 const {deliverStaffEscalation}=require("./staff-notifications");
 const {encryptWebhookConfig,decryptWebhookConfig,resolvePublicWebhook,postSignedWebhook}=require("./staff-webhook-security");
 const app=express();
@@ -114,6 +116,15 @@ async function auth(q,r,n){
 }
 function role(){const ok=Array.from(arguments);return(q,r,n)=>ok.includes(q.actor.role)?n():r.status(403).json({error:"Insufficient permissions."});}
 async function audit(a,action,type,id){await db.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)",[a.organization_id,a.user_id,action,type||null,id||null]);}
+
+// Payment endpoint routing is wired, but no real provider verifier is enabled yet.
+// Keep this registry empty until a provider-specific signature verifier and tests exist.
+const paymentWebhookSecretVault=createPaymentWebhookSecretVault();
+const paymentWebhookHandler=createPaymentWebhookRequestHandler({
+ resolveConnection:(endpointToken)=>resolvePaymentWebhookConnection(db,paymentWebhookSecretVault,endpointToken),
+ providerVerifiers:Object.freeze({}),
+ recordDeposit:(organizationId,provider,evidence)=>recordVerifiedDeposit(db,organizationId,provider,evidence),
+});
 app.use("/api/admin/storage",requireDb,createStorageRouter({db,auth,role,audit}));
 const escalate=requiresStaffEscalation;
 async function notify(org,cid,reason){
@@ -125,6 +136,16 @@ async function notify(org,cid,reason){
 async function readinessSnapshot(){let database="not-configured",humanHandoff=false;if(db){try{await db.query("SELECT 1");database="connected";const handoff=await db.query("SELECT EXISTS(SELECT 1 FROM organization_staff_webhooks w JOIN organization_integration_checks c ON c.organization_id=w.organization_id AND c.integration='staff_webhook' WHERE w.status='configured' AND c.verified_at>now()-interval '30 days') AS configured");humanHandoff=handoff.rows[0]?.configured===true;}catch{database="unavailable";}}const guestDataStorage=process.env.GUEST_DATA_STORAGE_ENABLED==="true";const gate=buildPilotReadiness({databaseConnected:database==="connected",aiConfigured:Boolean(ai),guestDataStorageEnabled:guestDataStorage,staffWebhookConfigured:humanHandoff,durableBackupsVerified:process.env.DURABLE_BACKUPS_VERIFIED==="true",tenantIsolationTestsPassed:process.env.TENANT_ISOLATION_TESTS_PASSED==="true",providerOAuthTested:process.env.PROVIDER_OAUTH_TESTED==="true",hotelPrivacyApproved:process.env.HOTEL_PRIVACY_APPROVED==="true",staffHandoffTested:process.env.STAFF_HANDOFF_TESTED==="true",pilotReleaseApproved:process.env.PILOT_RELEASE_APPROVED==="true"});return{service:"Veyra AI",mode:ai?"ai-configured":"demo-no-api-key",model:ai?MODEL:null,database,multiTenant:database==="connected",guestDataStorage,humanHandoff:humanHandoff?"hotel-webhook-verified":"not-configured",readyForPilot:gate.readyForPilot,checks:gate.checks};}
 app.get("/api/health",async(_q,r)=>{const state=await readinessSnapshot();r.status(200).json({status:state.readyForPilot?"ready":"degraded",...state});});
 app.get("/api/readiness",async(_q,r)=>{const state=await readinessSnapshot();r.status(state.readyForPilot?200:503).json({status:state.readyForPilot?"ready":"not-ready",...state});});
+app.post("/api/payments/webhooks/:endpointToken",requireDb,async(q,r)=>{
+ if(!Buffer.isBuffer(q.rawBody))return r.status(400).json({error:"A valid JSON webhook body is required."});
+ const result=await paymentWebhookHandler({
+  endpointToken:q.params.endpointToken,
+  headers:q.headers,
+  rawBody:q.rawBody,
+  receivedAt:new Date(),
+ });
+ return r.status(result.status).json(result.body);
+});
 app.post("/api/setup/organization",requireDb,async(q,r,n)=>{
  try{
   if(!process.env.BOOTSTRAP_TOKEN||!equal(q.get("X-Bootstrap-Token"),process.env.BOOTSTRAP_TOKEN))return r.status(403).json({error:"Bootstrap token invalid or disabled."});

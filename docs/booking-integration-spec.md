@@ -221,7 +221,7 @@ The development branch now includes `reservation-recovery.js`, a pure decision f
 - A submitted or uncertain attempt must be looked up before any retry.
 - A matching authoritative confirmed reservation can be recorded without another create request.
 - A matching reservation still processing is waited on and reconciled, not recreated.
-- A retry is allowed only after the provider gives a final authoritative absence result and the adapter guarantees both idempotency-key support and lookup by that same key. The exact same key must be reused.
+- A retry is allowed only after verified deposit payment is recorded as `paid`, the provider gives a final authoritative absence result, and the adapter guarantees both idempotency-key support and lookup by that same key. The exact same key must be reused. The initial reservation submission is also blocked unless the persisted payment status is `paid`; pending, failed, refunded, or missing payment status routes to staff review.
 - A mismatched provider record, non-final absence, provider outage, unsupported lookup, or rejected/unknown status routes to staff review. No automatic create is allowed.
 - Provider adapters must implement `getReservationByIdempotencyKey` as an officially supported operation before they can pass the booking-provider readiness check.
 

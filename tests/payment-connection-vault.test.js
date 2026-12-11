@@ -45,11 +45,8 @@ function fixture() {
   };
   const vault = {
     configured: true,
-    encrypt(value) { return "sealed:" + JSON.stringify(value); },
-    decrypt(value) {
-      if (!value.startsWith("sealed:")) throw new Error("Invalid test ciphertext.");
-      return JSON.parse(value.slice("sealed:".length));
-    },
+    encrypt(value) { return Buffer.from(JSON.stringify(value), "utf8").toString("base64"); },
+    decrypt(value) { return JSON.parse(Buffer.from(value, "base64").toString("utf8")); },
   };
   return { db, vault, state };
 }

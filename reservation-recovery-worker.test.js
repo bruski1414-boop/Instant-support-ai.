@@ -7,6 +7,7 @@ const {
   preparePersistedReservationRecovery,
   renewPreparedReservationRecovery,
   releasePreparedReservationRecovery,
+  beginPreparedReservationSubmission,
 } = require("./reservation-recovery-worker");
 
 const tenantId = "11111111-1111-4111-8111-111111111111";
@@ -88,7 +89,8 @@ test("acquired lease gates the persisted decision and returns an owner token", a
   const result = await preparePersistedReservationRecovery({ db: h.db, tenantId, bookingOperationId });
   assert.equal(result.status, "claimed");
   assert.equal(result.decision.action, "submit_once");
-  assert.equal(result.decision.mayCreateReservation, true);
+  assert.equal(result.decision.mayCreateReservation, false);
+  assert.equal(result.decision.submissionIntentRequired, true);
   assert.equal(h.state.claimCalls, 1);
   assert.equal(h.state.attemptReads, 1);
   assert.equal(h.state.paymentReads, 1);
@@ -137,4 +139,8 @@ test("decision read failure releases the lease and propagates the error", async 
   );
   assert.equal(h.state.releases, 1);
   assert.equal(h.state.rollbacks, 1);
+});
+
+test("worker exposes the atomic submission-intent gate", async () => {
+  assert.equal(typeof beginPreparedReservationSubmission, "function");
 });

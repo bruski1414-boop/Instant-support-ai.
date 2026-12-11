@@ -3,10 +3,33 @@
 const SAFE_KEY = /^[A-Za-z0-9._:-]{16,128}$/;
 const SAFE_REF = /^[A-Za-z0-9._:-]{1,200}$/;
 const SAFE_TENANT = /^[A-Za-z0-9._:-]{1,128}$/;
+const CURRENCY = /^[A-Z]{3}$/;
 const STATES = new Set(["not_submitted", "submitted", "unknown", "rejected", "confirmed"]);
 
 function review(code) {
   return { action: "staff_review", code, mayCreateReservation: false };
+}
+
+function hasVerifiedDeposit(attempt) {
+  const payment = attempt.paymentVerification;
+  return Boolean(
+    payment &&
+    typeof payment === "object" &&
+    !Array.isArray(payment) &&
+    payment.source === "booking_payment_session" &&
+    payment.status === "succeeded" &&
+    payment.tenantId === attempt.tenantId &&
+    payment.bookingOperationId === attempt.bookingOperationId &&
+    SAFE_REF.test(payment.providerPaymentRef || "") &&
+    attempt.paymentReference === payment.providerPaymentRef &&
+    Number.isSafeInteger(attempt.depositAmountMinor) &&
+    attempt.depositAmountMinor > 0 &&
+    payment.amountMinor === attempt.depositAmountMinor &&
+    CURRENCY.test(attempt.currency || "") &&
+    payment.currency === attempt.currency &&
+    typeof payment.paidAt === "string" &&
+    Number.isFinite(Date.parse(payment.paidAt))
+  );
 }
 
 /**
@@ -37,8 +60,8 @@ function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} 
   }
 
   if (attempt.state === "not_submitted") {
-    if (attempt.paymentStatus !== "paid") {
-      return review("verified_deposit_payment_required");
+    if (!hasVerifiedDeposit(attempt)) {
+      return review("verified_deposit_evidence_required");
     }
     return {
       action: "submit_once",
@@ -91,8 +114,8 @@ function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} 
   }
 
   if (lookup.status === "not_found") {
-    if (attempt.paymentStatus !== "paid") {
-      return review("verified_deposit_payment_required");
+    if (!hasVerifiedDeposit(attempt)) {
+      return review("verified_deposit_evidence_required");
     }
     if (lookup.authoritative !== true || lookup.absenceFinal !== true) {
       return review("provider_absence_not_final");

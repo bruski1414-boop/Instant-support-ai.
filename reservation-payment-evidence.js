@@ -19,14 +19,17 @@ function persistedDate(value) {
   return Number.isFinite(parsed.getTime()) ? parsed : null;
 }
 
-async function loadVerifiedReservationPaymentEvidence({ db, tenantId, bookingOperationId } = {}) {
+async function loadVerifiedReservationPaymentEvidence({ db, client: suppliedClient, tenantId, bookingOperationId } = {}) {
   if (!db || typeof db.connect !== "function" ||
       !UUID.test(tenantId || "") || !UUID.test(bookingOperationId || "")) return null;
 
-  const client = await db.connect();
+  const ownsClient = !suppliedClient;
+  const client = suppliedClient || await db.connect();
   try {
-    await client.query("BEGIN");
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    if (ownsClient) {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    }
     const result = await client.query(`SELECT b.id AS booking_operation_id,b.state AS booking_state,
       b.deposit_amount,b.currency AS booking_currency,b.payment_reference,
       s.id AS payment_session_id,s.provider_system,s.provider_session_ref,
@@ -41,7 +44,7 @@ async function loadVerifiedReservationPaymentEvidence({ db, tenantId, bookingOpe
       ORDER BY s.paid_at DESC LIMIT 2 FOR SHARE OF b,s`, [tenantId, bookingOperationId]);
 
     if (result.rowCount !== 1) {
-      await client.query("COMMIT");
+      if (ownsClient) await client.query("COMMIT");
       return null;
     }
 
@@ -55,7 +58,7 @@ async function loadVerifiedReservationPaymentEvidence({ db, tenantId, bookingOpe
     if (!paidAtDate || !createdAtDate || !expiresAtDate ||
         paidAtDate.getTime() < createdAtDate.getTime() ||
         paidAtDate.getTime() > expiresAtDate.getTime()) {
-      await client.query("COMMIT");
+      if (ownsClient) await client.query("COMMIT");
       return null;
     }
 
@@ -67,11 +70,11 @@ async function loadVerifiedReservationPaymentEvidence({ db, tenantId, bookingOpe
         r.payment_reference !== r.provider_payment_ref || !Number.isSafeInteger(expected) || expected <= 0 ||
         !Number.isSafeInteger(amount) || amount !== expected || !CURRENCY.test(r.booking_currency || "") ||
         r.session_currency !== r.booking_currency || r.session_status !== "succeeded") {
-      await client.query("COMMIT");
+      if (ownsClient) await client.query("COMMIT");
       return null;
     }
 
-    await client.query("COMMIT");
+    if (ownsClient) await client.query("COMMIT");
     const paymentVerification = {
       source: "booking_payment_session",
       status: "succeeded",
@@ -92,10 +95,10 @@ async function loadVerifiedReservationPaymentEvidence({ db, tenantId, bookingOpe
       paymentVerification,
     };
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
+    if (ownsClient) await client.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
-    client.release();
+    if (ownsClient) client.release();
   }
 }
 

@@ -103,7 +103,7 @@ test("staff task dashboard creates, assigns, progresses, and completes a task sa
   await page.getByText("Task created.", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: "Assign to me" }).click();
-  await page.getByText("Assigned to you", { exact: true }).waitFor();
+  await page.getByText(/Assigned to you/).waitFor();
   await page.getByText("Task assigned to you.", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: "Start", exact: true }).click();

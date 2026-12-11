@@ -127,7 +127,53 @@ async function releaseReservationRecoveryLease({
   }
 }
 
+
+/**
+ * Extends a still-active lease owned by this worker. Expired leases cannot
+ * be revived: another worker may already have acquired them.
+ */
+async function renewReservationRecoveryLease({
+  db, tenantId, bookingOperationId, ownerToken, leaseSeconds = 60,
+} = {}) {
+  if (!db || typeof db.connect !== "function" ||
+      !UUID.test(tenantId || "") || !UUID.test(bookingOperationId || "") ||
+      typeof ownerToken !== "string" || ownerToken.length < 32 || ownerToken.length > 128 ||
+      !Number.isInteger(leaseSeconds) || leaseSeconds < MIN_LEASE_SECONDS ||
+      leaseSeconds > MAX_LEASE_SECONDS) {
+    return { renewed: false, code: "invalid_lease_renewal" };
+  }
+
+  const ownerTokenHash = crypto.createHash("sha256").update(ownerToken).digest();
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    const result = await client.query(`
+      UPDATE booking_recovery_leases
+      SET lease_expires_at = now() + ($4::integer * interval '1 second'),
+          updated_at = now()
+      WHERE tenant_id = $1 AND booking_operation_id = $2
+        AND owner_token_hash = $3
+        AND lease_expires_at > now()
+      RETURNING lease_expires_at, claim_count
+    `, [tenantId, bookingOperationId, ownerTokenHash, leaseSeconds]);
+    await client.query("COMMIT");
+    if (result.rowCount !== 1) return { renewed: false, code: "lease_lost" };
+    return {
+      renewed: true,
+      leaseExpiresAt: result.rows[0].lease_expires_at,
+      claimCount: result.rows[0].claim_count,
+    };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   claimReservationRecoveryLease,
+  renewReservationRecoveryLease,
   releaseReservationRecoveryLease,
 };

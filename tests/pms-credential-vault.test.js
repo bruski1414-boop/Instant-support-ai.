@@ -26,3 +26,29 @@ test("PMS credential vault refuses missing keys and unsupported credential field
   assert.throws(() => validateCredentials({ clientSecret: "x".repeat(5000) }), /unsupported field/);
   assert.throws(() => validateCredentials({ clientSecret: "x".repeat(13000) }), /12 KB limit/);
 });
+
+test("PMS credential validation rejects accessors, custom prototypes and unsafe keys", () => {
+  let getterCalled = false;
+  const withGetter = {};
+  Object.defineProperty(withGetter, "clientSecret", {
+    enumerable: true,
+    get() { getterCalled = true; return "secret"; },
+  });
+  assert.throws(() => validateCredentials(withGetter), /unsupported field/);
+  assert.equal(getterCalled, false);
+  assert.throws(() => validateCredentials(Object.create({ inherited: "secret" })), /plain object/);
+  assert.throws(() => validateCredentials({ toJSON: "override" }), /unsupported field/);
+  assert.throws(() => validateCredentials({ constructor: "unsafe" }), /unsupported field/);
+  assert.throws(() => validateCredentials({ token: Number.POSITIVE_INFINITY }), /unsupported field/);
+  const symbolKeyed = { token: "safe" };
+  symbolKeyed[Symbol("hidden")] = "secret";
+  assert.throws(() => validateCredentials(symbolKeyed), /unsupported field/);
+});
+
+test("PMS credential validation returns a clean copy without changing the caller object", () => {
+  const input = Object.freeze({ clientId: "hotel-client", enabled: true });
+  const normalized = validateCredentials(input);
+  assert.deepEqual(normalized, { clientId: "hotel-client", enabled: true });
+  assert.notEqual(normalized, input);
+  assert.equal(Object.getPrototypeOf(normalized), Object.prototype);
+});

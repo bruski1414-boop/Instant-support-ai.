@@ -37,6 +37,9 @@ function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} 
   }
 
   if (attempt.state === "not_submitted") {
+    if (attempt.paymentStatus !== "paid") {
+      return review("verified_deposit_payment_required");
+    }
     return {
       action: "submit_once",
       code: "no_create_request_has_been_sent",
@@ -88,6 +91,9 @@ function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} 
   }
 
   if (lookup.status === "not_found") {
+    if (attempt.paymentStatus !== "paid") {
+      return review("verified_deposit_payment_required");
+    }
     if (lookup.authoritative !== true || lookup.absenceFinal !== true) {
       return review("provider_absence_not_final");
     }

@@ -1,6 +1,32 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { createTokenCipher } = require("./storage-security");
+
+function createPaymentWebhookSecretVault(keyText = process.env.PAYMENT_WEBHOOK_ENCRYPTION_KEY) {
+  const cipher = createTokenCipher(keyText);
+  function validate(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+        Object.keys(value).length !== 1 ||
+        typeof value.webhookSecret !== "string" ||
+        value.webhookSecret.length < 16 || value.webhookSecret.length > 4096 ||
+        /[\\u0000-\\u001f]/.test(value.webhookSecret)) {
+      throw new Error("Payment webhook secret payload is invalid.");
+    }
+    return { webhookSecret: value.webhookSecret };
+  }
+  return Object.freeze({
+    configured: cipher.configured,
+    encrypt(value) {
+      if (!cipher.configured) throw new Error("PAYMENT_WEBHOOK_ENCRYPTION_KEY must be a base64-encoded 32-byte key.");
+      return cipher.encrypt(validate(value));
+    },
+    decrypt(value) {
+      if (!cipher.configured) throw new Error("Payment webhook encryption key is unavailable.");
+      return validate(cipher.decrypt(value));
+    },
+  });
+}
 
 const PROVIDER = /^[a-z][a-z0-9_-]{1,39}$/;
 const ENDPOINT_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -92,6 +118,7 @@ async function revokePaymentWebhookConnection(db, organizationId, provider) {
 }
 
 module.exports = {
+  createPaymentWebhookSecretVault,
   createPaymentWebhookConnection,
   resolvePaymentWebhookConnection,
   revokePaymentWebhookConnection,

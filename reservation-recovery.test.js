@@ -13,6 +13,7 @@ const attempt = {
 };
 const capabilities = { idempotencyKeys: true, lookupByIdempotencyKey: true };
 const found = {
+  tenantId: attempt.tenantId,
   status: "found",
   reservation: {
     tenantId: attempt.tenantId,
@@ -80,17 +81,28 @@ test("a matching provider record still processing is waited on, not recreated", 
 test("a final authoritative absence permits retry only with the same provider idempotency key", () => {
   const result = decideReservationRecovery({
     attempt,
-    lookup: { status: "not_found", authoritative: true, absenceFinal: true },
+    lookup: { tenantId: attempt.tenantId, status: "not_found", authoritative: true, absenceFinal: true },
     providerCapabilities: capabilities,
   });
   assert.equal(result.action, "retry_same_key");
   assert.equal(result.idempotencyKey, attempt.idempotencyKey);
 });
 
+test("a not-found result scoped to another hotel never permits a retry", () => {
+  const result = decideReservationRecovery({
+    attempt,
+    lookup: { tenantId: "different-hotel-tenant-02", status: "not_found", authoritative: true, absenceFinal: true },
+    providerCapabilities: capabilities,
+  });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.code, "provider_lookup_tenant_mismatch");
+  assert.equal(result.mayCreateReservation, false);
+});
+
 test("a non-final not-found result never permits a retry", () => {
   const result = decideReservationRecovery({
     attempt,
-    lookup: { status: "not_found", authoritative: true, absenceFinal: false },
+    lookup: { tenantId: attempt.tenantId, status: "not_found", authoritative: true, absenceFinal: false },
     providerCapabilities: capabilities,
   });
   assert.equal(result.action, "staff_review");
@@ -104,7 +116,7 @@ test("providers without both lookup and idempotency guarantees cannot trigger a 
   ]) {
     const result = decideReservationRecovery({
       attempt,
-      lookup: { status: "not_found", authoritative: true, absenceFinal: true },
+      lookup: { tenantId: attempt.tenantId, status: "not_found", authoritative: true, absenceFinal: true },
       providerCapabilities,
     });
     assert.equal(result.action, "staff_review");

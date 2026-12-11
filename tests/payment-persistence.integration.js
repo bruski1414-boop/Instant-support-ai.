@@ -132,7 +132,7 @@ async function run() {
     },
     providerVerifiers: {
       testpay: ({ rawBody }) => {
-        assert.equal(rawBody.toString("utf8"), "{\\"event\\":\\"verified\\"}");
+        assert.equal(rawBody.toString('utf8'), '{"event":"verified"}');
         return evidence(webhookBooking.id, {
           eventId: "evt_handler_" + tag,
           paymentId: "pay_handler_" + tag,
@@ -146,7 +146,7 @@ async function run() {
   const webhookResponse = await webhookHandler({
     endpointToken,
     headers: { "x-test-signature": "valid" },
-    rawBody: Buffer.from("{\\"event\\":\\"verified\\"}"),
+    rawBody: Buffer.from('{"event":"verified"}'),
   });
   assert.equal(webhookResponse.status, 200);
   assert.equal(webhookResponse.body.state, "payment_verified");

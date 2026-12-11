@@ -6,6 +6,7 @@ const {
   REQUIRED_PROVIDER_METHODS,
   inspectBookingProvider,
   requireBookingProvider,
+  invokeBookingProvider,
 } = require("./booking-provider");
 
 function fakeProvider(overrides = {}) {
@@ -47,4 +48,51 @@ test("a provider without authoritative lookup by idempotency key is not reservat
   const result = inspectBookingProvider(provider);
   assert.equal(result.ready, false);
   assert.ok(result.missingMethods.includes("getReservationByIdempotencyKey"));
+});
+
+test("provider invocation returns data only after validating a successful authoritative result", async () => {
+  const provider = fakeProvider({
+    createHold: async () => ({
+      status: "held",
+      providerHoldRef: "hold-123",
+      providerHoldStatus: "held",
+      holdExpiresAt: "2026-12-12T12:00:00.000Z",
+    }),
+  });
+  const result = await invokeBookingProvider(provider, "createHold", [], { now: new Date("2026-12-11T12:00:00.000Z") });
+  assert.equal(result.ok, true);
+  assert.equal(result.status, "held");
+  assert.equal(result.result.providerHoldRef, "hold-123");
+});
+
+test("ambiguous provider write errors are returned as unknown without retrying", async () => {
+  let calls = 0;
+  const provider = fakeProvider({
+    confirmReservation: async () => {
+      calls += 1;
+      throw new Error("sensitive vendor response");
+    },
+  });
+  const result = await invokeBookingProvider(provider, "confirmReservation", []);
+  assert.deepEqual(result, { ok: true, status: "unknown", actionable: false, reasonCode: "provider_call_outcome_unknown" });
+  assert.equal(calls, 1);
+  assert.equal(JSON.stringify(result).includes("sensitive vendor response"), false);
+});
+
+test("malformed provider success is downgraded to staff review and raw data is not exposed", async () => {
+  const provider = fakeProvider({
+    confirmReservation: async () => ({ status: "confirmed", providerReservationRef: "res-1", providerStatus: "pending", guestDetailsPersisted: true, secret: "do-not-return" }),
+  });
+  const result = await invokeBookingProvider(provider, "confirmReservation", [], { now: new Date("2026-12-11T12:00:00.000Z") });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "needs_staff");
+  assert.equal(JSON.stringify(result).includes("do-not-return"), false);
+});
+
+test("unsupported provider methods are never invoked", async () => {
+  let calls = 0;
+  const provider = fakeProvider({ inventedMethod: async () => { calls += 1; } });
+  const result = await invokeBookingProvider(provider, "inventedMethod");
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0);
 });

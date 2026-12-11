@@ -5,36 +5,59 @@ const { loadVerifiedReservationPaymentEvidence } = require("./reservation-paymen
 const { decideReservationRecovery } = require("./reservation-recovery");
 
 /**
- * Loads the recovery attempt from the authenticated tenant's booking row.
- * No caller-supplied attempt fields are accepted. This is a read/decision
- * boundary only: it does not claim a work lease, mutate booking state, or call a PMS.
+ * Reads the booking and its successful payment session under one PostgreSQL
+ * transaction. Both rows remain share-locked until the decision inputs have
+ * been assembled, preventing a refund or booking-state change from slipping
+ * between two independent snapshots.
  */
 async function decidePersistedReservationRecovery({
   db, tenantId, bookingOperationId, lookup, providerCapabilities,
 } = {}) {
-  const attempt = await loadPersistedReservationAttempt({ db, tenantId, bookingOperationId });
-  if (!attempt) {
-    return { action: "staff_review", code: "persisted_recovery_attempt_not_found_or_invalid", mayCreateReservation: false };
+  if (!db || typeof db.connect !== "function") {
+    throw new TypeError("database connection pool is required");
   }
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
 
-  const evidence = await loadVerifiedReservationPaymentEvidence({
-    db, tenantId, bookingOperationId: attempt.bookingOperationId,
-  });
+    const attempt = await loadPersistedReservationAttempt({
+      db, client, tenantId, bookingOperationId,
+    });
+    if (!attempt) {
+      await client.query("COMMIT");
+      return {
+        action: "staff_review",
+        code: "persisted_recovery_attempt_not_found_or_invalid",
+        mayCreateReservation: false,
+      };
+    }
 
-  // Payment evidence is independently reloaded from the tenant-scoped ledger.
-  const trustedAttempt = {
-    ...attempt,
-    paymentSessionId: evidence?.paymentSessionId,
-    paymentProviderSystem: evidence?.paymentProviderSystem,
-    paymentProviderSessionRef: evidence?.paymentProviderSessionRef,
-    paymentVerification: evidence?.paymentVerification,
-  };
+    const evidence = await loadVerifiedReservationPaymentEvidence({
+      db, client, tenantId, bookingOperationId: attempt.bookingOperationId,
+    });
 
-  return decideReservationRecovery({
-    attempt: trustedAttempt,
-    lookup,
-    providerCapabilities,
-  });
+    const trustedAttempt = {
+      ...attempt,
+      paymentSessionId: evidence?.paymentSessionId,
+      paymentProviderSystem: evidence?.paymentProviderSystem,
+      paymentProviderSessionRef: evidence?.paymentProviderSessionRef,
+      paymentVerification: evidence?.paymentVerification,
+    };
+
+    const decision = decideReservationRecovery({
+      attempt: trustedAttempt,
+      lookup,
+      providerCapabilities,
+    });
+    await client.query("COMMIT");
+    return decision;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 module.exports = { decidePersistedReservationRecovery };

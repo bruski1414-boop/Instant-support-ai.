@@ -211,3 +211,18 @@ The authenticated API currently provides:
 - `GET /api/bookings/:id` — returns one tenant-scoped operation and its event history.
 
 Concurrent duplicate create requests are serialized per tenant/idempotency key. Reusing a key with changed details returns a conflict. The create response explicitly states that no payment was taken and no hotel reservation was created. State changes remain blocked at the API boundary until an approved provider adapter, verified payment integration, webhook verification, and reconciliation workflow are implemented. The staff availability attestation is an operational assertion, not evidence from a PMS; the UI must label it accordingly.
+
+
+## 12. Reservation confirmation recovery (fail-closed decision layer)
+
+The development branch now includes `reservation-recovery.js`, a pure decision function for recovering an interrupted PMS create request. It does not call a PMS or change a booking record by itself; its inputs must come from persisted server-side attempt data and an authenticated, tenant-scoped provider lookup.
+
+- A create attempt recorded as never submitted may be submitted once.
+- A submitted or uncertain attempt must be looked up before any retry.
+- A matching authoritative confirmed reservation can be recorded without another create request.
+- A matching reservation still processing is waited on and reconciled, not recreated.
+- A retry is allowed only after the provider gives a final authoritative absence result and the adapter guarantees both idempotency-key support and lookup by that same key. The exact same key must be reused.
+- A mismatched provider record, non-final absence, provider outage, unsupported lookup, or rejected/unknown status routes to staff review. No automatic create is allowed.
+- Provider adapters must implement `getReservationByIdempotencyKey` as an officially supported operation before they can pass the booking-provider readiness check.
+
+The helper is a decision boundary, not a durable queue, lock, PMS integration, or proof that a provider supports the claimed semantics. Before a live integration, persist the attempt and request fingerprint before sending the create call; use the same idempotency key for all provider requests; ensure the lookup is scoped to the correct hotel and operation; and test the provider's exact idempotency and lookup consistency guarantees in its approved sandbox. If the vendor cannot provide a final absence result, Veyra must leave the operation in reconciliation/staff review rather than retrying.

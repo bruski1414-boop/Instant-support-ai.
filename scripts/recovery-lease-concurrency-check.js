@@ -22,13 +22,11 @@ async function main() {
   const tenantId = crypto.randomUUID();
   const bookingOperationId = crypto.randomUUID();
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-  let seeded = false;
 
   try {
     await pool.query("INSERT INTO organizations (id, name) VALUES ($1, $2)", [
       tenantId, "Recovery lease concurrency test " + suffix,
     ]);
-    seeded = true;
 
     await pool.query(`
       INSERT INTO booking_operations (
@@ -88,9 +86,10 @@ async function main() {
     assert.equal(renewed.renewed, true, "current lease owner should be able to renew");
 
     await pool.query(
-      "UPDATE booking_recovery_leases SET lease_expires_at=now()-interval '1 second' WHERE tenant_id=$1 AND booking_operation_id=$2",
+      "UPDATE booking_recovery_leases SET lease_expires_at=now()+interval '1 second' WHERE tenant_id=$1 AND booking_operation_id=$2",
       [tenantId, bookingOperationId],
     );
+    await new Promise(resolve => setTimeout(resolve, 1100));
     const secondOwner = await claimReservationRecoveryLease({
       db: pool, tenantId, bookingOperationId, leaseSeconds: 30,
     });
@@ -109,7 +108,8 @@ async function main() {
 
     console.log("Reservation recovery lease PostgreSQL concurrency checks passed.");
   } finally {
-    if (seeded) await pool.query("DELETE FROM organizations WHERE id=$1", [tenantId]);
+    // The payment-session ledger intentionally forbids deletion, including cascades.
+    // This database is disposable CI state, so retain these synthetic fixture rows.
     await pool.end();
   }
 }

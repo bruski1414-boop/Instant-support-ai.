@@ -15,7 +15,7 @@ async function loadVerifiedReservationPaymentEvidence({db,tenantId,bookingOperat
       b.deposit_amount,b.currency AS booking_currency,b.payment_reference,
       s.id AS payment_session_id,s.provider_system,s.provider_session_ref,
       s.provider_payment_ref,s.amount_minor,s.currency AS session_currency,
-      s.status AS session_status,s.paid_at
+      s.status AS session_status,s.created_at AS session_created_at,s.expires_at AS session_expires_at,s.paid_at
       FROM booking_operations b
       JOIN booking_payment_sessions s ON s.tenant_id=b.tenant_id AND s.booking_operation_id=b.id
       WHERE b.tenant_id=$1 AND b.id=$2

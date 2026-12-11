@@ -158,3 +158,56 @@ test("payment amount conversion uses exact minor units and rejects unsafe values
   assert.equal(amountToMinorUnits("1e3"), null);
   assert.equal(amountToMinorUnits(10_000_000_000), null);
 });
+
+
+test("booking state expiry and payment timestamp checks use an injectable clock", () => {
+  const now = new Date("2026-12-11T12:00:00.000Z");
+  const hold = {
+    state: "hold_pending",
+    version: 1,
+  };
+  const validHold = {
+    providerHoldRef: "hold-fixed",
+    providerHoldStatus: "held",
+    holdExpiresAt: "2026-12-11T12:01:00.000Z",
+  };
+  assert.equal(transitionBooking(hold, "held", validHold, { now }).ok, true);
+  assert.equal(transitionBooking(hold, "held", {
+    ...validHold,
+    holdExpiresAt: "2026-12-11T12:00:00.000Z",
+  }, { now }).code, "valid_provider_hold_required");
+
+  const payment = {
+    id: "booking-fixed",
+    state: "payment_pending",
+    depositAmount: "1250.00",
+    currency: "THB",
+  };
+  const evidence = {
+    bookingOperationId: "booking-fixed",
+    paymentVerified: true,
+    paymentReference: "pay-fixed",
+    paymentVerificationSource: "signed_webhook",
+    paymentVerifiedAt: "2026-12-11T12:00:01.000Z",
+    amountMinor: 125000,
+    currency: "THB",
+  };
+  assert.equal(transitionBooking(payment, "payment_verified", evidence, { now }).code,
+    "verified_payment_evidence_required");
+  assert.equal(transitionBooking(payment, "payment_verified", {
+    ...evidence,
+    paymentVerifiedAt: "2026-12-11T11:59:59.000Z",
+  }, { now }).ok, true);
+});
+
+test("payment cannot start with malformed or exponent-form deposit amounts", () => {
+  for (const depositAmount of ["1e3", "10.001", "0.00", -1, Infinity]) {
+    assert.equal(transitionBooking({
+      state: "held",
+      providerHoldRef: "hold-1",
+      holdExpiresAt: "2026-12-11T12:01:00.000Z",
+      depositAmount,
+    }, "payment_pending", {}, { now: new Date("2026-12-11T12:00:00.000Z") }).code,
+    "valid_deposit_amount_required");
+  }
+});

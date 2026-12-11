@@ -24,16 +24,18 @@ const payment = {
 };
 
 function harness({ bookingRow = booking, paymentRows = [payment], failAttemptRead = false } = {}) {
-  const state = { attemptReads: 0, paymentReads: 0, released: 0, committed: 0, rolledBack: 0 };
+  const state = { connects: 0, attemptReads: 0, paymentReads: 0, released: 0, committed: 0, rolledBack: 0, begins: 0, tenantScopes: 0 };
   const db = { async connect() {
+    state.connects++;
     return {
       async query(sql) {
         if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) {
+          if (sql === "BEGIN") state.begins++;
           if (sql === "COMMIT") state.committed++;
           if (sql === "ROLLBACK") state.rolledBack++;
           return { rowCount: 0, rows: [] };
         }
-        if (sql.startsWith("SELECT set_config")) return { rowCount: 1, rows: [] };
+        if (sql.startsWith("SELECT set_config")) { state.tenantScopes++; return { rowCount: 1, rows: [] }; }
         if (sql.includes("FROM booking_operations\n") && sql.includes("FOR SHARE")) {
           state.attemptReads++;
           if (failAttemptRead) throw Error("attempt database unavailable");
@@ -58,7 +60,11 @@ test("loads attempt identity, state, idempotency key and fingerprint from persis
   assert.equal(result.idempotencyKey, booking.idempotency_key);
   assert.equal(h.state.attemptReads, 1);
   assert.equal(h.state.paymentReads, 1);
-  assert.equal(h.state.released, 2);
+  assert.equal(h.state.released, 1);
+  assert.equal(h.state.connects, 1);
+  assert.equal(h.state.begins, 1);
+  assert.equal(h.state.committed, 1);
+  assert.equal(h.state.tenantScopes, 1);
 });
 
 test("does not accept caller-supplied attempt data or fabricated payment proof", async () => {
@@ -84,10 +90,13 @@ test("rejects unowned or missing booking rows before payment evidence lookup", a
   });
   assert.equal(cross.action, "staff_review");
   assert.equal(h.state.paymentReads, 0);
+  assert.equal(h.state.released, 1);
+  assert.equal(h.state.committed, 1);
   const missing = harness({ bookingRow: null });
   const absent = await decidePersistedReservationRecovery({ db: missing.db, tenantId, bookingOperationId });
   assert.equal(absent.action, "staff_review");
   assert.equal(missing.state.paymentReads, 0);
+  assert.equal(missing.state.committed, 1);
 });
 
 test("maps persisted submitted and uncertain booking states conservatively", async () => {

@@ -68,6 +68,30 @@ test("a never-submitted attempt cannot create a reservation without complete per
   }
 });
 
+test("a bare paid flag without a persisted payment-session proof is rejected", () => {
+  const { paymentVerification, ...withoutProof } = attempt;
+  const result = decideReservationRecovery({
+    attempt: { ...withoutProof, state: "not_submitted", paymentStatus: "paid" },
+  });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.code, "verified_deposit_evidence_required");
+  assert.equal(result.mayCreateReservation, false);
+});
+
+test("payment proof must match the attempt's recorded amount and payment reference", () => {
+  for (const overrides of [
+    { depositAmountMinor: 4999 },
+    { paymentReference: "different-payment-reference" },
+    { currency: "USD" },
+  ]) {
+    const result = decideReservationRecovery({
+      attempt: { ...attempt, state: "not_submitted", ...overrides },
+    });
+    assert.equal(result.action, "staff_review");
+    assert.equal(result.mayCreateReservation, false);
+  }
+});
+
 test("a confirmed persisted attempt never creates another reservation", () => {
   const result = decideReservationRecovery({
     attempt: { ...attempt, state: "confirmed", providerReservationRef: "pms-reservation-123" },

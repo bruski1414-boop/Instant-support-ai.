@@ -34,7 +34,7 @@ function harness({ bookingRow = booking, paymentRows = [payment], failAttemptRea
           return { rowCount: 0, rows: [] };
         }
         if (sql.startsWith("SELECT set_config")) return { rowCount: 1, rows: [] };
-        if (sql.includes("FROM booking_operations") && sql.includes("FOR SHARE")) {
+        if (sql.includes("FROM booking_operations\n") && sql.includes("FOR SHARE")) {
           state.attemptReads++;
           if (failAttemptRead) throw Error("attempt database unavailable");
           return bookingRow ? { rowCount: 1, rows: [bookingRow] } : { rowCount: 0, rows: [] };

@@ -8,6 +8,7 @@ const REQUIRED_PROVIDER_METHODS = Object.freeze([
   "releaseHold",
   "confirmReservation",
   "getReservation",
+  "getReservationByIdempotencyKey",
 ]);
 
 function inspectBookingProvider(adapter) {

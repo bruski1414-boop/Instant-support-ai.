@@ -250,3 +250,6 @@ This remains a recovery foundation, not a production PMS worker. The submission-
 ## 14. Recovery lookup trust boundary
 
 The database-backed recovery service and worker do not accept a caller-supplied provider lookup result or caller-asserted provider capabilities. A lookup-shaped object supplied by an API caller, job payload, or model must never be treated as evidence that a reservation exists or is absent. Until a server-configured, tenant-authorized provider adapter performs the lookup and its response is validated against the persisted booking identity, uncertain submitted attempts remain in staff review. The pure recovery decision helper can test the required matching and final-absence rules, but that does not make arbitrary lookup input trustworthy. This deliberate fail-closed boundary prevents a fabricated "confirmed" record or "final not found" response from changing booking recovery decisions.
+
+
+Every `getReservationByIdempotencyKey` response, including `not_found`, must echo the exact lookup identity: `tenantId`, `bookingOperationId`, `idempotencyKey`, and `requestFingerprint`. The adapter validates that these fields are present before returning an actionable result. A provider response without the complete identity scope is rejected; a valid status alone is not sufficient evidence.

@@ -112,9 +112,10 @@ test("staff task dashboard creates, assigns, progresses, and completes a task sa
   assert.equal(state.task.status, "assigned", "a rejected stale update must not change the task");
 
   await page.getByRole("button", { name: "Start", exact: true }).click();
-  await page.getByText("In progress", { exact: true }).waitFor();
+  const taskList = page.locator("#taskList");
+  await taskList.getByText("In progress", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Complete", exact: true }).click();
-  await page.getByText("Completed", { exact: true }).waitFor();
+  await taskList.getByText("Completed", { exact: true }).waitFor();
 
   assert.equal(state.task.status, "completed");
   assert.equal(state.task.version, 4);

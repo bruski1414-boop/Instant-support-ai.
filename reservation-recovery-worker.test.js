@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const {
   preparePersistedReservationRecovery,
+  renewPreparedReservationRecovery,
   releasePreparedReservationRecovery,
 } = require("./reservation-recovery-worker");
 
@@ -28,8 +29,8 @@ const paidSession = {
   paid_at: new Date("2026-12-10T09:59:30.000Z"),
 };
 
-function harness({ leaseClaim = true, failAttempt = false } = {}) {
-  const state = { claimCalls: 0, attemptReads: 0, paymentReads: 0, releases: 0, commits: 0, rollbacks: 0, ownerHash: null };
+function harness({ leaseClaim = true, leaseRenew = true, failAttempt = false } = {}) {
+  const state = { claimCalls: 0, attemptReads: 0, paymentReads: 0, renewals: 0, releases: 0, commits: 0, rollbacks: 0, ownerHash: null };
   const db = { async connect() {
     return {
       async query(sql, params = []) {
@@ -41,6 +42,13 @@ function harness({ leaseClaim = true, failAttempt = false } = {}) {
           state.claimCalls++;
           state.ownerHash = params[2];
           return leaseClaim
+            ? { rowCount: 1, rows: [{ lease_expires_at: new Date(Date.now() + 60000), claim_count: 1 }] }
+            : { rowCount: 0, rows: [] };
+        }
+        if (sql.includes("UPDATE booking_recovery_leases") && sql.includes("now() + ($4::integer * interval")) {
+          state.renewals++;
+          state.renewHash = params[2];
+          return leaseRenew
             ? { rowCount: 1, rows: [{ lease_expires_at: new Date(Date.now() + 60000), claim_count: 1 }] }
             : { rowCount: 0, rows: [] };
         }
@@ -84,6 +92,7 @@ test("acquired lease gates the persisted decision and returns an owner token", a
   assert.equal(h.state.claimCalls, 1);
   assert.equal(h.state.attemptReads, 1);
   assert.equal(h.state.paymentReads, 1);
+  assert.equal(h.state.renewals, 1);
   assert.equal(typeof result.ownerToken, "string");
   assert.ok(Buffer.isBuffer(h.state.ownerHash));
   assert.deepEqual(h.state.ownerHash, crypto.createHash("sha256").update(result.ownerToken).digest());
@@ -98,6 +107,26 @@ test("caller can release the prepared lease using its owner token", async () => 
   assert.equal(released, true);
   assert.equal(h.state.releases, 1);
   assert.deepEqual(h.state.releaseHash, crypto.createHash("sha256").update(result.ownerToken).digest());
+});
+
+test("worker refuses to hand off a decision after losing its lease", async () => {
+  const h = harness({ leaseRenew: false });
+  const result = await preparePersistedReservationRecovery({ db: h.db, tenantId, bookingOperationId });
+  assert.equal(result.status, "lease_lost");
+  assert.equal(result.decision.action, "wait_for_existing_worker");
+  assert.equal(result.decision.mayCreateReservation, false);
+  assert.equal(result.ownerToken, undefined);
+});
+
+test("prepared worker can renew its lease during longer work", async () => {
+  const h = harness();
+  const prepared = await preparePersistedReservationRecovery({ db: h.db, tenantId, bookingOperationId });
+  const renewed = await renewPreparedReservationRecovery({
+    db: h.db, tenantId, bookingOperationId, ownerToken: prepared.ownerToken, leaseSeconds: 120,
+  });
+  assert.equal(renewed.renewed, true);
+  assert.equal(h.state.renewals, 2);
+  assert.deepEqual(h.state.renewHash, crypto.createHash("sha256").update(prepared.ownerToken).digest());
 });
 
 test("decision read failure releases the lease and propagates the error", async () => {

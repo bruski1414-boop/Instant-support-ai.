@@ -2,12 +2,14 @@
 
 const { PmsIntegrationError } = require("./pms-integration");
 
-function safeFailureCode(value) {
-  // Persist only stable, application-owned codes. Raw network/provider codes
-  // can disclose infrastructure details and are not a reliable retry signal.
-  return typeof value === "string" && /^PMS_[A-Z0-9_]{2,59}$/.test(value)
-    ? value
-    : "PMS_REQUEST_UNCERTAIN";
+function safeFailureCode(error) {
+  // Preserve only typed, application-owned errors. Raw network/provider codes
+  // can disclose infrastructure details and are not reliable retry signals.
+  if (error instanceof PmsIntegrationError &&
+      /^(?:PMS|BOOKING)_[A-Z0-9_]{2,59}$/.test(error.code || "")) {
+    return error.code;
+  }
+  return "PMS_REQUEST_UNCERTAIN";
 }
 
 /**
@@ -90,7 +92,7 @@ async function fulfilBooking(options = {}) {
     // reservation. Never classify it as a definitive failure or retry it.
     outcome = {
       status: "reconciliation_required",
-      failureCode: safeFailureCode(error && error.code),
+      failureCode: safeFailureCode(error),
     };
   }
 

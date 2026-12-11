@@ -8,6 +8,8 @@ const {
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  claimBookingFulfilment,
+  recordBookingFulfilmentOutcome,
 } = require("../payment-persistence");
 const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
 const {
@@ -211,6 +213,70 @@ async function run() {
     [organizationA, concurrentEvidence.eventId],
   );
   assert.equal(concurrentRows.rows[0].count, 1);
+
+  const recoveryBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_recovery_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, recoveryBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(recoveryBooking.id, {
+    eventId: "evt_recovery_" + tag,
+    paymentId: "pay_recovery_" + tag,
+  }));
+  const firstClaim = await claimBookingFulfilment(pool, organizationA, recoveryBooking.id);
+  assert.equal(firstClaim.claimed, true);
+  assert.equal(firstClaim.status, "in_progress");
+  assert.equal(firstClaim.attempts, 1);
+  const duplicateClaim = await claimBookingFulfilment(pool, organizationA, recoveryBooking.id);
+  assert.equal(duplicateClaim.claimed, false);
+  assert.equal(duplicateClaim.idempotencyKey, firstClaim.idempotencyKey);
+  assert.equal(duplicateClaim.status, "in_progress");
+  const uncertain = await recordBookingFulfilmentOutcome(
+    pool, organizationA, recoveryBooking.id, firstClaim.idempotencyKey,
+    { status: "reconciliation_required", failureCode: "PMS_TIMEOUT" },
+  );
+  assert.equal(uncertain.status, "reconciliation_required");
+  const blockedRetry = await claimBookingFulfilment(pool, organizationA, recoveryBooking.id);
+  assert.equal(blockedRetry.claimed, false);
+  assert.equal(blockedRetry.status, "reconciliation_required");
+  const reconciled = await recordBookingFulfilmentOutcome(
+    pool, organizationA, recoveryBooking.id, firstClaim.idempotencyKey,
+    { status: "confirmed", pmsBookingId: "PMS-RECOVERED-" + tag },
+  );
+  assert.equal(reconciled.status, "confirmed");
+  const duplicateConfirmation = await recordBookingFulfilmentOutcome(
+    pool, organizationA, recoveryBooking.id, firstClaim.idempotencyKey,
+    { status: "confirmed", pmsBookingId: "PMS-RECOVERED-" + tag },
+  );
+  assert.equal(duplicateConfirmation.duplicate, true);
+  const recoveredBookingRow = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [recoveryBooking.id, organizationA],
+  );
+  assert.equal(recoveredBookingRow.rows[0].state, "confirmed");
+
+  const retryBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_retry_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, retryBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(retryBooking.id, {
+    eventId: "evt_retry_" + tag,
+    paymentId: "pay_retry_" + tag,
+  }));
+  const retryClaim1 = await claimBookingFulfilment(pool, organizationA, retryBooking.id);
+  const definitiveFailure = await recordBookingFulfilmentOutcome(
+    pool, organizationA, retryBooking.id, retryClaim1.idempotencyKey,
+    { status: "failed", failureCode: "PMS_REJECTED" },
+  );
+  assert.equal(definitiveFailure.status, "failed");
+  const retryClaim2 = await claimBookingFulfilment(pool, organizationA, retryBooking.id);
+  assert.equal(retryClaim2.claimed, true);
+  assert.equal(retryClaim2.attempts, 2);
+  assert.equal(retryClaim2.idempotencyKey, retryClaim1.idempotencyKey);
+  const retriedConfirmation = await recordBookingFulfilmentOutcome(
+    pool, organizationA, retryBooking.id, retryClaim2.idempotencyKey,
+    { status: "confirmed", pmsBookingId: "PMS-RETRY-" + tag },
+  );
+  assert.equal(retriedConfirmation.status, "confirmed");
 
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",

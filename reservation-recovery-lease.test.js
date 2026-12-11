@@ -48,7 +48,7 @@ test("claims one lease with a random token while persisting only its hash", asyn
   assert.equal(claim.params[0], tenantId);
   assert.equal(claim.params[1], bookingOperationId);
   assert.ok(Buffer.isBuffer(claim.params[2]));
-  assert.equal(claim.params[2].toString("base64url"), result.ownerToken);
+  assert.deepEqual(claim.params[2], crypto.createHash("sha256").update(result.ownerToken).digest());
   assert.equal(claim.params[3], 60);
 });
 

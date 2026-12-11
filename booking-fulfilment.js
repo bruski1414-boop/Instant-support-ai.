@@ -3,7 +3,9 @@
 const { PmsIntegrationError } = require("./pms-integration");
 
 function safeFailureCode(value) {
-  return typeof value === "string" && /^[A-Z0-9_]{2,64}$/.test(value)
+  // Persist only stable, application-owned codes. Raw network/provider codes
+  // can disclose infrastructure details and are not a reliable retry signal.
+  return typeof value === "string" && /^PMS_[A-Z0-9_]{2,59}$/.test(value)
     ? value
     : "PMS_REQUEST_UNCERTAIN";
 }

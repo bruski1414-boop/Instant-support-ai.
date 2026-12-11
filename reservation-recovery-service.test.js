@@ -77,7 +77,7 @@ test("does not accept caller-supplied attempt data or fabricated payment proof",
   assert.notEqual(result.idempotencyKey, "attacker-chosen-key-0001");
 });
 
-test("rejects cross-tenant and missing booking rows before payment evidence lookup", async () => {
+test("rejects unowned or missing booking rows before payment evidence lookup", async () => {
   const h = harness();
   const cross = await decidePersistedReservationRecovery({
     db: h.db, tenantId, bookingOperationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",

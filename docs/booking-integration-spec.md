@@ -29,15 +29,19 @@ Do not choose a vendor based only on popularity. Confirm the actual hotel uses i
 
 Keep provider-specific code behind a small internal interface. The AI model must never call a PMS directly and must never construct provider HTTP requests.
 
-Proposed operations (only implement those officially supported by the chosen provider):
+The current provider capability gate requires these methods before an adapter can be treated as reservation-ready:
 - `searchAvailability(criteria)` — read-only search with dates, occupancy, and approved room/rate constraints.
 - `getOffer(offerReference)` — retrieve a current, provider-issued offer and its expiry.
-- `createReservation(confirmedOffer, guestDetails, idempotencyKey)` — create only after the guest has reviewed and explicitly confirmed the exact details.
-- `getReservation(providerReference)` — verify the authoritative reservation status.
-- `changeReservation(providerReference, approvedChanges, idempotencyKey)` — only after explicit guest confirmation and hotel policy checks.
-- `cancelReservation(providerReference, idempotencyKey)` — only after clear confirmation and presentation of any provider-returned cancellation terms.
+- `createHold(offer, guestDetails, idempotencyKey)` — obtain an authoritative inventory hold before payment.
+- `getHold(providerHoldReference)` — verify hold ownership/status/expiry.
+- `releaseHold(providerHoldReference, idempotencyKey)` — release an unsuccessful or expired hold.
+- `confirmReservation(providerHoldReference, verifiedPaymentEvidence, guestDetails, idempotencyKey)` — confirm only after verified deposit payment.
+- `getReservation(providerReference)` — verify the authoritative reservation status and persisted guest details.
+- `getReservationByIdempotencyKey(idempotencyKey)` — reconcile an ambiguous create/confirm outcome without blindly repeating a write.
 
-The adapter must return typed results such as `available`, `unavailable`, `needs_staff`, `pending`, `confirmed`, `rejected`, or `unknown`. A timeout or ambiguous response is `unknown`, never `confirmed`.
+The separate `booking-provider-result.js` contract validator checks provider response shapes, exact integer-minor-unit money, currency, references, and future offer/hold expiry. It accepts a reservation as confirmed only when the provider status is explicitly `confirmed`, a provider reservation reference exists, and guest details are confirmed persisted. Provider errors and ambiguous writes are mapped to `unknown` without automatic retry; callers must reconcile using the provider's idempotency lookup. Malformed responses fail closed to staff review. This is a provider-neutral contract and test harness, not a live PMS adapter.
+
+The adapter may also return `available`, `unavailable`, `held`, `confirmed`, `pending`, `rejected`, `needs_staff`, or `unknown`. A timeout or ambiguous response is `unknown`, never `confirmed`.
 
 ## 3. Guest confirmation and truthful responses
 

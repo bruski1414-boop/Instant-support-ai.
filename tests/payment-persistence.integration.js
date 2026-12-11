@@ -10,8 +10,8 @@ const {
   recordVerifiedDeposit,
 } = require("../payment-persistence");
 const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
-const { createPmsCredentialVault } = require("../pms-credential-vault");
 const {
+  createPaymentWebhookSecretVault,
   createPaymentWebhookConnection,
   resolvePaymentWebhookConnection,
   revokePaymentWebhookConnection,
@@ -120,7 +120,7 @@ async function run() {
   );
   assert.equal(untouched.rows[0].state, "payment_pending");
 
-  const paymentVault = createPmsCredentialVault(randomBytes(32).toString("base64"));
+  const paymentVault = createPaymentWebhookSecretVault(randomBytes(32).toString("base64"));
   const firstConnection = await createPaymentWebhookConnection(pool, paymentVault, {
     organizationId: organizationA,
     provider: "testpay",

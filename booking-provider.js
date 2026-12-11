@@ -54,7 +54,7 @@ function safeProviderResult(method, raw) {
     releaseHold: ["providerHoldRef"],
     confirmReservation: ["providerReservationRef", "providerStatus", "guestDetailsPersisted"],
     getReservation: ["providerReservationRef", "providerStatus", "guestDetailsPersisted"],
-    getReservationByIdempotencyKey: ["providerReservationRef", "providerStatus", "guestDetailsPersisted"],
+    getReservationByIdempotencyKey: ["providerReservationRef", "providerStatus", "guestDetailsPersisted", "authoritative", "absenceFinal"],
   };
   if (method === "searchAvailability") {
     return {

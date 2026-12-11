@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, randomBytes, createHash } = require("node:crypto");
 const { Pool } = require("pg");
 const {
   ensurePaymentSchema,
@@ -10,6 +10,12 @@ const {
   recordVerifiedDeposit,
 } = require("../payment-persistence");
 const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
+const { createPmsCredentialVault } = require("../pms-credential-vault");
+const {
+  createPaymentWebhookConnection,
+  resolvePaymentWebhookConnection,
+  revokePaymentWebhookConnection,
+} = require("../payment-connection-vault");
 
 if (process.env.CI !== "true" || process.env.VEYRA_TENANT_TEST_DATABASE !== "true") {
   throw new Error("Refusing to run payment persistence integration tests outside the dedicated CI database.");
@@ -114,21 +120,47 @@ async function run() {
   );
   assert.equal(untouched.rows[0].state, "payment_pending");
 
+  const paymentVault = createPmsCredentialVault(randomBytes(32).toString("base64"));
+  const firstConnection = await createPaymentWebhookConnection(pool, paymentVault, {
+    organizationId: organizationA,
+    provider: "testpay",
+    secret: "integration-secret-long-enough",
+  });
+  const firstTokenHash = createHash("sha256").update(firstConnection.endpointToken).digest("hex");
+  const firstStoredConnection = await pool.query(
+    "SELECT endpoint_token_sha256,encrypted_secret FROM payment_webhook_connections WHERE organization_id=$1 AND provider=$2",
+    [organizationA, "testpay"],
+  );
+  assert.equal(firstStoredConnection.rowCount, 1);
+  assert.equal(firstStoredConnection.rows[0].endpoint_token_sha256, firstTokenHash);
+  assert.equal(firstStoredConnection.rows[0].encrypted_secret.includes("integration-secret-long-enough"), false);
+  assert.equal(firstStoredConnection.rows[0].endpoint_token_sha256.includes(firstConnection.endpointToken), false);
+  assert.deepEqual(
+    await resolvePaymentWebhookConnection(pool, paymentVault, firstConnection.endpointToken),
+    { organizationId: organizationA, provider: "testpay", secret: "integration-secret-long-enough" },
+  );
+  const rotatedConnection = await createPaymentWebhookConnection(pool, paymentVault, {
+    organizationId: organizationA,
+    provider: "testpay",
+    secret: "rotated-integration-secret-long-enough",
+  });
+  assert.equal(await resolvePaymentWebhookConnection(pool, paymentVault, firstConnection.endpointToken), null);
+  assert.deepEqual(
+    await resolvePaymentWebhookConnection(pool, paymentVault, rotatedConnection.endpointToken),
+    { organizationId: organizationA, provider: "testpay", secret: "rotated-integration-secret-long-enough" },
+  );
+
   const webhookBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_webhook_" + tag),
   );
   await markBookingPaymentPending(pool, organizationA, webhookBooking.id);
-  const endpointToken = "integration_endpoint_token_" + tag;
+  const endpointToken = rotatedConnection.endpointToken;
   let resolverCalls = 0;
   const webhookHandler = createPaymentWebhookRequestHandler({
     async resolveConnection(token) {
       resolverCalls += 1;
       assert.equal(token, endpointToken);
-      return {
-        organizationId: organizationA,
-        provider: "testpay",
-        secret: "integration-secret-long-enough",
-      };
+      return resolvePaymentWebhookConnection(pool, paymentVault, token);
     },
     providerVerifiers: {
       testpay: ({ rawBody }) => {
@@ -156,6 +188,9 @@ async function run() {
     [webhookBooking.id, organizationA],
   );
   assert.equal(persistedWebhookBooking.rows[0].state, "payment_verified");
+  assert.equal(await revokePaymentWebhookConnection(pool, organizationA, "testpay"), true);
+  assert.equal(await resolvePaymentWebhookConnection(pool, paymentVault, endpointToken), null);
+  assert.equal(await revokePaymentWebhookConnection(pool, organizationA, "testpay"), false);
 
   const concurrentBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_concurrent_" + tag),

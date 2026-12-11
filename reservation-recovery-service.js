@@ -1,29 +1,27 @@
 "use strict";
 
+const { loadPersistedReservationAttempt } = require("./reservation-recovery-attempt");
 const { loadVerifiedReservationPaymentEvidence } = require("./reservation-payment-evidence");
 const { decideReservationRecovery } = require("./reservation-recovery");
 
 /**
- * Connects tenant-scoped persisted payment evidence to the pure recovery
- * decision. The attempt and provider lookup must already be loaded by the
- * authenticated recovery caller; this function never calls a PMS or creates
- * a reservation.
+ * Loads the recovery attempt from the authenticated tenant's booking row.
+ * No caller-supplied attempt fields are accepted. This is a read/decision
+ * boundary only: it does not claim a work lease, mutate booking state, or call a PMS.
  */
 async function decidePersistedReservationRecovery({
-  db, tenantId, attempt, lookup, providerCapabilities,
+  db, tenantId, bookingOperationId, lookup, providerCapabilities,
 } = {}) {
-  if (!attempt || typeof attempt !== "object" || Array.isArray(attempt) ||
-      attempt.tenantId !== tenantId ||
-      typeof attempt.bookingOperationId !== "string") {
-    return { action: "staff_review", code: "invalid_or_unscoped_recovery_attempt", mayCreateReservation: false };
+  const attempt = await loadPersistedReservationAttempt({ db, tenantId, bookingOperationId });
+  if (!attempt) {
+    return { action: "staff_review", code: "persisted_recovery_attempt_not_found_or_invalid", mayCreateReservation: false };
   }
 
   const evidence = await loadVerifiedReservationPaymentEvidence({
     db, tenantId, bookingOperationId: attempt.bookingOperationId,
   });
 
-  // Never trust payment proof supplied by the caller. Replace it exclusively
-  // with proof loaded from the tenant-scoped booking/payment-session records.
+  // Payment evidence is independently reloaded from the tenant-scoped ledger.
   const trustedAttempt = {
     ...attempt,
     paymentSessionId: evidence?.paymentSessionId,

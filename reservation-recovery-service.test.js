@@ -67,6 +67,30 @@ test("loads attempt identity, state, idempotency key and fingerprint from persis
   assert.equal(h.state.tenantScopes, 1);
 });
 
+
+test("invalid tenant or booking identifiers are rejected before opening a database connection", async () => {
+  const h = harness();
+  const result = await decidePersistedReservationRecovery({
+    db: h.db, tenantId: "not-a-uuid", bookingOperationId,
+  });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.code, "invalid_tenant_or_booking_identifier");
+  assert.equal(result.mayCreateReservation, false);
+  assert.equal(h.state.connects, 0);
+});
+
+test("missing or duplicate verified payment evidence fails closed in the shared transaction", async () => {
+  for (const paymentRows of [[], [payment, { ...payment, payment_session_id: "44444444-4444-4444-8444-444444444444" }]]) {
+    const h = harness({ paymentRows });
+    const result = await decidePersistedReservationRecovery({ db: h.db, tenantId, bookingOperationId });
+    assert.equal(result.action, "staff_review");
+    assert.equal(result.mayCreateReservation, false);
+    assert.equal(h.state.connects, 1);
+    assert.equal(h.state.released, 1);
+    assert.equal(h.state.committed, 1);
+  }
+});
+
 test("does not accept caller-supplied attempt data or fabricated payment proof", async () => {
   const h = harness({ paymentRows: [] });
   const result = await decidePersistedReservationRecovery({

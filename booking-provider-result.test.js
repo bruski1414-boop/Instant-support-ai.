@@ -1,0 +1,61 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { validateProviderOutcome } = require("./booking-provider-result");
+
+const NOW = new Date("2026-12-11T12:00:00.000Z");
+const FUTURE = "2026-12-11T13:00:00.000Z";
+const OFFER = { offerReference: "offer-1", roomTypeReference: "room-1", totalAmountMinor: 250000, currency: "EUR", expiresAt: FUTURE };
+const HOLD = { status: "held", providerHoldRef: "hold-1", providerHoldStatus: "held", holdExpiresAt: FUTURE };
+const RESERVATION = { status: "confirmed", providerReservationRef: "res-1", providerStatus: "confirmed", guestDetailsPersisted: true };
+
+test("availability is actionable only with at least one complete, unexpired provider offer", () => {
+  assert.deepEqual(validateProviderOutcome("searchAvailability", { status: "available", offers: [OFFER] }, { now: NOW }), { ok: true, status: "available", actionable: true });
+  assert.equal(validateProviderOutcome("searchAvailability", { status: "available", offers: [] }, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("searchAvailability", { status: "unavailable" }, { now: NOW }).status, "unavailable");
+  assert.equal(validateProviderOutcome("searchAvailability", { status: "available", offers: [{ ...OFFER, expiresAt: "2026-12-11T11:00:00.000Z" }] }, { now: NOW }).ok, false);
+});
+
+test("offer lookup requires provider references, exact money and future expiry", () => {
+  assert.equal(validateProviderOutcome("getOffer", { status: "available", ...OFFER }, { now: NOW }).actionable, true);
+  assert.equal(validateProviderOutcome("getOffer", { status: "available", ...OFFER, totalAmountMinor: 0 }, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("getOffer", { status: "available", ...OFFER, currency: "eur" }, { now: NOW }).ok, false);
+});
+
+test("a hold is accepted only with authoritative provider reference and future expiry", () => {
+  assert.equal(validateProviderOutcome("createHold", HOLD, { now: NOW }).status, "held");
+  for (const bad of [
+    { ...HOLD, providerHoldStatus: "pending" },
+    { ...HOLD, providerHoldRef: "" },
+    { ...HOLD, holdExpiresAt: "invalid" },
+    { ...HOLD, holdExpiresAt: "2026-12-11T11:59:00.000Z" },
+  ]) assert.equal(validateProviderOutcome("createHold", bad, { now: NOW }).ok, false);
+});
+
+test("reservation confirmation requires authoritative status, reference and persisted guest details", () => {
+  assert.equal(validateProviderOutcome("confirmReservation", RESERVATION, { now: NOW }).status, "confirmed");
+  assert.equal(validateProviderOutcome("getReservation", { ...RESERVATION, guestDetailsPersisted: false }, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", { ...RESERVATION, providerStatus: "pending" }, { now: NOW }).ok, false);
+});
+
+test("pending, unknown, rejected and staff-required results are never promoted", () => {
+  for (const status of ["pending", "unknown", "rejected", "needs_staff"]) {
+    const result = validateProviderOutcome("confirmReservation", { status }, { now: NOW });
+    assert.equal(result.ok, true);
+    assert.equal(result.actionable, false);
+    assert.equal(result.status, status);
+  }
+});
+
+test("invalid shapes, unsupported methods and invalid clocks fail closed", () => {
+  assert.equal(validateProviderOutcome("createHold", null, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("madeUpMethod", { status: "confirmed" }, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("createHold", HOLD, { now: "not-a-date" }).ok, false);
+});
+
+test("release is acknowledged only by an explicit terminal provider outcome", () => {
+  assert.equal(validateProviderOutcome("releaseHold", { status: "rejected" }, { now: NOW }).ok, true);
+  assert.equal(validateProviderOutcome("releaseHold", { status: "unknown" }, { now: NOW }).actionable, false);
+  assert.equal(validateProviderOutcome("releaseHold", { status: "held" }, { now: NOW }).ok, false);
+});

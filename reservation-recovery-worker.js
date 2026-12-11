@@ -1,6 +1,6 @@
 "use strict";
 
-const { claimReservationRecoveryLease, releaseReservationRecoveryLease } =
+const { claimReservationRecoveryLease, renewReservationRecoveryLease, releaseReservationRecoveryLease } =
   require("./reservation-recovery-lease");
 const { decidePersistedReservationRecovery } =
   require("./reservation-recovery-service");
@@ -30,6 +30,17 @@ async function preparePersistedReservationRecovery({
       db, tenantId, bookingOperationId, lookup, providerCapabilities,
     });
 
+    const renewed = await renewReservationRecoveryLease({
+      db, tenantId, bookingOperationId, ownerToken: lease.ownerToken, leaseSeconds,
+    });
+    if (!renewed.renewed) {
+      return {
+        status: "lease_lost",
+        code: renewed.code,
+        decision: { action: "wait_for_existing_worker", mayCreateReservation: false },
+      };
+    }
+
     if (decision.action === "staff_review" || decision.action === "already_confirmed") {
       await releaseReservationRecoveryLease({
         db, tenantId, bookingOperationId, ownerToken: lease.ownerToken,
@@ -40,7 +51,7 @@ async function preparePersistedReservationRecovery({
     return {
       status: "claimed",
       ownerToken: lease.ownerToken,
-      leaseExpiresAt: lease.leaseExpiresAt,
+      leaseExpiresAt: renewed.leaseExpiresAt,
       claimCount: lease.claimCount,
       decision,
     };
@@ -50,6 +61,14 @@ async function preparePersistedReservationRecovery({
     }).catch(() => false);
     throw error;
   }
+}
+
+async function renewPreparedReservationRecovery({
+  db, tenantId, bookingOperationId, ownerToken, leaseSeconds = 60,
+} = {}) {
+  return renewReservationRecoveryLease({
+    db, tenantId, bookingOperationId, ownerToken, leaseSeconds,
+  });
 }
 
 async function releasePreparedReservationRecovery({
@@ -62,5 +81,6 @@ async function releasePreparedReservationRecovery({
 
 module.exports = {
   preparePersistedReservationRecovery,
+  renewPreparedReservationRecovery,
   releasePreparedReservationRecovery,
 };

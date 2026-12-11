@@ -4,6 +4,8 @@ const { loadPersistedReservationAttempt } = require("./reservation-recovery-atte
 const { loadVerifiedReservationPaymentEvidence } = require("./reservation-payment-evidence");
 const { decideReservationRecovery } = require("./reservation-recovery");
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /**
  * Reads the booking and its successful payment session under one PostgreSQL
  * transaction. Both rows remain share-locked until the decision inputs have
@@ -15,6 +17,13 @@ async function decidePersistedReservationRecovery({
 } = {}) {
   if (!db || typeof db.connect !== "function") {
     throw new TypeError("database connection pool is required");
+  }
+  if (!UUID.test(tenantId || "") || !UUID.test(bookingOperationId || "")) {
+    return {
+      action: "staff_review",
+      code: "invalid_tenant_or_booking_identifier",
+      mayCreateReservation: false,
+    };
   }
   const client = await db.connect();
   try {

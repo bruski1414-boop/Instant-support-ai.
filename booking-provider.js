@@ -1,5 +1,7 @@
 "use strict";
 
+const { validateProviderOutcome } = require("./booking-provider-result");
+
 const REQUIRED_PROVIDER_METHODS = Object.freeze([
   "searchAvailability",
   "getOffer",
@@ -43,4 +45,22 @@ function requireBookingProvider(adapter) {
   return adapter;
 }
 
-module.exports = { REQUIRED_PROVIDER_METHODS, inspectBookingProvider, requireBookingProvider };
+
+async function invokeBookingProvider(adapter, method, args = [], options = {}) {
+  const provider = requireBookingProvider(adapter);
+  if (!REQUIRED_PROVIDER_METHODS.includes(method)) {
+    return { ok: false, status: "needs_staff", actionable: false, code: "unsupported_provider_method" };
+  }
+  try {
+    const raw = await provider[method](...args);
+    const validated = validateProviderOutcome(method, raw, options);
+    if (!validated.ok || !validated.actionable) return validated;
+    return { ...validated, result: raw };
+  } catch {
+    // A timeout/error after a write may mean the provider completed the action.
+    // Never retry here or report success; reconciliation must query by idempotency key.
+    return { ok: true, status: "unknown", actionable: false, reasonCode: "provider_call_outcome_unknown" };
+  }
+}
+
+module.exports = { REQUIRED_PROVIDER_METHODS, inspectBookingProvider, requireBookingProvider, invokeBookingProvider };

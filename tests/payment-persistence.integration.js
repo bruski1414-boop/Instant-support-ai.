@@ -9,6 +9,7 @@ const {
   markBookingPaymentPending,
   recordVerifiedDeposit,
 } = require("../payment-persistence");
+const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
 
 if (process.env.CI !== "true" || process.env.VEYRA_TENANT_TEST_DATABASE !== "true") {
   throw new Error("Refusing to run payment persistence integration tests outside the dedicated CI database.");
@@ -113,11 +114,54 @@ async function run() {
   );
   assert.equal(untouched.rows[0].state, "payment_pending");
 
+  const webhookBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_webhook_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, webhookBooking.id);
+  const endpointToken = "integration_endpoint_token_" + tag;
+  let resolverCalls = 0;
+  const webhookHandler = createPaymentWebhookRequestHandler({
+    async resolveConnection(token) {
+      resolverCalls += 1;
+      assert.equal(token, endpointToken);
+      return {
+        organizationId: organizationA,
+        provider: "testpay",
+        secret: "integration-secret-long-enough",
+      };
+    },
+    providerVerifiers: {
+      testpay: ({ rawBody }) => {
+        assert.equal(rawBody.toString("utf8"), "{\\"event\\":\\"verified\\"}");
+        return evidence(webhookBooking.id, {
+          eventId: "evt_handler_" + tag,
+          paymentId: "pay_handler_" + tag,
+        });
+      },
+    },
+    async recordDeposit(organizationId, provider, verifiedEvidence) {
+      return recordVerifiedDeposit(pool, organizationId, provider, verifiedEvidence);
+    },
+  });
+  const webhookResponse = await webhookHandler({
+    endpointToken,
+    headers: { "x-test-signature": "valid" },
+    rawBody: Buffer.from("{\\"event\\":\\"verified\\"}"),
+  });
+  assert.equal(webhookResponse.status, 200);
+  assert.equal(webhookResponse.body.state, "payment_verified");
+  assert.equal(resolverCalls, 1);
+  const persistedWebhookBooking = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [webhookBooking.id, organizationA],
+  );
+  assert.equal(persistedWebhookBooking.rows[0].state, "payment_verified");
+
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],
   );
-  assert.equal(savedEvents.rows[0].count, 1);
+  assert.equal(savedEvents.rows[0].count, 2);
 }
 
 run()

@@ -230,6 +230,13 @@ The helper is a decision boundary, not a durable queue, lock, PMS integration, o
 
 ## 13. Database-backed recovery service adapter
 
+`reservation-recovery-service.js` now accepts only the authenticated `tenantId` and `bookingOperationId`; it no longer accepts a caller-supplied recovery attempt. The new `reservation-recovery-attempt.js` loader reads the booking operation under transaction-local tenant scope and a row share lock, then derives the recovery state and idempotency key from persisted booking data. It derives a stable SHA-256 request fingerprint from a canonical ordered set of persisted booking fields, rather than trusting a supplied fingerprint. The state mapping is conservative: `payment_verified` means never submitted; `reservation_confirm_pending` means submitted; `confirmation_unknown`, `reconciliation_required`, and `staff_review` mean uncertain; and `confirmed` is terminal. Unsupported states, missing rows, invalid identifiers, and malformed persisted fields fail closed.
+
+The service then independently loads the successful payment-session evidence from the tenant-scoped ledger. A caller cannot downgrade an uncertain persisted state by passing a fabricated attempt, idempotency key, request fingerprint, or paid flag. The adapter remains read/decision-only: it does not claim a durable work lease, atomically transition the booking row, persist a separate reservation-attempt record, or call a PMS. The attempt and payment evidence are currently read in separate transactions, so a production worker still needs an atomic claim/lease and a single consistent transaction boundary before any external create request is enabled.
+
+The earlier service description below is retained as historical context but the public function signature has changed: callers must pass `bookingOperationId`, not an `attempt` object.
+
+
 `reservation-recovery-service.js` now joins the persisted payment-evidence loader to the pure recovery decision function. It checks that the supplied attempt tenant matches the authenticated tenant, loads payment proof itself using the tenant-scoped database transaction, and overwrites any caller-supplied payment fields with that database result. If no unique valid payment session exists, caller-provided payment flags or fabricated proof cannot authorize submission or retry.
 
 The adapter deliberately does not send PMS requests, update booking state, or claim that its `attempt` and `lookup` arguments have been loaded safely. The caller must load the attempt from tenant-scoped persisted state and obtain provider lookup results through an authenticated provider adapter. This is an integration seam with tests, not yet the production recovery worker or a live PMS integration.

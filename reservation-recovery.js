@@ -4,6 +4,8 @@ const SAFE_KEY = /^[A-Za-z0-9._:-]{16,128}$/;
 const SAFE_REF = /^[A-Za-z0-9._:-]{1,200}$/;
 const SAFE_TENANT = /^[A-Za-z0-9._:-]{1,128}$/;
 const CURRENCY = /^[A-Z]{3}$/;
+const SAFE_PROVIDER = /^[a-z0-9._:-]{1,80}$/;
+const SAFE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATES = new Set(["not_submitted", "submitted", "unknown", "rejected", "confirmed"]);
 
 function review(code) {
@@ -18,6 +20,12 @@ function hasVerifiedDeposit(attempt) {
     !Array.isArray(payment) &&
     payment.source === "booking_payment_session" &&
     payment.status === "succeeded" &&
+    SAFE_SESSION_ID.test(attempt.paymentSessionId || "") &&
+    payment.paymentSessionId === attempt.paymentSessionId &&
+    SAFE_PROVIDER.test(attempt.paymentProviderSystem || "") &&
+    payment.providerSystem === attempt.paymentProviderSystem &&
+    SAFE_REF.test(attempt.paymentProviderSessionRef || "") &&
+    payment.providerSessionRef === attempt.paymentProviderSessionRef &&
     payment.tenantId === attempt.tenantId &&
     payment.bookingOperationId === attempt.bookingOperationId &&
     SAFE_REF.test(payment.providerPaymentRef || "") &&

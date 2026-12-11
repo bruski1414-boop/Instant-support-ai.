@@ -75,3 +75,29 @@ test("idempotency lookup accepts only an explicitly authoritative final absence"
     status: "not_found", authoritative: true,
   }, { now: NOW }).ok, false);
 });
+
+
+test("idempotency lookup requires a complete identity scope for both found and absent results", () => {
+  const identity = {
+    tenantId: "tenant-0001",
+    bookingOperationId: "booking-0001",
+    idempotencyKey: "veyra-create-00000001",
+    requestFingerprint: "fingerprint-0001",
+  };
+  assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", {
+    ...RESERVATION, ...identity,
+  }, { now: NOW }).actionable, true);
+  assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", {
+    status: "not_found", authoritative: true, absenceFinal: true, ...identity,
+  }, { now: NOW }).actionable, true);
+  for (const key of Object.keys(identity)) {
+    const incomplete = { ...identity };
+    delete incomplete[key];
+    assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", {
+      ...RESERVATION, ...incomplete,
+    }, { now: NOW }).ok, false);
+    assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", {
+      status: "not_found", authoritative: true, absenceFinal: true, ...incomplete,
+    }, { now: NOW }).ok, false);
+  }
+});

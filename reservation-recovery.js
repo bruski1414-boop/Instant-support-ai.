@@ -2,6 +2,7 @@
 
 const SAFE_KEY = /^[A-Za-z0-9._:-]{16,128}$/;
 const SAFE_REF = /^[A-Za-z0-9._:-]{1,200}$/;
+const SAFE_TENANT = /^[A-Za-z0-9._:-]{1,128}$/;
 const STATES = new Set(["not_submitted", "submitted", "unknown", "rejected", "confirmed"]);
 
 function review(code) {
@@ -16,6 +17,7 @@ function review(code) {
 function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} } = {}) {
   if (!attempt || typeof attempt !== "object" || Array.isArray(attempt) ||
       !STATES.has(attempt.state) ||
+      !SAFE_TENANT.test(attempt.tenantId || "") ||
       !SAFE_KEY.test(attempt.idempotencyKey || "") ||
       !SAFE_KEY.test(attempt.bookingOperationId || "") ||
       !SAFE_KEY.test(attempt.requestFingerprint || "")) {
@@ -56,7 +58,9 @@ function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} 
 
   if (lookup.status === "found") {
     const reservation = lookup.reservation;
-    if (!reservation || reservation.bookingOperationId !== attempt.bookingOperationId ||
+    if (!reservation ||
+        reservation.tenantId !== attempt.tenantId ||
+        reservation.bookingOperationId !== attempt.bookingOperationId ||
         reservation.idempotencyKey !== attempt.idempotencyKey ||
         reservation.requestFingerprint !== attempt.requestFingerprint ||
         !SAFE_REF.test(reservation.providerReservationRef || "")) {

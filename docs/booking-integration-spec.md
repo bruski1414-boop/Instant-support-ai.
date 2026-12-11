@@ -43,6 +43,8 @@ The separate `booking-provider-result.js` contract validator checks provider res
 
 The adapter may also return `available`, `unavailable`, `held`, `confirmed`, `pending`, `rejected`, `needs_staff`, or `unknown`. A timeout or ambiguous response is `unknown`, never `confirmed`.
 
+Provider responses are passed through a strict allowlist before being returned to application code. Unknown fields (including vendor credentials or diagnostic payloads accidentally attached to a response) are discarded. Expiry timestamps must contain a real calendar date and be in the future. Keep provider-specific raw responses out of guest messages and ordinary application logs; if diagnostics are required, redact them and restrict access.
+
 ## 3. Guest confirmation and truthful responses
 
 Before creating or changing a reservation, show the guest a final summary of:

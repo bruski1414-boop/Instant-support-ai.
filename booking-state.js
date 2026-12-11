@@ -60,7 +60,9 @@ function hasText(value, maxLength = 200) {
   return typeof value === "string" && value.trim().length > 0 && value.trim().length <= maxLength;
 }
 
-function transitionBooking(current, nextState, evidence = {}) {
+function transitionBooking(current, nextState, evidence = {}, options = {}) {
+  const suppliedNow = options.now instanceof Date ? options.now.getTime() : options.now;
+  const nowMs = Number.isFinite(suppliedNow) ? suppliedNow : Date.now();
   if (!current || !STATES.includes(current.state)) {
     return { ok: false, code: "invalid_current_state" };
   }
@@ -73,7 +75,7 @@ function transitionBooking(current, nextState, evidence = {}) {
 
   if (nextState === "held") {
     const expiry = Date.parse(evidence.holdExpiresAt || "");
-    if (evidence.providerHoldStatus !== "held" || !evidence.providerHoldRef || !Number.isFinite(expiry) || expiry <= Date.now()) {
+    if (evidence.providerHoldStatus !== "held" || !evidence.providerHoldRef || !Number.isFinite(expiry) || expiry <= nowMs) {
       return { ok: false, code: "valid_provider_hold_required" };
     }
   }
@@ -81,10 +83,10 @@ function transitionBooking(current, nextState, evidence = {}) {
   if (nextState === "payment_pending") {
     const holdExpiry = Date.parse(current.holdExpiresAt || "");
     if (current.state !== "held" || !current.providerHoldRef ||
-        !Number.isFinite(holdExpiry) || holdExpiry <= Date.now()) {
+        !Number.isFinite(holdExpiry) || holdExpiry <= nowMs) {
       return { ok: false, code: "active_provider_hold_required" };
     }
-    if (!Number.isFinite(Number(current.depositAmount)) || Number(current.depositAmount) <= 0) {
+    if (amountToMinorUnits(current.depositAmount) === null || amountToMinorUnits(current.depositAmount) <= 0) {
       return { ok: false, code: "valid_deposit_amount_required" };
     }
   }
@@ -105,7 +107,7 @@ function transitionBooking(current, nextState, evidence = {}) {
 
     if (evidence.paymentVerified !== true || !hasText(evidence.paymentReference) ||
         !["signed_webhook", "server_lookup"].includes(evidence.paymentVerificationSource) ||
-        !Number.isFinite(verifiedAt) || verifiedAt > Date.now() ||
+        !Number.isFinite(verifiedAt) || verifiedAt > nowMs ||
         !operationMatches || !amountMatches || !currencyMatches) {
       return { ok: false, code: "verified_payment_evidence_required" };
     }

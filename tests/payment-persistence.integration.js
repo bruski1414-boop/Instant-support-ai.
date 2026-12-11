@@ -1,0 +1,129 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { Pool } = require("pg");
+const {
+  ensurePaymentSchema,
+  createBookingIntent,
+  markBookingPaymentPending,
+  recordVerifiedDeposit,
+} = require("../payment-persistence");
+
+if (process.env.CI !== "true" || process.env.VEYRA_TENANT_TEST_DATABASE !== "true") {
+  throw new Error("Refusing to run payment persistence integration tests outside the dedicated CI database.");
+}
+if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required.");
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_SSL === "false" ? false : undefined,
+});
+const tag = randomUUID().replace(/-/g, "").slice(0, 12);
+let organizationA;
+let organizationB;
+
+function bookingInput(key = "booking_req_" + tag) {
+  return {
+    guestName: "Integration Guest",
+    guestPhone: "+66812345678",
+    checkIn: "2027-02-10",
+    checkOut: "2027-02-13",
+    roomTypeId: "ocean-villa",
+    guestCount: 2,
+    totalAmountMinor: 300001,
+    depositAmountMinor: 150001,
+    currency: "THB",
+    idempotencyKey: key,
+  };
+}
+
+function evidence(bookingId, overrides = {}) {
+  return {
+    signatureVerified: true,
+    eventId: "evt_" + tag,
+    bookingId,
+    paymentId: "pay_" + tag,
+    amountMinor: 150001,
+    currency: "THB",
+    status: "succeeded",
+    ...overrides,
+  };
+}
+
+async function run() {
+  await ensurePaymentSchema(pool);
+  const a = await pool.query(
+    "INSERT INTO organizations(name,slug) VALUES($1,$2) RETURNING id",
+    ["Payment Test A " + tag, "payment-test-a-" + tag],
+  );
+  const b = await pool.query(
+    "INSERT INTO organizations(name,slug) VALUES($1,$2) RETURNING id",
+    ["Payment Test B " + tag, "payment-test-b-" + tag],
+  );
+  organizationA = a.rows[0].id;
+  organizationB = b.rows[0].id;
+
+  const created = await createBookingIntent(pool, organizationA, bookingInput());
+  assert.equal(created.duplicate, false);
+  assert.equal(created.state, "awaiting_payment");
+
+  const replay = await createBookingIntent(pool, organizationA, bookingInput());
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.id, created.id);
+
+  await assert.rejects(
+    () => createBookingIntent(pool, organizationA, { ...bookingInput(), guestName: "Different Guest" }),
+    error => error.code === "BOOKING_IDEMPOTENCY_CONFLICT",
+  );
+
+  await markBookingPaymentPending(pool, organizationA, created.id);
+  const recorded = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
+  assert.deepEqual(recorded, { accepted: true, duplicate: false, state: "payment_verified" });
+
+  const duplicate = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
+  assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "payment_verified" });
+
+  await assert.rejects(
+    () => recordVerifiedDeposit(pool, organizationB, "testpay", evidence(created.id)),
+    error => error.code === "BOOKING_NOT_FOUND",
+  );
+
+  await assert.rejects(
+    () => recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id, { paymentId: "different-payment" })),
+    error => error.code === "WEBHOOK_EVENT_ID_COLLISION",
+  );
+
+  const mismatchBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_mismatch_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, mismatchBooking.id);
+  await assert.rejects(
+    () => recordVerifiedDeposit(pool, organizationA, "testpay",
+      evidence(mismatchBooking.id, { eventId: "evt_mismatch_" + tag, paymentId: "pay_mismatch_" + tag, amountMinor: 150000 })),
+    error => error.code === "PAYMENT_AMOUNT_MISMATCH",
+  );
+  const untouched = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [mismatchBooking.id, organizationA],
+  );
+  assert.equal(untouched.rows[0].state, "payment_pending");
+
+  const savedEvents = await pool.query(
+    "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
+    [organizationA],
+  );
+  assert.equal(savedEvents.rows[0].count, 1);
+}
+
+run()
+  .then(() => process.stdout.write("Payment persistence PostgreSQL integration tests passed.\n"))
+  .catch(error => {
+    process.stderr.write((error.stack || error.message) + "\n");
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    if (organizationA) await pool.query("DELETE FROM organizations WHERE id=$1", [organizationA]).catch(() => {});
+    if (organizationB) await pool.query("DELETE FROM organizations WHERE id=$1", [organizationB]).catch(() => {});
+    await pool.end();
+  });

@@ -46,6 +46,32 @@ function requireBookingProvider(adapter) {
 }
 
 
+function safeProviderResult(method, raw) {
+  const fields = {
+    getOffer: ["offerReference", "roomTypeReference", "totalAmountMinor", "currency", "expiresAt"],
+    createHold: ["providerHoldRef", "providerHoldStatus", "holdExpiresAt"],
+    getHold: ["providerHoldRef", "providerHoldStatus", "holdExpiresAt"],
+    releaseHold: ["providerHoldRef"],
+    confirmReservation: ["providerReservationRef", "providerStatus", "guestDetailsPersisted"],
+    getReservation: ["providerReservationRef", "providerStatus", "guestDetailsPersisted"],
+    getReservationByIdempotencyKey: ["providerReservationRef", "providerStatus", "guestDetailsPersisted"],
+  };
+  if (method === "searchAvailability") {
+    return {
+      offers: raw.offers.map(offer => ({
+        offerReference: offer.offerReference,
+        roomTypeReference: offer.roomTypeReference,
+        totalAmountMinor: offer.totalAmountMinor,
+        currency: offer.currency,
+        expiresAt: offer.expiresAt,
+      })),
+    };
+  }
+  const result = {};
+  for (const field of fields[method] || []) result[field] = raw[field];
+  return result;
+}
+
 async function invokeBookingProvider(adapter, method, args = [], options = {}) {
   const provider = requireBookingProvider(adapter);
   if (!REQUIRED_PROVIDER_METHODS.includes(method)) {
@@ -55,7 +81,7 @@ async function invokeBookingProvider(adapter, method, args = [], options = {}) {
     const raw = await provider[method](...args);
     const validated = validateProviderOutcome(method, raw, options);
     if (!validated.ok || !validated.actionable) return validated;
-    return { ...validated, result: raw };
+    return { ...validated, result: safeProviderResult(method, raw) };
   } catch {
     // A timeout/error after a write may mean the provider completed the action.
     // Never retry here or report success; reconciliation must query by idempotency key.

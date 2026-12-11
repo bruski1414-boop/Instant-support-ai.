@@ -97,6 +97,7 @@ test("caller can release the prepared lease using its owner token", async () => 
   });
   assert.equal(released, true);
   assert.equal(h.state.releases, 1);
+  assert.deepEqual(h.state.releaseHash, crypto.createHash("sha256").update(result.ownerToken).digest());
 });
 
 test("decision read failure releases the lease and propagates the error", async () => {

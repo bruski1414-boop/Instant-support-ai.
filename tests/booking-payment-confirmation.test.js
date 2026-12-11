@@ -32,6 +32,7 @@ function harness(overrides = {}) {
       return {
         async query(sql, params = []) {
           state.calls.push({ sql, params });
+          if (state.failOnSql && sql.startsWith(state.failOnSql)) throw new Error("simulated database write failure");
           if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") return { rowCount: 0, rows: [] };
           if (sql.startsWith("SELECT set_config")) return { rowCount: 1, rows: [{ set_config: tenantId }] };
           if (sql.includes("FROM booking_operations")) return { rowCount: 1, rows: [state.booking] };
@@ -220,4 +221,21 @@ test("rejects impossible calendar dates and provider timestamps too far in the f
     error => error.code === "INVALID_PAYMENT_TIMESTAMP",
   );
   assert.equal(h.state.connectCount || 0, 0);
+});
+
+
+test("rolls back the whole payment transaction and releases the connection when an audit write fails", async () => {
+  const h = harness({ failOnSql: "INSERT INTO audit_events" });
+  await assert.rejects(
+    applyVerifiedBookingPayment({
+      db: h.db, tenantId, bookingOperationId, verifiedEvent: event(), rawBody, now,
+    }),
+    /simulated database write failure/,
+  );
+  const statements = h.state.calls.map(call => call.sql);
+  assert.ok(statements.includes("BEGIN"));
+  assert.ok(statements.includes("ROLLBACK"));
+  assert.equal(statements.includes("COMMIT"), false);
+  assert.equal(h.state.released, true);
+  assert.equal(h.state.connectCount, 1);
 });

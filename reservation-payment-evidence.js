@@ -26,7 +26,13 @@ async function loadVerifiedReservationPaymentEvidence({db,tenantId,bookingOperat
     if(result.rowCount!==1){await client.query("COMMIT");return null;}
     const r=result.rows[0], expected=decimalToMinorUnits(r.deposit_amount), amount=Number(r.amount_minor);
     const paidAtDate=r.paid_at instanceof Date?r.paid_at:new Date(r.paid_at);
-    if(!Number.isFinite(paidAtDate.getTime())){await client.query("COMMIT");return null;}
+    const createdAtDate=r.session_created_at instanceof Date?r.session_created_at:new Date(r.session_created_at);
+    const expiresAtDate=r.session_expires_at==null?null:(r.session_expires_at instanceof Date?r.session_expires_at:new Date(r.session_expires_at));
+    if(!Number.isFinite(paidAtDate.getTime())||!Number.isFinite(createdAtDate.getTime())||
+      !expiresAtDate||!Number.isFinite(expiresAtDate.getTime())||
+      paidAtDate.getTime()<createdAtDate.getTime()||paidAtDate.getTime()>expiresAtDate.getTime()){
+      await client.query("COMMIT");return null;
+    }
     const paidAt=paidAtDate.toISOString();
     if(r.booking_operation_id!==bookingOperationId||
       !["payment_verified","reservation_confirm_pending","confirmed","confirmation_unknown","reconciliation_required","staff_review"].includes(r.booking_state)||

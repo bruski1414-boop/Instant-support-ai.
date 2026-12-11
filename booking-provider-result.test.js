@@ -61,3 +61,17 @@ test("release is acknowledged only by an explicit terminal provider outcome", ()
   assert.equal(validateProviderOutcome("releaseHold", { status: "held" }, { now: NOW }).ok, false);
   assert.equal(validateProviderOutcome("releaseHold", { status: "released", providerHoldRef: "" }, { now: NOW }).ok, false);
 });
+
+
+test("idempotency lookup accepts only an explicitly authoritative final absence", () => {
+  const absent = { status: "not_found", authoritative: true, absenceFinal: true };
+  assert.deepEqual(validateProviderOutcome("getReservationByIdempotencyKey", absent, { now: NOW }),
+    { ok: true, status: "not_found", actionable: true });
+  assert.equal(validateProviderOutcome("getReservation", absent, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", {
+    ...absent, absenceFinal: false,
+  }, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", {
+    status: "not_found", authoritative: true,
+  }, { now: NOW }).ok, false);
+});

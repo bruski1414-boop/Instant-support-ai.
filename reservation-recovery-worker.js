@@ -14,7 +14,7 @@ const { beginReservationRecoverySubmission } =
  * then release it in a finally block. Errors release the lease automatically.
  */
 async function preparePersistedReservationRecovery({
-  db, tenantId, bookingOperationId, lookup, providerCapabilities, leaseSeconds = 60,
+  db, tenantId, bookingOperationId, leaseSeconds = 60,
 } = {}) {
   const lease = await claimReservationRecoveryLease({
     db, tenantId, bookingOperationId, leaseSeconds,
@@ -29,7 +29,7 @@ async function preparePersistedReservationRecovery({
 
   try {
     const decision = await decidePersistedReservationRecovery({
-      db, tenantId, bookingOperationId, lookup, providerCapabilities,
+      db, tenantId, bookingOperationId,
     });
 
     const renewed = await renewReservationRecoveryLease({

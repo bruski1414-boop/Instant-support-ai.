@@ -32,4 +32,6 @@ jobs:
           node-version: 20
       - run: npm install
       - run: npm test
+      - name: Test payment webhook safety boundary explicitly
+        run: node --test tests/payment-webhook.test.js
       - run: DATABASE_URL=postgres://postgres:postgres@localhost:5432/veyra_test DATABASE_SSL=false VEYRA_TENANT_TEST_DATABASE=true npm run test:integration

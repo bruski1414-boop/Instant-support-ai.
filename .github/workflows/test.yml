@@ -71,6 +71,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f migrations/013_task_queue_cursor_index.sql
       - name: Apply atomic reservation recovery lease schema
         run: psql -v ON_ERROR_STOP=1 -f migrations/014_booking_recovery_leases.sql
+      - name: Verify reservation recovery lease concurrency and stale-owner protection in PostgreSQL
+        run: node scripts/test-recovery-lease-concurrency.js
       - name: Verify task cursor pagination ordering, index, and tenant isolation in PostgreSQL
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-task-pagination.sql
       - name: Verify scheduled retention runner permissions and tenant-specific deletion

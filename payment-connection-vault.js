@@ -10,7 +10,7 @@ function createPaymentWebhookSecretVault(keyText = process.env.PAYMENT_WEBHOOK_E
         Object.keys(value).length !== 1 ||
         typeof value.webhookSecret !== "string" ||
         value.webhookSecret.length < 16 || value.webhookSecret.length > 4096 ||
-        /[\\u0000-\\u001f]/.test(value.webhookSecret)) {
+        /[\x00-\x1F]/.test(value.webhookSecret)) {
       throw new Error("Payment webhook secret payload is invalid.");
     }
     return { webhookSecret: value.webhookSecret };

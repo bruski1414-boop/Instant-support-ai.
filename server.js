@@ -500,7 +500,7 @@ function createApp(options = {}) {
         );
         const policy = policyResult.rows[0] || null;
         let quote;
-        try { quote = calculateDeposit({ policy, totalAmount: body.totalAmount, currency }); }
+        try { quote = calculateDeposit({ policy, totalAmount, currency }); }
         catch (error) { return { policyError: error.message }; }
         const created = await client.query(
           "INSERT INTO booking_operations (tenant_id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, idempotency_key) VALUES ($1,'availability_checked',$2,$3,$4,$5::date,$6::date,$7,$8,$9,$10,$11,$12) RETURNING id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at",

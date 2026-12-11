@@ -35,7 +35,7 @@ function validateProviderOutcome(method, result, options = {}) {
   if (!OUTCOMES.includes(result.status)) return invalid("unknown_provider_status");
 
   if (result.status === "not_found") {
-    if (method !== "getReservationByIdempotencyKey" || result.authoritative !== true || result.absenceFinal !== true) {
+    if (method !== "getReservationByIdempotencyKey" || result.authoritative !== true || result.absenceFinal !== true ||\n        !validLookupIdentity(result)) {
       return invalid("provider_absence_not_authoritative");
     }
     return { ok: true, status: "not_found", actionable: true };

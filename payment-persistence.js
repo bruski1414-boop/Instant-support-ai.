@@ -59,6 +59,26 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS payment_webhook_connections_org_status_idx
     ON payment_webhook_connections(organization_id, status)`,
+  `CREATE TABLE IF NOT EXISTS booking_fulfilment (
+    organization_id UUID NOT NULL,
+    booking_id UUID NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('in_progress','confirmed','failed','reconciliation_required')),
+    idempotency_key TEXT NOT NULL CHECK (char_length(idempotency_key) BETWEEN 12 AND 160),
+    pms_booking_id TEXT,
+    failure_code TEXT,
+    attempts INTEGER NOT NULL DEFAULT 1 CHECK (attempts > 0),
+    last_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    confirmed_at TIMESTAMPTZ,
+    PRIMARY KEY (organization_id, booking_id),
+    UNIQUE (organization_id, idempotency_key),
+    FOREIGN KEY (organization_id, booking_id)
+      REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
+    CHECK ((status = 'confirmed') = (pms_booking_id IS NOT NULL))
+  )`,
+  `CREATE INDEX IF NOT EXISTS booking_fulfilment_status_idx
+    ON booking_fulfilment(organization_id, status, updated_at DESC)`,
 ];
 
 function requiredText(value, min, max) {
@@ -221,10 +241,134 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   }
 }
 
+async function claimBookingFulfilment(db, organizationId, bookingId) {
+  if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" || !organizationId.trim() ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "")) {
+    throw new PmsIntegrationError("INVALID_BOOKING_CONTEXT", "A valid hotel and booking are required.", 400);
+  }
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const booking = await client.query(
+      "SELECT state FROM booking_intents WHERE organization_id=$1 AND id=$2 FOR UPDATE",
+      [organizationId, bookingId],
+    );
+    if (!booking.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+    const current = await client.query(
+      "SELECT status,idempotency_key,pms_booking_id,attempts FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId],
+    );
+    if (current.rowCount) {
+      const row = current.rows[0];
+      if (row.status !== "failed") {
+        await client.query("COMMIT");
+        return { claimed:false,status:row.status,idempotencyKey:row.idempotency_key,pmsBookingId:row.pms_booking_id || null,attempts:row.attempts };
+      }
+      if (booking.rows[0].state !== "booking_failed") {
+        throw new PmsIntegrationError("BOOKING_STATE_MISMATCH", "The booking and reservation recovery records need reconciliation.", 409);
+      }
+      await client.query(
+        "UPDATE booking_fulfilment SET status='in_progress',failure_code=NULL,attempts=attempts+1,last_attempt_at=now(),updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='booking_pending',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_failed'",
+        [organizationId, bookingId],
+      );
+      await client.query("COMMIT");
+      return { claimed:true,status:"in_progress",idempotencyKey:row.idempotency_key,pmsBookingId:null,attempts:Number(row.attempts)+1 };
+    }
+    if (booking.rows[0].state !== "payment_verified") {
+      throw new PmsIntegrationError("PAYMENT_NOT_VERIFIED", "A verified deposit is required before reservation fulfilment.", 409);
+    }
+    const idempotencyKey = "veyra-booking-" + bookingId;
+    await client.query(
+      "INSERT INTO booking_fulfilment(organization_id,booking_id,status,idempotency_key) VALUES($1,$2,'in_progress',$3)",
+      [organizationId, bookingId, idempotencyKey],
+    );
+    await client.query(
+      "UPDATE booking_intents SET state='booking_pending',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='payment_verified'",
+      [organizationId, bookingId],
+    );
+    await client.query("COMMIT");
+    return { claimed:true,status:"in_progress",idempotencyKey,pmsBookingId:null,attempts:1 };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, idempotencyKey, outcome) {
+  const validStatus = outcome && ["confirmed","failed","reconciliation_required"].includes(outcome.status);
+  if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" || !organizationId.trim() ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "") ||
+      !requiredText(idempotencyKey,12,160) || !validStatus ||
+      (outcome.status === "confirmed" && !requiredText(outcome.pmsBookingId,1,200)) ||
+      (outcome.status === "failed" && !/^[A-Z0-9_]{2,64}$/.test(outcome.failureCode || ""))) {
+    throw new PmsIntegrationError("INVALID_BOOKING_OUTCOME", "A valid reservation outcome and matching reference are required.", 400);
+  }
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const rowResult = await client.query(
+      "SELECT status,idempotency_key,pms_booking_id FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId],
+    );
+    if (!rowResult.rowCount) throw new PmsIntegrationError("BOOKING_FULFILMENT_NOT_FOUND", "No reservation attempt exists for this booking.", 404);
+    const row = rowResult.rows[0];
+    if (row.idempotency_key !== idempotencyKey) throw new PmsIntegrationError("BOOKING_ATTEMPT_KEY_MISMATCH", "The reservation attempt key does not match.", 409);
+    if (row.status === "confirmed") {
+      if (outcome.status === "confirmed" && row.pms_booking_id === outcome.pmsBookingId) {
+        await client.query("COMMIT");
+        return { updated:false,duplicate:true,status:"confirmed",pmsBookingId:row.pms_booking_id };
+      }
+      throw new PmsIntegrationError("BOOKING_ALREADY_CONFIRMED", "A confirmed reservation cannot be overwritten.", 409);
+    }
+    if (!["in_progress","reconciliation_required"].includes(row.status)) {
+      throw new PmsIntegrationError("BOOKING_ATTEMPT_NOT_ACTIVE", "This reservation attempt is not awaiting an outcome.", 409);
+    }
+    if (outcome.status === "confirmed") {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='confirmed',pms_booking_id=$3,failure_code=NULL,confirmed_at=now(),updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, outcome.pmsBookingId],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    } else if (outcome.status === "failed") {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='failed',failure_code=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, outcome.failureCode],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='booking_failed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    } else {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='reconciliation_required',failure_code=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, outcome.failureCode || "UNKNOWN_PMS_OUTCOME"],
+      );
+    }
+    await client.query("COMMIT");
+    return { updated:true,duplicate:false,status:outcome.status,pmsBookingId:outcome.pmsBookingId || null };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   ensurePaymentSchema,
   normalizeBookingIntent,
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  claimBookingFulfilment,
+  recordBookingFulfilmentOutcome,
 };

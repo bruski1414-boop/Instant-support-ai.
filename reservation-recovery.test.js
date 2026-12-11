@@ -1,0 +1,119 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { decideReservationRecovery } = require("./reservation-recovery");
+
+const attempt = {
+  state: "unknown",
+  bookingOperationId: "booking-operation-0001",
+  idempotencyKey: "veyra-create-00000001",
+  requestFingerprint: "request-fingerprint-0001",
+};
+const capabilities = { idempotencyKeys: true, lookupByIdempotencyKey: true };
+const found = {
+  status: "found",
+  reservation: {
+    bookingOperationId: attempt.bookingOperationId,
+    idempotencyKey: attempt.idempotencyKey,
+    requestFingerprint: attempt.requestFingerprint,
+    providerReservationRef: "pms-reservation-123",
+    status: "confirmed",
+  },
+};
+
+test("a never-submitted attempt may be submitted exactly once", () => {
+  const result = decideReservationRecovery({
+    attempt: { ...attempt, state: "not_submitted" },
+  });
+  assert.equal(result.action, "submit_once");
+  assert.equal(result.idempotencyKey, attempt.idempotencyKey);
+});
+
+test("a confirmed persisted attempt never creates another reservation", () => {
+  const result = decideReservationRecovery({
+    attempt: { ...attempt, state: "confirmed", providerReservationRef: "pms-reservation-123" },
+  });
+  assert.equal(result.action, "already_confirmed");
+  assert.equal(result.mayCreateReservation, false);
+});
+
+test("an authoritative matching confirmed provider record is recorded without another create", () => {
+  const result = decideReservationRecovery({ attempt, lookup: found });
+  assert.equal(result.action, "record_confirmation");
+  assert.equal(result.providerReservationRef, "pms-reservation-123");
+  assert.equal(result.mayCreateReservation, false);
+});
+
+test("a matching provider record still processing is waited on, not recreated", () => {
+  const result = decideReservationRecovery({
+    attempt,
+    lookup: { ...found, reservation: { ...found.reservation, status: "processing" } },
+  });
+  assert.equal(result.action, "wait_and_reconcile");
+  assert.equal(result.mayCreateReservation, false);
+});
+
+test("a final authoritative absence permits retry only with the same provider idempotency key", () => {
+  const result = decideReservationRecovery({
+    attempt,
+    lookup: { status: "not_found", authoritative: true, absenceFinal: true },
+    providerCapabilities: capabilities,
+  });
+  assert.equal(result.action, "retry_same_key");
+  assert.equal(result.idempotencyKey, attempt.idempotencyKey);
+});
+
+test("a non-final not-found result never permits a retry", () => {
+  const result = decideReservationRecovery({
+    attempt,
+    lookup: { status: "not_found", authoritative: true, absenceFinal: false },
+    providerCapabilities: capabilities,
+  });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.mayCreateReservation, false);
+});
+
+test("providers without both lookup and idempotency guarantees cannot trigger a retry", () => {
+  for (const providerCapabilities of [
+    { idempotencyKeys: false, lookupByIdempotencyKey: true },
+    { idempotencyKeys: true, lookupByIdempotencyKey: false },
+  ]) {
+    const result = decideReservationRecovery({
+      attempt,
+      lookup: { status: "not_found", authoritative: true, absenceFinal: true },
+      providerCapabilities,
+    });
+    assert.equal(result.action, "staff_review");
+    assert.equal(result.mayCreateReservation, false);
+  }
+});
+
+test("a reservation belonging to another booking or request is never accepted", () => {
+  for (const reservation of [
+    { ...found.reservation, bookingOperationId: "different-booking-0001" },
+    { ...found.reservation, idempotencyKey: "different-idempotency-0001" },
+    { ...found.reservation, requestFingerprint: "different-fingerprint-0001" },
+    { ...found.reservation, providerReservationRef: "" },
+  ]) {
+    const result = decideReservationRecovery({ attempt, lookup: { status: "found", reservation } });
+    assert.equal(result.action, "staff_review");
+    assert.equal(result.mayCreateReservation, false);
+  }
+});
+
+test("provider outage, malformed attempts, and definitive rejections fail closed", () => {
+  assert.equal(decideReservationRecovery({ attempt }).action, "staff_review");
+  assert.equal(decideReservationRecovery({ attempt, lookup: { status: "unavailable" } }).action, "staff_review");
+  assert.equal(decideReservationRecovery({ attempt: { ...attempt, idempotencyKey: "x" } }).action, "staff_review");
+  assert.equal(decideReservationRecovery({ attempt: { ...attempt, state: "rejected" } }).action, "staff_review");
+});
+
+test("unknown provider statuses never permit automatic creation", () => {
+  const result = decideReservationRecovery({
+    attempt,
+    lookup: { status: "found", reservation: { ...found.reservation, status: "cancelled" } },
+  });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.mayCreateReservation, false);
+});

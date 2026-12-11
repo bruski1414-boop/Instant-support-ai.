@@ -35,3 +35,5 @@ jobs:
       - name: Test payment webhook safety boundary explicitly
         run: node --test tests/payment-webhook.test.js
       - run: DATABASE_URL=postgres://postgres:postgres@localhost:5432/veyra_test DATABASE_SSL=false VEYRA_TENANT_TEST_DATABASE=true npm run test:integration
+      - name: Test payment persistence against PostgreSQL
+        run: DATABASE_URL=postgres://postgres:postgres@localhost:5432/veyra_test DATABASE_SSL=false VEYRA_TENANT_TEST_DATABASE=true node tests/payment-persistence.integration.js

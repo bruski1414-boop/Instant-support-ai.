@@ -4,6 +4,13 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const PROVIDER=/^[a-z][a-z0-9_-]{0,79}$/;
 const REF=/^[A-Za-z0-9._:-]{1,200}$/;
 const CURRENCY=/^[A-Z]{3}$/;
+function persistedDate(value){
+  if(value instanceof Date)return Number.isFinite(value.getTime())?value:null;
+  if(typeof value!=="string"||!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value))return null;
+  const day=value.slice(0,10),calendar=new Date(day+"T00:00:00.000Z");
+  if(!Number.isFinite(calendar.getTime())||calendar.toISOString().slice(0,10)!==day)return null;
+  const parsed=new Date(value);return Number.isFinite(parsed.getTime())?parsed:null;
+}
 
 async function loadVerifiedReservationPaymentEvidence({db,tenantId,bookingOperationId}={}) {
   if(!db||typeof db.connect!=="function"||!UUID.test(tenantId||"")||!UUID.test(bookingOperationId||"")) return null;

@@ -26,14 +26,17 @@ function fingerprintBooking(row, tenantId) {
   return crypto.createHash("sha256").update(canonical).digest("hex");
 }
 
-async function loadPersistedReservationAttempt({ db, tenantId, bookingOperationId } = {}) {
+async function loadPersistedReservationAttempt({ db, client: suppliedClient, tenantId, bookingOperationId } = {}) {
   if (!db || typeof db.connect !== "function" ||
       !UUID.test(tenantId || "") || !UUID.test(bookingOperationId || "")) return null;
 
-  const client = await db.connect();
+  const ownsClient = !suppliedClient;
+  const client = suppliedClient || await db.connect();
   try {
-    await client.query("BEGIN");
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    if (ownsClient) {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    }
     const result = await client.query(`SELECT id,state,provider,provider_reservation_ref,
       guest_full_name,guest_phone,arrival_date,departure_date,room_type,occupancy,
       currency,total_amount,deposit_amount,payment_reference,idempotency_key
@@ -42,7 +45,7 @@ async function loadPersistedReservationAttempt({ db, tenantId, bookingOperationI
       FOR SHARE`, [tenantId, bookingOperationId]);
 
     if (result.rowCount !== 1) {
-      await client.query("COMMIT");
+      if (ownsClient) await client.query("COMMIT");
       return null;
     }
 
@@ -54,7 +57,7 @@ async function loadPersistedReservationAttempt({ db, tenantId, bookingOperationI
         typeof row.provider !== "string" || !row.provider.trim() ||
         !Number.isSafeInteger(depositAmountMinor) || depositAmountMinor <= 0 ||
         !/^[A-Z]{3}$/.test(row.currency || "")) {
-      await client.query("COMMIT");
+      if (ownsClient) await client.query("COMMIT");
       return null;
     }
 
@@ -69,13 +72,13 @@ async function loadPersistedReservationAttempt({ db, tenantId, bookingOperationI
       currency: row.currency,
     };
     if (recoveryState === "confirmed") attempt.providerReservationRef = row.provider_reservation_ref;
-    await client.query("COMMIT");
+    if (ownsClient) await client.query("COMMIT");
     return attempt;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
+    if (ownsClient) await client.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
-    client.release();
+    if (ownsClient) client.release();
   }
 }
 

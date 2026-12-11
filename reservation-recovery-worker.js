@@ -1,0 +1,66 @@
+"use strict";
+
+const { claimReservationRecoveryLease, releaseReservationRecoveryLease } =
+  require("./reservation-recovery-lease");
+const { decidePersistedReservationRecovery } =
+  require("./reservation-recovery-service");
+
+/**
+ * Acquires the database lease before loading the recovery decision.
+ * This is coordination only: no PMS request and no booking-state mutation occurs.
+ * The caller must retain the returned ownerToken for its entire protected work,
+ * then release it in a finally block. Errors release the lease automatically.
+ */
+async function preparePersistedReservationRecovery({
+  db, tenantId, bookingOperationId, lookup, providerCapabilities, leaseSeconds = 60,
+} = {}) {
+  const lease = await claimReservationRecoveryLease({
+    db, tenantId, bookingOperationId, leaseSeconds,
+  });
+  if (!lease.claimed) {
+    return {
+      status: "not_claimed",
+      code: lease.code,
+      decision: { action: "wait_for_existing_worker", mayCreateReservation: false },
+    };
+  }
+
+  try {
+    const decision = await decidePersistedReservationRecovery({
+      db, tenantId, bookingOperationId, lookup, providerCapabilities,
+    });
+
+    if (decision.action === "staff_review" || decision.action === "already_confirmed") {
+      await releaseReservationRecoveryLease({
+        db, tenantId, bookingOperationId, ownerToken: lease.ownerToken,
+      });
+      return { status: "completed_without_worker_action", decision };
+    }
+
+    return {
+      status: "claimed",
+      ownerToken: lease.ownerToken,
+      leaseExpiresAt: lease.leaseExpiresAt,
+      claimCount: lease.claimCount,
+      decision,
+    };
+  } catch (error) {
+    await releaseReservationRecoveryLease({
+      db, tenantId, bookingOperationId, ownerToken: lease.ownerToken,
+    }).catch(() => false);
+    throw error;
+  }
+}
+
+async function releasePreparedReservationRecovery({
+  db, tenantId, bookingOperationId, ownerToken,
+} = {}) {
+  return releaseReservationRecoveryLease({
+    db, tenantId, bookingOperationId, ownerToken,
+  });
+}
+
+module.exports = {
+  preparePersistedReservationRecovery,
+  releasePreparedReservationRecovery,
+};

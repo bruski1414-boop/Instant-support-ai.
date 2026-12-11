@@ -41,6 +41,8 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Verify guest chat, website launcher, and authenticated dashboard in Chromium
         run: node --test scripts/browser-e2e-check.js
+      - name: Verify staff task creation and lifecycle in Chromium
+        run: node --test scripts/task-dashboard-e2e-check.js
       - name: Apply tenant schema to disposable PostgreSQL
         run: psql -v ON_ERROR_STOP=1 -f migrations/001_multi_tenant_foundation.sql
       - name: Apply authentication schema to disposable PostgreSQL

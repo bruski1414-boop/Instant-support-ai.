@@ -119,7 +119,7 @@ test("staff task dashboard creates, assigns, progresses, and completes a task sa
   assert.equal(state.task.status, "completed");
   assert.equal(state.task.version, 4);
   assert.deepEqual(state.events.map(event => event.event_type), ["created", "updated", "updated", "updated"]);
-  assert.equal(mutations.length, 4, "create, assign, retry after conflict, and complete are the only writes");
+  assert.equal(mutations.length, 5, "create, assign, conflict, retry, and complete are the only writes");
   for (const mutation of mutations) {
     assert.equal(mutation.csrf, "csrf-task-test", "every dashboard mutation must carry CSRF protection");
     assert.equal(mutation.tenant, workspace, "every dashboard mutation must be scoped to the selected workspace");

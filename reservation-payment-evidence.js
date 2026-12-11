@@ -36,9 +36,18 @@ async function loadVerifiedReservationPaymentEvidence({db,tenantId,bookingOperat
       await client.query("COMMIT");return null;
     }
     await client.query("COMMIT");
-    return {source:"booking_payment_session",status:"succeeded",paymentSessionId:r.payment_session_id,
+    const paymentVerification = {
+      source:"booking_payment_session",status:"succeeded",paymentSessionId:r.payment_session_id,
       providerSystem:r.provider_system,providerSessionRef:r.provider_session_ref,tenantId,bookingOperationId,
-      providerPaymentRef:r.provider_payment_ref,amountMinor:amount,currency:r.session_currency,paidAt};
+      providerPaymentRef:r.provider_payment_ref,amountMinor:amount,currency:r.session_currency,paidAt,
+    };
+    // These outer fields are the exact bindings required by reservation-recovery.js.
+    return {
+      paymentSessionId:r.payment_session_id,
+      paymentProviderSystem:r.provider_system,
+      paymentProviderSessionRef:r.provider_session_ref,
+      paymentVerification,
+    };
   } catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}
   finally{client.release();}
 }

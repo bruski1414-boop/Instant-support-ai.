@@ -1,0 +1,45 @@
+"use strict";
+const { decimalToMinorUnits } = require("./booking-payment-confirmation");
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PROVIDER=/^[a-z][a-z0-9_-]{0,79}$/;
+const REF=/^[A-Za-z0-9._:-]{1,200}$/;
+const CURRENCY=/^[A-Z]{3}$/;
+
+async function loadVerifiedReservationPaymentEvidence({db,tenantId,bookingOperationId}={}) {
+  if(!db||typeof db.connect!=="function"||!UUID.test(tenantId||"")||!UUID.test(bookingOperationId||"")) return null;
+  const client=await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id', $1, true)",[tenantId]);
+    const result=await client.query(`SELECT b.id AS booking_operation_id,b.state AS booking_state,
+      b.deposit_amount,b.currency AS booking_currency,b.payment_reference,
+      s.id AS payment_session_id,s.provider_system,s.provider_session_ref,
+      s.provider_payment_ref,s.amount_minor,s.currency AS session_currency,
+      s.status AS session_status,s.paid_at
+      FROM booking_operations b
+      JOIN booking_payment_sessions s ON s.tenant_id=b.tenant_id AND s.booking_operation_id=b.id
+      WHERE b.tenant_id=$1 AND b.id=$2
+      AND b.state IN ('payment_verified','reservation_confirm_pending','confirmed','confirmation_unknown','reconciliation_required','staff_review')
+      AND b.payment_reference=s.provider_payment_ref
+      AND s.status='succeeded' AND s.provider_payment_ref IS NOT NULL AND s.paid_at IS NOT NULL
+      ORDER BY s.paid_at DESC LIMIT 2 FOR SHARE OF b,s`,[tenantId,bookingOperationId]);
+    if(result.rowCount!==1){await client.query("COMMIT");return null;}
+    const r=result.rows[0], expected=decimalToMinorUnits(r.deposit_amount), amount=Number(r.amount_minor);
+    const paidAt=r.paid_at instanceof Date?r.paid_at.toISOString():new Date(r.paid_at).toISOString();
+    if(r.booking_operation_id!==bookingOperationId||
+      !["payment_verified","reservation_confirm_pending","confirmed","confirmation_unknown","reconciliation_required","staff_review"].includes(r.booking_state)||
+      !UUID.test(r.payment_session_id||"")||!PROVIDER.test(r.provider_system||"")||
+      !REF.test(r.provider_session_ref||"")||!REF.test(r.provider_payment_ref||"")||
+      r.payment_reference!==r.provider_payment_ref||!Number.isSafeInteger(expected)||expected<=0||
+      !Number.isSafeInteger(amount)||amount!==expected||!CURRENCY.test(r.booking_currency||"")||
+      r.session_currency!==r.booking_currency||r.session_status!=="succeeded"||!Number.isFinite(Date.parse(paidAt))) {
+      await client.query("COMMIT");return null;
+    }
+    await client.query("COMMIT");
+    return {source:"booking_payment_session",status:"succeeded",paymentSessionId:r.payment_session_id,
+      providerSystem:r.provider_system,providerSessionRef:r.provider_session_ref,tenantId,bookingOperationId,
+      providerPaymentRef:r.provider_payment_ref,amountMinor:amount,currency:r.session_currency,paidAt};
+  } catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}
+  finally{client.release();}
+}
+module.exports={loadVerifiedReservationPaymentEvidence};

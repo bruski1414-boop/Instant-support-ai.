@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
  * between two independent snapshots.
  */
 async function decidePersistedReservationRecovery({
-  db, tenantId, bookingOperationId, lookup, providerCapabilities,
+  db, tenantId, bookingOperationId,
 } = {}) {
   if (!db || typeof db.connect !== "function") {
     throw new TypeError("database connection pool is required");
@@ -56,8 +56,8 @@ async function decidePersistedReservationRecovery({
 
     const decision = decideReservationRecovery({
       attempt: trustedAttempt,
-      lookup,
-      providerCapabilities,
+      // Provider lookup is deliberately not accepted from this public service boundary.
+      // Until a configured server-side adapter is wired here, uncertain attempts fail closed.
     });
     await client.query("COMMIT");
     return decision;

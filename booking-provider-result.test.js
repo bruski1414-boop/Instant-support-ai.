@@ -55,7 +55,8 @@ test("invalid shapes, unsupported methods and invalid clocks fail closed", () =>
 });
 
 test("release is acknowledged only by an explicit terminal provider outcome", () => {
-  assert.equal(validateProviderOutcome("releaseHold", { status: "rejected" }, { now: NOW }).ok, true);
+  assert.equal(validateProviderOutcome("releaseHold", { status: "released", providerHoldRef: "hold-1" }, { now: NOW }).status, "released");
   assert.equal(validateProviderOutcome("releaseHold", { status: "unknown" }, { now: NOW }).actionable, false);
   assert.equal(validateProviderOutcome("releaseHold", { status: "held" }, { now: NOW }).ok, false);
+  assert.equal(validateProviderOutcome("releaseHold", { status: "released", providerHoldRef: "" }, { now: NOW }).ok, false);
 });

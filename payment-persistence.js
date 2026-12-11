@@ -221,25 +221,6 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   }
 }
 
-module.exports = {
-  ensurePaymentSchema,
-  normalizeBookingIntent,
-  createBookingIntent,
-  markBookingPaymentPending,
-  recordVerifiedDeposit,
-};
-),
-    endpoint_token_sha256 CHAR(64) NOT NULL UNIQUE,
-    encrypted_secret TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    rotated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    revoked_at TIMESTAMPTZ,
-    UNIQUE (organization_id, provider)
-  )`,
-  `CREATE INDEX IF NOT EXISTS payment_webhook_connections_org_status_idx
-    ON payment_webhook_connections(organization_id, status)`,
-];
 
 function requiredText(value, min, max) {
   return typeof value === "string" && value.trim().length >= min &&

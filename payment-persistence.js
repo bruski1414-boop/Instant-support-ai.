@@ -48,7 +48,18 @@ const PAYMENT_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS payment_webhook_connections (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,39}];
+    provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,39}$'),
+    endpoint_token_sha256 CHAR(64) NOT NULL UNIQUE CHECK (endpoint_token_sha256 ~ '^[a-f0-9]{64}$'),
+    encrypted_secret TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    rotated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    revoked_at TIMESTAMPTZ,
+    UNIQUE (organization_id, provider)
+  )`,
+  `CREATE INDEX IF NOT EXISTS payment_webhook_connections_org_status_idx
+    ON payment_webhook_connections(organization_id, status)`,
+];
 
 function requiredText(value, min, max) {
   return typeof value === "string" && value.trim().length >= min &&

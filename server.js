@@ -12,6 +12,7 @@ const { Pool } = require("pg");
 const { createAuthRouter } = require("./auth");
 const { encryptionKeyFromEnv, encryptSecret, decryptSecret } = require("./integration-secrets");
 const { amountToMinorUnits, calculateDeposit, validateDepositPolicyInput } = require("./hotel-deposit-policy");
+const { validateBookingIntake } = require("./booking-operation-input");
 
 function shouldEscalate(text) {
   const value = String(text || "");
@@ -472,42 +473,10 @@ function createApp(options = {}) {
   app.post("/api/bookings", requireAuth, async (req, res) => {
     const tenantId = selectedTenant(req, res); if (!tenantId) return;
     const body = req.body || {};
-    const idempotencyKey = String(req.get("idempotency-key") || "").trim();
-    const provider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
-    const guestFullName = typeof body.guestFullName === "string" ? body.guestFullName.trim() : "";
-    const guestPhone = typeof body.guestPhone === "string" ? body.guestPhone.trim() : "";
-    const arrivalDate = typeof body.arrivalDate === "string" ? body.arrivalDate : "";
-    const departureDate = typeof body.departureDate === "string" ? body.departureDate : "";
-    const roomType = typeof body.roomType === "string" ? body.roomType.trim() : "";
-    const occupancy = body.occupancy;
-    const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
-    if (idempotencyKey.length < 16 || idempotencyKey.length > 128 ||
-        !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(provider) ||
-        guestFullName.length < 2 || guestFullName.length > 160 ||
-        !/^\+[1-9][0-9]{7,14}$/.test(guestPhone) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(arrivalDate) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(departureDate) ||
-        !Number.isInteger(occupancy) || occupancy < 1 || occupancy > 20 ||
-        roomType.length < 1 || roomType.length > 120 ||
-        !/^[A-Z]{3}$/.test(currency) ||
-        body.availabilityConfirmed !== true) {
-      return res.status(400).json({ error: "Provide valid guest and stay details, an idempotency key, and explicit staff confirmation that availability was checked." });
-    }
-    const validDate = (value) => {
-      const date = new Date(value + "T00:00:00.000Z");
-      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-    };
-    const today = new Date().toISOString().slice(0, 10);
-    if (!validDate(arrivalDate) || !validDate(departureDate) || arrivalDate < today || departureDate <= arrivalDate) {
-      return res.status(400).json({ error: "Arrival and departure dates must be valid, non-past dates with departure after arrival." });
-    }
-    let totalMinor;
-    try {
-      totalMinor = amountToMinorUnits(body.totalAmount, "Total amount");
-      if (totalMinor <= 0) throw new Error("Total amount must be greater than zero.");
-    } catch (error) {
-      return res.status(400).json({ error: error.message });
-    }
+    const validation = validateBookingIntake(body, req.get("idempotency-key"));
+    if (!validation.ok) return res.status(400).json({ error: validation.error });
+    const { idempotencyKey, provider, guestFullName, guestPhone, arrivalDate, departureDate, roomType, occupancy, currency, totalAmount } = validation.value;
+
 
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
@@ -515,7 +484,7 @@ function createApp(options = {}) {
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);
         const existing = await client.query(
           "SELECT id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at, (provider = $3 AND guest_full_name = $4 AND guest_phone = $5 AND arrival_date = $6::date AND departure_date = $7::date AND room_type = $8 AND occupancy = $9 AND currency = $10 AND total_amount = $11::numeric) AS same_payload FROM booking_operations WHERE tenant_id = $1 AND idempotency_key = $2",
-          [tenantId, idempotencyKey, provider, guestFullName, guestPhone, arrivalDate, departureDate, roomType, occupancy, currency, body.totalAmount],
+          [tenantId, idempotencyKey, provider, guestFullName, guestPhone, arrivalDate, departureDate, roomType, occupancy, currency, totalAmount],
         );
         if (existing.rows[0]) {
           const prior = existing.rows[0];

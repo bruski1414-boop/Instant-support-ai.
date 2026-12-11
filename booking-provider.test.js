@@ -57,12 +57,14 @@ test("provider invocation returns data only after validating a successful author
       providerHoldRef: "hold-123",
       providerHoldStatus: "held",
       holdExpiresAt: "2026-12-12T12:00:00.000Z",
+      apiKey: "must-not-escape",
     }),
   });
   const result = await invokeBookingProvider(provider, "createHold", [], { now: new Date("2026-12-11T12:00:00.000Z") });
   assert.equal(result.ok, true);
   assert.equal(result.status, "held");
   assert.equal(result.result.providerHoldRef, "hold-123");
+  assert.equal(JSON.stringify(result).includes("must-not-escape"), false);
 });
 
 test("ambiguous provider write errors are returned as unknown without retrying", async () => {

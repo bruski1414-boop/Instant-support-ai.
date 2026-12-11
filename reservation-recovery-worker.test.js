@@ -144,3 +144,17 @@ test("decision read failure releases the lease and propagates the error", async 
 test("worker exposes the atomic submission-intent gate", async () => {
   assert.equal(typeof beginPreparedReservationSubmission, "function");
 });
+
+
+test("worker API ignores caller-supplied lookup and capability claims", async () => {
+  const h = harness();
+  const result = await preparePersistedReservationRecovery({
+    db: h.db, tenantId, bookingOperationId,
+    lookup: { tenantId, status: "not_found", authoritative: true, absenceFinal: true },
+    providerCapabilities: { idempotencyKeys: true, lookupByIdempotencyKey: true },
+  });
+  assert.equal(result.status, "claimed");
+  assert.equal(result.decision.action, "submit_once");
+  assert.equal(result.decision.mayCreateReservation, false);
+  assert.equal(result.decision.submissionIntentRequired, true);
+});

@@ -87,6 +87,14 @@ INSERT INTO booking_payment_sessions (
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','55555555-5555-4555-8555-555555555555',
    'synthetic-payments','checkout-shared-001','ci-payment-session-key-b',200000,'THB','pending',now()+interval '15 minutes');
 
+INSERT INTO booking_recovery_leases (
+  tenant_id, booking_operation_id, owner_token_hash, lease_expires_at
+) VALUES
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   '44444444-4444-4444-8444-444444444444', decode(repeat('aa', 32), 'hex'), now() + interval '1 minute'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   '55555555-5555-4555-8555-555555555555', decode(repeat('bb', 32), 'hex'), now() + interval '1 minute');
+
 -- A duplicate in the same tenant/provider namespace must fail, while another
 -- provider namespace may legitimately reuse the same opaque event ID.
 DO $$
@@ -207,6 +215,12 @@ BEGIN
   IF (SELECT count(*) FROM booking_operations) <> 1 OR (SELECT count(*) FROM booking_events) <> 2 THEN
     RAISE EXCEPTION 'tenant A should see only its own booking operation and two provider events';
   END IF;
+  IF (SELECT count(*) FROM booking_recovery_leases) <> 1 THEN
+    RAISE EXCEPTION 'tenant A should see only its own reservation recovery lease';
+  END IF;
+  IF (SELECT count(*) FROM booking_recovery_leases WHERE tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') <> 0 THEN
+    RAISE EXCEPTION 'tenant A unexpectedly read tenant B reservation recovery lease';
+  END IF;
   IF (SELECT count(*) FROM booking_payment_sessions) <> 1 THEN
     RAISE EXCEPTION 'tenant A should see only its own payment session';
   END IF;
@@ -268,6 +282,18 @@ BEGIN
   IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly modified append-only task history'; END IF;
   DELETE FROM task_events WHERE task_id = '33333333-3333-4333-8333-333333333333';
   IF FOUND THEN RAISE EXCEPTION 'runtime role unexpectedly deleted append-only task history'; END IF;
+  BEGIN
+    INSERT INTO booking_recovery_leases (
+      tenant_id, booking_operation_id, owner_token_hash, lease_expires_at
+    ) VALUES (
+      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      '55555555-5555-4555-8555-555555555555',
+      decode(repeat('cc', 32), 'hex'), now() + interval '1 minute'
+    );
+    RAISE EXCEPTION 'cross-tenant recovery lease insert unexpectedly succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
   BEGIN
     INSERT INTO tenant_widget_settings (tenant_id, allowed_origins)
     VALUES ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', ARRAY['https://attacker.example']);

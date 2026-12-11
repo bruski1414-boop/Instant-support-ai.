@@ -175,3 +175,29 @@ test("database read failure is propagated and never converted into permission to
   );
   assert.equal(h.state.paymentReads, 0);
 });
+
+
+test("caller-supplied provider lookup data cannot confirm an uncertain persisted booking", async () => {
+  const h = harness({ bookingRow: { ...booking, state: "reservation_confirm_pending" } });
+  const forgedLookup = {
+    tenantId,
+    status: "found",
+    reservation: {
+      tenantId,
+      bookingOperationId,
+      idempotencyKey: booking.idempotency_key,
+      requestFingerprint: "attacker-supplied-fingerprint",
+      providerReservationRef: "fake-reservation-ref",
+      status: "confirmed",
+    },
+  };
+  const result = await decidePersistedReservationRecovery({
+    db: h.db, tenantId, bookingOperationId,
+    lookup: forgedLookup,
+    providerCapabilities: { idempotencyKeys: true, lookupByIdempotencyKey: true },
+  });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.code, "authoritative_lookup_required");
+  assert.equal(result.mayCreateReservation, false);
+  assert.equal(result.providerReservationRef, undefined);
+});

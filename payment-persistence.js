@@ -1,0 +1,202 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const { PmsIntegrationError } = require("./pms-integration");
+
+const PAYMENT_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS booking_intents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    guest_name TEXT NOT NULL CHECK (char_length(guest_name) BETWEEN 2 AND 120),
+    guest_phone TEXT NOT NULL CHECK (guest_phone ~ '^\\+[1-9][0-9]{7,14}$'),
+    check_in DATE NOT NULL,
+    check_out DATE NOT NULL CHECK (check_out > check_in),
+    room_type_id TEXT NOT NULL CHECK (char_length(room_type_id) BETWEEN 1 AND 120),
+    guest_count INTEGER NOT NULL CHECK (guest_count BETWEEN 1 AND 20),
+    total_amount_minor BIGINT NOT NULL CHECK (total_amount_minor > 0),
+    deposit_amount_minor BIGINT NOT NULL CHECK (deposit_amount_minor > 0 AND deposit_amount_minor <= total_amount_minor),
+    currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    idempotency_key TEXT NOT NULL CHECK (char_length(idempotency_key) BETWEEN 12 AND 100),
+    request_sha256 CHAR(64) NOT NULL,
+    state TEXT NOT NULL DEFAULT 'awaiting_payment'
+      CHECK (state IN ('awaiting_payment','payment_pending','payment_verified','booking_pending','confirmed','payment_failed','booking_failed','cancelled')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (organization_id, id),
+    UNIQUE (organization_id, idempotency_key)
+  )`,
+  `CREATE INDEX IF NOT EXISTS booking_intents_org_state_idx
+    ON booking_intents(organization_id, state, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS payment_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    booking_id UUID NOT NULL,
+    provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,39}$'),
+    external_event_id TEXT NOT NULL CHECK (char_length(external_event_id) BETWEEN 1 AND 200),
+    payment_id TEXT NOT NULL CHECK (char_length(payment_id) BETWEEN 1 AND 200),
+    amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
+    currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    payload_sha256 CHAR(64) NOT NULL,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (organization_id, booking_id)
+      REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
+    UNIQUE (organization_id, provider, external_event_id),
+    UNIQUE (organization_id, provider, payment_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS payment_events_org_time_idx
+    ON payment_events(organization_id, received_at DESC)`,
+];
+
+function requiredText(value, min, max) {
+  return typeof value === "string" && value.trim().length >= min &&
+    value.trim().length <= max && !/[\u0000-\u001f]/.test(value);
+}
+
+async function ensurePaymentSchema(db) {
+  if (!db || typeof db.query !== "function") {
+    throw new TypeError("A PostgreSQL query client is required.");
+  }
+  for (const statement of PAYMENT_SCHEMA) await db.query(statement);
+}
+
+function normalizeBookingIntent(input = {}) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new PmsIntegrationError("INVALID_BOOKING_INTENT", "Booking details are invalid.", 400);
+  }
+  const guestName = typeof input.guestName === "string" ? input.guestName.trim().replace(/\s+/g, " ") : "";
+  const guestPhone = typeof input.guestPhone === "string" ? input.guestPhone.trim() : "";
+  const checkIn = typeof input.checkIn === "string" ? input.checkIn : "";
+  const checkOut = typeof input.checkOut === "string" ? input.checkOut : "";
+  const roomTypeId = typeof input.roomTypeId === "string" ? input.roomTypeId.trim() : "";
+  const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
+  const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
+  const guestCount = input.guestCount;
+  const totalAmountMinor = input.totalAmountMinor;
+  const depositAmountMinor = input.depositAmountMinor;
+  const inDate = /^\d{4}-\d{2}-\d{2}$/.test(checkIn) ? new Date(checkIn + "T00:00:00.000Z") : null;
+  const outDate = /^\d{4}-\d{2}-\d{2}$/.test(checkOut) ? new Date(checkOut + "T00:00:00.000Z") : null;
+  const validDate = date => date && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === (date === inDate ? checkIn : checkOut);
+  if (!requiredText(guestName, 2, 120) || !/^\+[1-9]\d{7,14}$/.test(guestPhone) ||
+      !validDate(inDate) || !validDate(outDate) || outDate <= inDate ||
+      !requiredText(roomTypeId, 1, 120) || !Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20 ||
+      !Number.isSafeInteger(totalAmountMinor) || totalAmountMinor <= 0 ||
+      !Number.isSafeInteger(depositAmountMinor) || depositAmountMinor !== Math.ceil(totalAmountMinor / 2) ||
+      !/^[A-Z]{3}$/.test(currency) || !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey)) {
+    throw new PmsIntegrationError("INVALID_BOOKING_INTENT", "Valid guest, stay, room and 50% deposit details are required.", 400);
+  }
+  return {
+    guestName, guestPhone, checkIn, checkOut, roomTypeId, guestCount,
+    totalAmountMinor, depositAmountMinor, currency, idempotencyKey,
+  };
+}
+
+async function createBookingIntent(db, organizationId, input) {
+  if (!db || typeof db.query !== "function" || typeof organizationId !== "string" || !organizationId.trim()) {
+    throw new PmsIntegrationError("INVALID_BOOKING_CONTEXT", "A hotel account is required.", 400);
+  }
+  const value = normalizeBookingIntent(input);
+  const requestHash = crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const inserted = await db.query(
+    `INSERT INTO booking_intents
+      (organization_id,guest_name,guest_phone,check_in,check_out,room_type_id,guest_count,
+       total_amount_minor,deposit_amount_minor,currency,idempotency_key,request_sha256)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+     ON CONFLICT (organization_id,idempotency_key) DO NOTHING
+     RETURNING id,state,deposit_amount_minor,currency`,
+    [organizationId,value.guestName,value.guestPhone,value.checkIn,value.checkOut,value.roomTypeId,
+      value.guestCount,value.totalAmountMinor,value.depositAmountMinor,value.currency,value.idempotencyKey,requestHash],
+  );
+  if (inserted.rowCount === 1) return { ...inserted.rows[0], duplicate: false };
+  const existing = await db.query(
+    "SELECT id,state,deposit_amount_minor,currency,request_sha256 FROM booking_intents WHERE organization_id=$1 AND idempotency_key=$2",
+    [organizationId,value.idempotencyKey],
+  );
+  if (!existing.rowCount || existing.rows[0].request_sha256 !== requestHash) {
+    throw new PmsIntegrationError("BOOKING_IDEMPOTENCY_CONFLICT", "This booking request key was already used for different details.", 409);
+  }
+  const { request_sha256: _hash, ...booking } = existing.rows[0];
+  return { ...booking, duplicate: true };
+}
+
+async function markBookingPaymentPending(db, organizationId, bookingId) {
+  const result = await db.query(
+    "UPDATE booking_intents SET state='payment_pending',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='awaiting_payment' RETURNING id,state",
+    [bookingId,organizationId],
+  );
+  if (!result.rowCount) {
+    throw new PmsIntegrationError("BOOKING_NOT_READY_FOR_PAYMENT", "The booking is not awaiting its first payment attempt.", 409);
+  }
+  return result.rows[0];
+}
+
+async function recordVerifiedDeposit(db, organizationId, provider, evidence, receivedAt = new Date()) {
+  if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" ||
+      !organizationId.trim() || !/^[a-z][a-z0-9_-]{1,39}$/.test(provider || "") ||
+      !evidence || evidence.signatureVerified !== true || evidence.status !== "succeeded" ||
+      !requiredText(evidence.eventId,1,200) || !requiredText(evidence.bookingId,1,160) ||
+      !requiredText(evidence.paymentId,1,200) || !Number.isSafeInteger(evidence.amountMinor) ||
+      evidence.amountMinor <= 0 || !/^[A-Z]{3}$/.test(evidence.currency || "")) {
+    throw new PmsIntegrationError("INVALID_VERIFIED_PAYMENT_EVENT", "Verified payment evidence is incomplete.", 400);
+  }
+  const client = await db.connect();
+  const payloadHash = crypto.createHash("sha256").update(JSON.stringify({
+    eventId:evidence.eventId,bookingId:evidence.bookingId,paymentId:evidence.paymentId,
+    amountMinor:evidence.amountMinor,currency:evidence.currency,status:evidence.status,
+  })).digest("hex");
+  try {
+    await client.query("BEGIN");
+    const booking = await client.query(
+      "SELECT id,state,deposit_amount_minor,currency FROM booking_intents WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      [evidence.bookingId,organizationId],
+    );
+    if (!booking.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+    const row = booking.rows[0];
+    if (Number(row.deposit_amount_minor) !== evidence.amountMinor || row.currency.trim() !== evidence.currency) {
+      throw new PmsIntegrationError("PAYMENT_AMOUNT_MISMATCH", "The verified payment does not match the booking deposit.", 409);
+    }
+    if (row.state !== "payment_pending" && row.state !== "payment_verified") {
+      throw new PmsIntegrationError("INVALID_BOOKING_PAYMENT_STATE", "The booking is not awaiting a verified deposit.", 409);
+    }
+    const inserted = await client.query(
+      `INSERT INTO payment_events
+        (organization_id,booking_id,provider,external_event_id,payment_id,amount_minor,currency,payload_sha256,received_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (organization_id,provider,external_event_id) DO NOTHING
+       RETURNING id`,
+      [organizationId,evidence.bookingId,provider,evidence.eventId,evidence.paymentId,evidence.amountMinor,evidence.currency,payloadHash,receivedAt],
+    );
+    if (inserted.rowCount === 0) {
+      const prior = await client.query(
+        "SELECT payload_sha256 FROM payment_events WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
+        [organizationId,provider,evidence.eventId],
+      );
+      if (!prior.rowCount || prior.rows[0].payload_sha256 !== payloadHash) {
+        throw new PmsIntegrationError("WEBHOOK_EVENT_ID_COLLISION", "The provider reused an event ID with different payment data.", 409);
+      }
+      await client.query("COMMIT");
+      return { accepted:false,duplicate:true,state:"payment_verified" };
+    }
+    await client.query(
+      "UPDATE booking_intents SET state='payment_verified',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='payment_pending'",
+      [evidence.bookingId,organizationId],
+    );
+    await client.query("COMMIT");
+    return { accepted:true,duplicate:false,state:"payment_verified" };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (error && error.code === "23505") {
+      throw new PmsIntegrationError("PAYMENT_REFERENCE_ALREADY_USED", "This payment reference has already been recorded.", 409);
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = {
+  ensurePaymentSchema,
+  normalizeBookingIntent,
+  createBookingIntent,
+  markBookingPaymentPending,
+  recordVerifiedDeposit,
+};

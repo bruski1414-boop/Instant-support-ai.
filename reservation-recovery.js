@@ -52,6 +52,9 @@ function decideReservationRecovery({ attempt, lookup, providerCapabilities = {} 
   if (!lookup || typeof lookup !== "object" || Array.isArray(lookup)) {
     return review("authoritative_lookup_required");
   }
+  if (lookup.tenantId !== attempt.tenantId) {
+    return review("provider_lookup_tenant_mismatch");
+  }
   if (lookup.status === "unavailable" || lookup.status === "unknown") {
     return review("provider_lookup_unavailable_or_ambiguous");
   }

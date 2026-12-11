@@ -6,6 +6,7 @@ const { decideReservationRecovery } = require("./reservation-recovery");
 
 const attempt = {
   state: "unknown",
+  tenantId: "hotel-tenant-0001",
   bookingOperationId: "booking-operation-0001",
   idempotencyKey: "veyra-create-00000001",
   requestFingerprint: "request-fingerprint-0001",
@@ -14,6 +15,7 @@ const capabilities = { idempotencyKeys: true, lookupByIdempotencyKey: true };
 const found = {
   status: "found",
   reservation: {
+    tenantId: attempt.tenantId,
     bookingOperationId: attempt.bookingOperationId,
     idempotencyKey: attempt.idempotencyKey,
     requestFingerprint: attempt.requestFingerprint,
@@ -42,6 +44,27 @@ test("an authoritative matching confirmed provider record is recorded without an
   const result = decideReservationRecovery({ attempt, lookup: found });
   assert.equal(result.action, "record_confirmation");
   assert.equal(result.providerReservationRef, "pms-reservation-123");
+  assert.equal(result.mayCreateReservation, false);
+});
+
+test("a provider record from another hotel is rejected even when booking identifiers match", () => {
+  const result = decideReservationRecovery({
+    attempt,
+    lookup: {
+      ...found,
+      reservation: { ...found.reservation, tenantId: "different-hotel-tenant-02" },
+    },
+  });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.code, "provider_record_does_not_match_booking_attempt");
+  assert.equal(result.mayCreateReservation, false);
+});
+
+test("an attempt without a tenant identity is rejected before provider reconciliation", () => {
+  const { tenantId, ...unscopedAttempt } = attempt;
+  const result = decideReservationRecovery({ attempt: unscopedAttempt, lookup: found });
+  assert.equal(result.action, "staff_review");
+  assert.equal(result.code, "invalid_or_incomplete_attempt");
   assert.equal(result.mayCreateReservation, false);
 });
 

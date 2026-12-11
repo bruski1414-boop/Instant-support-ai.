@@ -3,21 +3,37 @@
 const { createTokenCipher } = require("./storage-security");
 
 function validateCredentials(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
     throw new Error("PMS credentials must be a plain object.");
   }
-  const serialized = JSON.stringify(value);
+  const keys = Reflect.ownKeys(value);
+  if (keys.some(key => typeof key !== "string")) {
+    throw new Error("PMS credentials contain an unsupported field.");
+  }
+  const normalized = {};
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) ||
+        ["__proto__", "constructor", "prototype", "toJSON"].includes(key) ||
+        !descriptor || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+      throw new Error("PMS credentials contain an unsupported field.");
+    }
+    const field = descriptor.value;
+    if (!(typeof field === "string" || typeof field === "number" || typeof field === "boolean") ||
+        (typeof field === "string" && field.length > 4096) ||
+        (typeof field === "number" && !Number.isFinite(field))) {
+      throw new Error("PMS credentials contain an unsupported field.");
+    }
+    Object.defineProperty(normalized, key, {
+      value: field, enumerable: true, writable: true, configurable: true,
+    });
+  }
+  const serialized = JSON.stringify(normalized);
   if (!serialized || Buffer.byteLength(serialized, "utf8") > 12 * 1024) {
     throw new Error("PMS credentials exceed the 12 KB limit.");
   }
-  for (const [key, field] of Object.entries(value)) {
-    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) ||
-        !(typeof field === "string" || typeof field === "number" || typeof field === "boolean") ||
-        (typeof field === "string" && field.length > 4096)) {
-      throw new Error("PMS credentials contain an unsupported field.");
-    }
-  }
-  return value;
+  return normalized;
 }
 
 function createPmsCredentialVault(keyText = process.env.PMS_CREDENTIAL_ENCRYPTION_KEY) {

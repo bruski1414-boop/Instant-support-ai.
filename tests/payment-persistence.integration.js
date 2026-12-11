@@ -157,11 +157,31 @@ async function run() {
   );
   assert.equal(persistedWebhookBooking.rows[0].state, "payment_verified");
 
+  const concurrentBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_concurrent_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, concurrentBooking.id);
+  const concurrentEvidence = evidence(concurrentBooking.id, {
+    eventId: "evt_concurrent_" + tag,
+    paymentId: "pay_concurrent_" + tag,
+  });
+  const concurrentResults = await Promise.all([
+    recordVerifiedDeposit(pool, organizationA, "testpay", concurrentEvidence),
+    recordVerifiedDeposit(pool, organizationA, "testpay", concurrentEvidence),
+  ]);
+  assert.equal(concurrentResults.filter(result => result.accepted === true).length, 1);
+  assert.equal(concurrentResults.filter(result => result.duplicate === true).length, 1);
+  const concurrentRows = await pool.query(
+    "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1 AND external_event_id=$2",
+    [organizationA, concurrentEvidence.eventId],
+  );
+  assert.equal(concurrentRows.rows[0].count, 1);
+
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],
   );
-  assert.equal(savedEvents.rows[0].count, 2);
+  assert.equal(savedEvents.rows[0].count, 3);
 }
 
 run()

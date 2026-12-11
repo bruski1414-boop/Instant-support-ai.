@@ -74,7 +74,7 @@ test("current lease owner atomically records one initial submission intent befor
   assert.equal(result.state, "reservation_confirm_pending");
   assert.equal(result.version, 8);
   assert.equal(result.idempotencyKey, "veyra-create-00000001");
-  assert.equal(result.fencingToken, 3);
+  assert.equal(result.leaseEpoch, 3);
   assert.equal(result.paymentSessionId, paymentRow.payment_session_id);
   assert.equal(h.state.bookingReads, 1);
   assert.equal(h.state.paymentReads, 1);

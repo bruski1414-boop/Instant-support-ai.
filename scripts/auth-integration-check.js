@@ -245,35 +245,9 @@ async function main() {
     const bookingCreateResponse = await fetch(base + "/api/bookings", {
       method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
     });
-    assert.equal(bookingCreateResponse.status, 201, "staff should create an availability-checked booking operation");
-    const bookingCreated = await bookingCreateResponse.json();
-    assert.equal(bookingCreated.booking.state, "availability_checked");
-    assert.equal(bookingCreated.booking.deposit_amount, "5000.00", "50 percent deposit policy should be applied");
-    assert.equal(bookingCreated.quote.remainingAmount, "5000.00");
-    assert.equal(bookingCreated.replayed, false);
-    assert.match(bookingCreated.message, /No payment was taken and no hotel reservation was created/);
-
-    const bookingReplayResponse = await fetch(base + "/api/bookings", {
-      method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
-    });
-    assert.equal(bookingReplayResponse.status, 200, "same idempotency key and payload should replay the original booking");
-    const bookingReplay = await bookingReplayResponse.json();
-    assert.equal(bookingReplay.booking.id, bookingCreated.booking.id);
-    assert.equal(bookingReplay.replayed, true);
-
-    const concurrentBookingHeaders = { ...workspaceHeaders, "idempotency-key": "ci-booking-concurrent-0001" };
-    const concurrentBookingRequests = await Promise.all([
-      fetch(base + "/api/bookings", { method: "POST", headers: concurrentBookingHeaders, body: JSON.stringify(bookingPayload) }),
-      fetch(base + "/api/bookings", { method: "POST", headers: concurrentBookingHeaders, body: JSON.stringify(bookingPayload) }),
-    ]);
-    assert.deepEqual(concurrentBookingRequests.map((response) => response.status).sort(), [200, 201]);
-    const concurrentBookingBodies = await Promise.all(concurrentBookingRequests.map((response) => response.json()));
-    assert.equal(concurrentBookingBodies[0].booking.id, concurrentBookingBodies[1].booking.id, "concurrent duplicate requests must create only one booking operation");
-
-    const bookingConflictResponse = await fetch(base + "/api/bookings", {
-      method: "POST", headers: bookingHeaders, body: JSON.stringify({ ...bookingPayload, roomType: "Suite" }),
-    });
-    assert.equal(bookingConflictResponse.status, 409, "reusing a booking idempotency key with changed details must conflict");
+    assert.equal(bookingCreateResponse.status, 503, "booking intake must remain blocked until the guest notice/consent workflow exists");
+    const blockedBookingRows = await admin.query("SELECT count(*)::int AS count FROM booking_operations WHERE tenant_id = $1 AND guest_phone = $2", [TENANT_ID, bookingPayload.guestPhone]);
+    assert.equal(blockedBookingRows.rows[0].count, 0, "blocked booking intake must not persist guest personal data");
 
     const unverifiedAvailability = await fetch(base + "/api/bookings", {
       method: "POST",
@@ -281,40 +255,6 @@ async function main() {
       body: JSON.stringify({ ...bookingPayload, availabilityConfirmed: false }),
     });
     assert.equal(unverifiedAvailability.status, 400, "booking intake must require explicit staff availability confirmation");
-
-    const bookingListResponse = await fetch(base + "/api/bookings", { headers: workspaceHeaders });
-    assert.equal(bookingListResponse.status, 200);
-    assert.ok((await bookingListResponse.json()).bookings.some((item) => item.id === bookingCreated.booking.id));
-
-    const firstBookingPageResponse = await fetch(base + "/api/bookings?limit=1", { headers: workspaceHeaders });
-    assert.equal(firstBookingPageResponse.status, 200);
-    const firstBookingPage = await firstBookingPageResponse.json();
-    assert.equal(firstBookingPage.bookings.length, 1);
-    assert.equal(firstBookingPage.page.limit, 1);
-    assert.equal(firstBookingPage.page.hasMore, true, "the booking queue should signal another page when records remain");
-    assert.equal(typeof firstBookingPage.page.nextCursor, "string");
-    const secondBookingPageResponse = await fetch(base + "/api/bookings?limit=1&cursor=" + encodeURIComponent(firstBookingPage.page.nextCursor), { headers: workspaceHeaders });
-    assert.equal(secondBookingPageResponse.status, 200);
-    const secondBookingPage = await secondBookingPageResponse.json();
-    assert.equal(secondBookingPage.bookings.length, 1);
-    assert.notEqual(firstBookingPage.bookings[0].id, secondBookingPage.bookings[0].id, "cursor pagination must not repeat a booking");
-    assert.equal(secondBookingPage.page.hasMore, false, "the final booking page should not advertise another page");
-    const invalidBookingLimit = await fetch(base + "/api/bookings?limit=101", { headers: workspaceHeaders });
-    assert.equal(invalidBookingLimit.status, 400, "booking page size must be bounded");
-    const invalidBookingCursor = await fetch(base + "/api/bookings?cursor=not-a-valid-cursor", { headers: workspaceHeaders });
-    assert.equal(invalidBookingCursor.status, 400, "malformed booking cursors must be rejected");
-
-    const bookingDetailResponse = await fetch(base + "/api/bookings/" + bookingCreated.booking.id, { headers: workspaceHeaders });
-    assert.equal(bookingDetailResponse.status, 200);
-    const bookingDetail = await bookingDetailResponse.json();
-    assert.equal(bookingDetail.booking.guest_phone, "+66812345678");
-    assert.equal(bookingDetail.events.length, 1);
-    assert.equal(bookingDetail.events[0].event_type, "created");
-
-    const bookingOtherTenant = await fetch(base + "/api/bookings", {
-      headers: { cookie: cookies, "x-veyra-workspace": OTHER_TENANT_ID },
-    });
-    assert.equal(bookingOtherTenant.status, 403, "booking API must reject a workspace without membership");
 
     // Booking state-machine integration: payment must succeed before reservation confirmation.
     const bookingInsert = await admin.query(

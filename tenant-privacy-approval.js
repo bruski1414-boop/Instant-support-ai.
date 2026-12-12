@@ -72,4 +72,36 @@ async function checkTenantPrivacyApproval(client, options = {}) {
   return { allowed: true, reason: "approved" };
 }
 
-module.exports = { checkTenantPrivacyApproval };
+function validatePrivacyApprovalRequest(input, now = new Date()) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || !PROCESSING_SCOPES.has(input.scope)) return null;
+  let expiresAt = null;
+  if (input.expiresAt !== undefined && input.expiresAt !== null && input.expiresAt !== "") {
+    if (typeof input.expiresAt !== "string") return null;
+    const parsed = new Date(input.expiresAt);
+    const instant = now instanceof Date ? now : new Date(now);
+    if (!Number.isFinite(parsed.getTime()) || !Number.isFinite(instant.getTime()) ||
+        parsed.getTime() <= instant.getTime() ||
+        parsed.getTime() > instant.getTime() + 5 * 366 * 24 * 60 * 60 * 1000) return null;
+    expiresAt = parsed.toISOString();
+  }
+  return { scope: input.scope, expiresAt };
+}
+
+const REVOCATION_REASONS = new Set([
+  "hotel_request",
+  "policy_changed",
+  "security_concern",
+  "administrative",
+]);
+
+function validatePrivacyRevocationRequest(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      !REVOCATION_REASONS.has(input.reasonCode)) return null;
+  return { reasonCode: input.reasonCode };
+}
+
+module.exports = {
+  checkTenantPrivacyApproval,
+  validatePrivacyApprovalRequest,
+  validatePrivacyRevocationRequest,
+};

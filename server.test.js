@@ -664,6 +664,14 @@ test("website origin normalisation rejects insecure URLs, paths, credentials, po
   assert.match(source, /widget.allowed_origins_updated/);
 });
 
+test("guest notice verification fails closed when no trusted server verifier is configured", () => {
+  const source = fs.readFileSync(require("node:path").join(__dirname, "server.js"), "utf8");
+  assert.match(source, /const guestNoticeVerifier = typeof options\.guestNoticeVerifier === "function"/);
+  assert.match(source, /if \(!guestNoticeVerifier\) return false/);
+  assert.match(source, /await guestNoticeVerifier\(\{ client, tenantId, scope \}\) === true/);
+  assert.match(source, /catch \(error\) \{\s*logger\.error\("Veyra guest notice verification failed:/);
+});
+
 test("public guest chat enforces tenant conversation retention without staff dashboard access", () => {
   const source = fs.readFileSync(require("node:path").join(__dirname, "server.js"), "utf8");
   const start = source.indexOf("async function withPublicTenantTransaction");
@@ -677,7 +685,7 @@ test("public guest chat enforces tenant conversation retention without staff das
   assert.notEqual(privacyGate, -1, "public tenant transactions must check current privacy approval");
   assert.ok(purge > privacyGate, "privacy authorization must be checked before any guest-data retention or chat processing");
   assert.ok(knowledge > purge, "retention cleanup must run before knowledge and chat processing");
-  assert.match(transaction, /guestNoticeSatisfied:\s*false/, "guest processing must remain disabled until a real guest notice/consent workflow exists");
+  assert.match(transaction, /guestNoticeSatisfied: await hasGuestNoticeEvidence\(client, tenantId, "guest_conversation_processing"\)/, "guest processing must require trusted server-side notice verification");
   assert.match(transaction, /if \(!docs\.rows\.length\) \{ await client\.query\("COMMIT"\); return \{ unavailable: true \}; \}/,
     "retention cleanup must commit even when the hotel has no approved knowledge yet");
 });
@@ -695,7 +703,7 @@ test("booking intake checks the separate privacy scope before reading or writing
   assert.notEqual(gate, -1, "booking intake must require its own tenant authorization scope");
   assert.ok(idempotency > gate, "privacy authorization must run before idempotency lookups");
   assert.ok(insert > gate, "privacy authorization must run before guest booking data is stored");
-  assert.match(route, /guestNoticeSatisfied:\s*false/, "booking intake must remain blocked until guest notice/consent is verified");
+  assert.match(route, /guestNoticeSatisfied: await hasGuestNoticeEvidence\(client, tenantId, "booking_data_processing"\)/, "booking intake must require trusted server-side notice verification");
   assert.match(route, /if \(scoped\.result\.privacyBlocked\) return res\.status\(503\)/);
 });
 

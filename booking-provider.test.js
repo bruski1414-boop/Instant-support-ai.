@@ -106,6 +106,10 @@ test("authoritative final absence is exposed only through idempotency lookup", a
       status: "not_found",
       authoritative: true,
       absenceFinal: true,
+      tenantId: "tenant-0001",
+      bookingOperationId: "booking-0001",
+      idempotencyKey: "veyra-create-00000001",
+      requestFingerprint: "fingerprint-0001",
       vendorTrace: "must-not-escape",
     }),
   });
@@ -123,6 +127,10 @@ test("non-final provider absence cannot be used as a safe retry signal", async (
   const provider = fakeProvider({
     getReservationByIdempotencyKey: async () => ({
       status: "not_found", authoritative: true, absenceFinal: false,
+      tenantId: "tenant-0001",
+      bookingOperationId: "booking-0001",
+      idempotencyKey: "veyra-create-00000001",
+      requestFingerprint: "fingerprint-0001",
     }),
   });
   const result = await invokeBookingProvider(provider, "getReservationByIdempotencyKey", [], {

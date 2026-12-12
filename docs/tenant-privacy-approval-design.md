@@ -1,0 +1,68 @@
+# Tenant-specific privacy approval gate
+
+## Status
+
+Design specification only. This document does not implement or enable a privacy approval gate, change retention behaviour, or establish legal compliance. The current branch has a per-organization `conversation_retention_days` setting and a restricted scheduled cleanup function, but no tenant-specific approval record or revocation workflow has been verified.
+
+Guest-data processing and automated booking must remain disabled for a tenant until the runtime gate described below is implemented, tested, and explicitly enabled by an authorized hotel representative.
+
+## Separate concepts
+
+Do not treat these as interchangeable:
+
+- **Hotel authorization:** an owner/admin explicitly authorizes Veyra to process the hotel's guest data for defined purposes under a specific policy version.
+- **Guest notice/consent:** the hotel's own legal and operational requirements for informing guests or obtaining consent. Hotel authorization does not replace this.
+- **Retention configuration:** the hotel's selected retention period. A retention-days value is not proof of authorization.
+- **Platform emergency switch:** a global operator control. It is an additional kill switch, not a substitute for tenant-level authorization.
+
+## Required approval record
+
+The database implementation should store a tenant-scoped, versioned approval record containing:
+
+- tenant ID;
+- approval scope/purpose (initially guest conversation processing; booking data processing must be a separately explicit scope);
+- immutable policy version and SHA-256 digest of the exact policy presented;
+- approving owner/admin user ID;
+- approval timestamp;
+- optional expiry timestamp;
+- revocation timestamp, revoking user ID, and a bounded reason code;
+- created/updated timestamps and a monotonically increasing version.
+
+The database must enforce tenant isolation with forced row-level security. Only an authenticated tenant owner/admin may create, renew, or revoke approval. Staff/viewers may not grant approval. Approval and revocation must generate content-free audit events. Historical approvals must not be overwritten or deleted.
+
+## Runtime gate
+
+A server-side authorization service must fail closed unless all of the following are true:
+
+1. the request is authenticated and the tenant is resolved from the verified session/membership, never from a client-supplied tenant ID;
+2. the tenant has a current, unexpired, non-revoked approval for the exact processing scope;
+3. the approved policy version/digest matches the policy currently presented to the hotel;
+4. the platform-wide emergency switch is enabled;
+5. any separate guest-facing notice/consent requirement applicable to the operation has been satisfied and recorded by the relevant workflow.
+
+The gate must be checked at every relevant entry point, not only at onboarding: guest conversation creation/message processing, knowledge ingestion that may contain guest data, booking creation, payment-session creation, and background jobs that process guest data. Background jobs must re-check current approval when they execute; a queued job must not rely on approval that may since have been revoked.
+
+On revocation or expiry, stop new processing for the affected scope, prevent new guest-data jobs from starting, and route pending booking/payment cases to a safe staff-review path. Do not automatically delete records that must be retained for accounting, dispute handling, or legal reasons; apply the hotel's documented retention and deletion policy through a separately reviewed process.
+
+## Required tests before enabling
+
+- No approval, expired approval, revoked approval, wrong scope, and stale policy digest all deny processing.
+- A tenant A approval cannot authorize tenant B.
+- Staff and viewer roles cannot approve or revoke.
+- Owner/admin approval and revocation are audited without copying guest content or policy secrets into audit metadata.
+- Revocation between job enqueue and job execution prevents the job from processing guest data.
+- A global emergency disable still blocks a tenant with valid approval.
+- A tenant approval never substitutes for guest notice/consent checks.
+- Database RLS is tested using a non-owner, non-superuser runtime role.
+
+## Delivery sequence
+
+1. Review the exact policy wording and data-flow inventory with a qualified privacy professional and the hotel; obtain parent/guardian and appropriate adult/operator involvement for any real agreement or customer data.
+2. Implement the append-only tenant approval schema and database-level role/RLS tests.
+3. Implement authenticated owner/admin approval and revocation endpoints with audit events.
+4. Implement a shared fail-closed authorization service and wire it into every guest-data entry point and background worker.
+5. Add UI that displays the exact policy version/digest being approved and the current scope/status.
+6. Run migration, API, RLS, revocation-race, and background-job tests using synthetic data.
+7. Only after those checks and the hotel's written authorization should a supervised pilot be considered.
+
+Until steps 2–6 are complete and verified, this is a documented requirement—not a working product control.

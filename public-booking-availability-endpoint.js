@@ -34,6 +34,8 @@ function createPublicBookingAvailabilityHandler({ db, pmsRegistry, pmsCredential
       if (!db || !pmsRegistry || !pmsCredentialVault) {
         return res.status(503).json({ error: "Hotel availability is unavailable." });
       }
+      // Platform-wide emergency gate only. This is not tenant-level privacy approval.
+      // Production guest-data paths must also require a current organization-scoped approval.
       if (process.env.GUEST_DATA_STORAGE_ENABLED !== "true") {
         return res.status(503).json({
           error: "Guest booking is unavailable until the hotel's privacy and data-retention approval is in place.",

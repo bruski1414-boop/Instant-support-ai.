@@ -114,3 +114,28 @@ test("provisioning rejects a registry entry whose provider key does not match", 
   }), /approved provider adapter/);
   assert.equal(inserted, false);
 });
+
+
+test("webhook handler rejects absent, empty, and oversized raw bodies before signature verification", async () => {
+  for (const rawBody of [undefined, Buffer.alloc(0), Buffer.alloc(256 * 1024 + 1)]) {
+    let verified = false;
+    let response;
+    const handler = createPaymentWebhookHandler({
+      db: { query: async () => ({ rowCount: 1, rows: [{
+        organization_id: "org-1", provider: "paydemo", merchant_account_id: "acct-expected",
+        encrypted_webhook_secret: "enc",
+      }] }) },
+      paymentAdapters: new Map([["paydemo", { providerKey: "paydemo" }]]),
+      credentialVault: { decrypt: () => ({ webhookSecret: "x".repeat(32) }) },
+      verifyWebhook: async () => { verified = true; return { merchantAccountId: "acct-expected" }; },
+      processPayment: async () => ({ accepted: true }),
+    });
+    await handler({ params: { endpointToken: "A".repeat(43) }, headers: {}, rawBody }, {
+      status(code) { response = { code }; return this; },
+      json(body) { response.body = body; return this; },
+    });
+    assert.equal(response.code, 400);
+    assert.equal(response.body.error, "Webhook body is invalid.");
+    assert.equal(verified, false);
+  }
+});

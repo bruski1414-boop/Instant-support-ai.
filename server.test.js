@@ -677,7 +677,7 @@ test("public guest chat enforces tenant conversation retention without staff das
   assert.notEqual(privacyGate, -1, "public tenant transactions must check current privacy approval");
   assert.ok(purge > privacyGate, "privacy authorization must be checked before any guest-data retention or chat processing");
   assert.ok(knowledge > purge, "retention cleanup must run before knowledge and chat processing");
-  assert.match(transaction, /guestNoticeSatisfied:\\s*false/, "guest processing must remain disabled until a real guest notice/consent workflow exists");
+  assert.match(transaction, /guestNoticeSatisfied:\s*false/, "guest processing must remain disabled until a real guest notice/consent workflow exists");
   assert.match(transaction, /if \(!docs\.rows\.length\) \{ await client\.query\("COMMIT"\); return \{ unavailable: true \}; \}/,
     "retention cleanup must commit even when the hotel has no approved knowledge yet");
 });

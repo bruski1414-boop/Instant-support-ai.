@@ -67,6 +67,9 @@ function createMewsCatalogDiscovery({ client, maxPages = MAX_PAGES, pageSize = P
   }
 
   async function discover(credentials, { serviceId } = {}) {
+    // Validate caller-supplied identifiers before making any provider request.
+    const selectedId = serviceId === undefined || serviceId === null || serviceId === ""
+      ? null : requireId(serviceId, "Mews service ID");
     const servicesRaw = await collect(credentials, "services", "getAll", "Services", {
       ServiceType: "Bookable",
     });
@@ -81,10 +84,9 @@ function createMewsCatalogDiscovery({ client, maxPages = MAX_PAGES, pageSize = P
           ? item.Data.Value.TimeUnitPeriod : null,
       }));
 
-    if (serviceId === undefined || serviceId === null || serviceId === "") {
+    if (selectedId === null) {
       return { services, selectedService: null, resourceCategories: [], rates: [], ageCategories: [] };
     }
-    const selectedId = requireId(serviceId, "Mews service ID");
     const selectedService = services.find(item => item.id === selectedId);
     if (!selectedService) {
       throw new MewsCatalogError("MEWS_BOOKABLE_SERVICE_NOT_FOUND", "The selected Mews service is not active or is not a bookable service.", 404);

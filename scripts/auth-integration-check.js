@@ -51,7 +51,7 @@ async function main() {
       database: process.env.PGDATABASE || "postgres",
       max: 3,
     });
-    const app = createApp({ dbPool: runtimePool, rateLimitLimit: 1000, env: { NODE_ENV: "test", TENANT_INTEGRATION_ENCRYPTION_KEY: encryptionKey }, fetchImpl: async (url, init) => { slackDeliveries.push({ url, payload: JSON.parse(init.body) }); return { ok: true, status: 200 }; }, openaiClient: { chat: { completions: { create: async (payload) => { aiCalls.push(payload); return { choices: [{ message: { content: JSON.stringify({ reply: "Breakfast is served from 7 AM to 10 AM.", needsHuman: false, handoffReason: "" }) } }] }; } } } }, logger: { error() {} } });
+    const app = createApp({ dbPool: runtimePool, rateLimitLimit: 1000, env: { NODE_ENV: "test", TENANT_INTEGRATION_ENCRYPTION_KEY: encryptionKey, VEYRA_PRIVACY_POLICY_VERSION: "ci-2026-12", VEYRA_PRIVACY_POLICY_SHA256: "a".repeat(64) }, fetchImpl: async (url, init) => { slackDeliveries.push({ url, payload: JSON.parse(init.body) }); return { ok: true, status: 200 }; }, openaiClient: { chat: { completions: { create: async (payload) => { aiCalls.push(payload); return { choices: [{ message: { content: JSON.stringify({ reply: "Breakfast is served from 7 AM to 10 AM.", needsHuman: false, handoffReason: "" }) } }] }; } } } }, logger: { error() {} } });
     server = app.listen(0, "127.0.0.1");
     await new Promise((resolve, reject) => {
       server.once("listening", resolve);
@@ -100,6 +100,28 @@ async function main() {
 
     const csrfToken = decodeURIComponent(csrfMatch[1]);
     const workspaceHeaders = { cookie: cookies, "content-type": "application/json", "x-veyra-workspace": TENANT_ID, "x-csrf-token": csrfToken, origin };
+    const badPrivacyScope = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "all_processing" }) });
+    assert.equal(badPrivacyScope.status, 400, "privacy API must reject unsupported approval scopes");
+    const guestApprovalResponse = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "guest_conversation_processing", expiresAt: "2027-01-01T00:00:00.000Z" }) });
+    assert.equal(guestApprovalResponse.status, 201, "workspace owner should be able to record scoped privacy authorization");
+    const guestApproval = (await guestApprovalResponse.json()).approval;
+    assert.equal(guestApproval.policy_version, "ci-2026-12");
+    assert.equal(guestApproval.policy_sha256, "a".repeat(64));
+    const bookingApprovalResponse = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "booking_data_processing" }) });
+    assert.equal(bookingApprovalResponse.status, 201, "booking-data authorization must be recorded as a separate scope");
+    const privacyStatus = await fetch(base + "/api/privacy/approvals", { headers: workspaceHeaders });
+    const privacyStatusBody = await privacyStatus.json();
+    assert.equal(privacyStatus.status, 200);
+    assert.equal(privacyStatusBody.policyConfigured, true);
+    assert.equal(privacyStatusBody.approvals.length, 2);
+    const revokeApproval = await fetch(base + "/api/privacy/approvals/" + guestApproval.id + "/revoke", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ reasonCode: "hotel_request" }) });
+    assert.equal(revokeApproval.status, 200, "workspace owner should be able to revoke an active approval");
+    assert.equal((await revokeApproval.json()).approval.revocation_reason_code, "hotel_request");
+    const revokeAgain = await fetch(base + "/api/privacy/approvals/" + guestApproval.id + "/revoke", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ reasonCode: "hotel_request" }) });
+    assert.equal(revokeAgain.status, 404, "privacy approval revocation must be one-way");
+    const privacyAudit = await admin.query("SELECT action FROM audit_events WHERE tenant_id = $1 AND resource_type = 'tenant_privacy_approval' AND resource_id = $2 ORDER BY created_at", [TENANT_ID, guestApproval.id]);
+    assert.deepEqual(privacyAudit.rows.map((row) => row.action), ["privacy.approval_granted", "privacy.approval_revoked"], "grant and revoke must be audited");
+
     const invalidDomains = await fetch(base + "/api/widget/domains", { method: "PUT", headers: workspaceHeaders, body: JSON.stringify({ origins: ["http://hotel.example"] }) });
     assert.equal(invalidDomains.status, 400, "website allowlist must reject non-HTTPS origins");
     const saveDomains = await fetch(base + "/api/widget/domains", { method: "PUT", headers: workspaceHeaders, body: JSON.stringify({ origins: ["https://www.hotel.example", "https://hotel.example"] }) });
@@ -331,12 +353,10 @@ async function main() {
     assert.equal(confirmedBooking.rows[0].state, "confirmed");
     assert.equal(confirmedBooking.rows[0].provider_reservation_ref, "ci-reservation-0001");
 
+    const callsBeforePrivacyBlockedFollowup = aiCalls.length;
     const noteFollowup = await fetch(base + "/api/public/" + TENANT_ID + "/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: conversation.id, message: "What time is breakfast?" }) });
-    assert.equal(noteFollowup.status, 200, "guest should be able to continue after an internal staff note");
-    const latestAiPrompt = aiCalls.at(-1);
-    assert.ok(latestAiPrompt, "guest follow-up should invoke the AI provider");
-    assert.equal(latestAiPrompt.messages.some((item) => item.content === "Our team will review this request."), false, "internal staff notes must never be included in guest-facing AI context");
-    assert.ok(latestAiPrompt.messages.some((item) => item.role === "user" && item.content === "What time is breakfast?"), "the current guest message should remain in AI context");
+    assert.equal(noteFollowup.status, 503, "guest processing must remain blocked until notice/consent verification is implemented");
+    assert.equal(aiCalls.length, callsBeforePrivacyBlockedFollowup, "blocked guest traffic must not reach the AI provider");
 
     const missingCsrf = await fetch(base + "/api/integrations/slack", { method: "POST", headers: { cookie: cookies, "content-type": "application/json", "x-veyra-workspace": TENANT_ID, origin }, body: JSON.stringify({ webhookUrl: "https://hooks.slack.com/services/test/tenant/secret" }) });
     assert.equal(missingCsrf.status, 403, "authenticated mutations must reject requests without CSRF validation");

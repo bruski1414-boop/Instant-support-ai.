@@ -463,7 +463,7 @@ function createApp(options = {}) {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner", "admin"].includes(role)) return { forbiddenRole: true };
         const revoked = await client.query(
-          "UPDATE tenant_privacy_approvals SET revoked_at = now(), revoked_by = $3, revocation_reason_code = $4 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id, processing_scope, policy_version, approved_at, expires_at, revoked_at, revoked_by, revocation_reason_code",
+          "UPDATE tenant_privacy_approvals SET revoked_at = now(), revoked_by = $3, revocation_reason_code = $4 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND id = (SELECT current_approval.id FROM tenant_privacy_approvals current_approval WHERE current_approval.tenant_id = $1 AND current_approval.processing_scope = (SELECT target_approval.processing_scope FROM tenant_privacy_approvals target_approval WHERE target_approval.tenant_id = $1 AND target_approval.id = $2) ORDER BY current_approval.approved_at DESC, current_approval.created_at DESC LIMIT 1) RETURNING id, processing_scope, policy_version, approved_at, expires_at, revoked_at, revoked_by, revocation_reason_code",
           [tenantId, req.params.id, req.auth.user.id, input.reasonCode],
         );
         return { approval: revoked.rows[0] || null };

@@ -18,7 +18,7 @@ function validateCredentials(input) {
   }
 
   const keys = Reflect.ownKeys(input);
-  const clean = Object.create(null);
+  const clean = {};
   let totalBytes = 0;
 
   for (const key of keys) {

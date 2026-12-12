@@ -103,7 +103,7 @@ function createPublicBookingAvailabilityHandler({ db, pmsRegistry, pmsCredential
       if (error instanceof IntegrationError) {
         return res.status(error.status).json({ code: error.code, error: error.message });
       }
-      if (error?.code && /^INVALID_(CHECK|ROOM)/.test(error.code)) {
+      if (error?.code && /^INVALID_(CHECK|ROOM|DATE)/.test(error.code)) {
         return res.status(error.status || 400).json({ code: error.code, error: error.message });
       }
       return next(error);

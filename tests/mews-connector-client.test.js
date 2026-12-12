@@ -4,10 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { MewsConnectorError, createMewsConnectorClient, validateCredentials } = require("../mews-connector-client");
 
-const validCredentials = {
-  clientToken: "app-client-token-123456",
-  accessToken: "hotel-access-token-123456",
-};
+const validCredentials = { accessToken: "hotel-access-token-123456" };
 
 function jsonResponse(data, status = 200, headers = {}) {
   const body = JSON.stringify(data);
@@ -37,17 +34,15 @@ test("Mews Connector client posts documented authentication fields and hotel pay
     AccessToken: validCredentials.accessToken,
     Client: "Veyra AI/0.1",
   });
-  assert.equal(JSON.stringify(call.body).includes(validCredentials.clientToken), false);
+  assert.equal(JSON.stringify(call.body).includes(validCredentials.accessToken), true);
 });
 
 test("hotel credentials are validated without returning arbitrary fields", () => {
   assert.deepEqual(validateCredentials({
     ...validCredentials,
     enterpriseId: "enterprise-1",
-  }), {
-    clientToken: validCredentials.clientToken,
-    accessToken: validCredentials.accessToken,
-  });
+    clientToken: "must-not-be-used-from-hotel-record",
+  }), { accessToken: validCredentials.accessToken });
   for (const value of [null, [], {}, { ...validCredentials, accessToken: "short" }]) {
     assert.throws(() => validateCredentials(value), error =>
       error instanceof MewsConnectorError && error.code === "INVALID_CREDENTIALS");

@@ -4,9 +4,11 @@
 
 The tenant-scoped approval ledger and its database-level role/RLS, immutability, audit, revocation, and cross-tenant isolation checks are implemented. They passed CI run #2825 on commit `5d3d0f51ff262d25675533b98c3ad9e951c9cc27`.
 
-**The runtime authorization gate, owner/admin approval and revocation API, guest notice/consent workflow, and background-job rechecks are not implemented.** This document does not establish legal compliance. The ledger alone does not authorize processing.
+**Runtime status (partial):** a shared fail-closed approval checker is implemented and wired into the public guest-chat transaction before retention cleanup, knowledge reads, or message writes. It checks the latest tenant approval for exact scope, policy version/digest, expiry, and revocation, plus a platform enable switch. A second check is made before the assistant response is persisted. Unit tests cover missing, expired, revoked, mismatched, future-dated, and disabled cases.
 
-Guest-data processing and automated booking must remain disabled for a tenant until the runtime gate described below is implemented, tested, and explicitly enabled by an authorized hotel representative.
+Public guest chat is deliberately still blocked: the guest notice/consent workflow does not exist, so the route passes `guestNoticeSatisfied: false`. Policy version/digest and platform enablement must also be configured. The owner/admin approval and revocation API, guest notice/consent workflow, booking/payment gates, and background-job rechecks remain unimplemented. This document does not establish legal compliance.
+
+Do not enable guest-data processing or automated booking until all required runtime gates, guest notice/consent, API controls, and job rechecks are implemented, tested, and explicitly approved by an authorized hotel representative.
 
 ## Separate concepts
 

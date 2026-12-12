@@ -194,7 +194,7 @@ VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'guest_conversation_processing',
    'v1', repeat('a', 64), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
 
-DO $
+DO $$
 DECLARE approval_id uuid;
 BEGIN
   SELECT id INTO approval_id FROM tenant_privacy_approvals

@@ -568,6 +568,16 @@ function createApp(options = {}) {
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        const privacy = await checkTenantPrivacyApproval(client, {
+          tenantId,
+          scope: "booking_data_processing",
+          policyVersion: env.VEYRA_PRIVACY_POLICY_VERSION,
+          policySha256: env.VEYRA_PRIVACY_POLICY_SHA256,
+          processingEnabled: env.VEYRA_BOOKING_PROCESSING_ENABLED === "true",
+          // No guest notice/consent evidence workflow exists yet.
+          guestNoticeSatisfied: false,
+        });
+        if (!privacy.allowed) return { privacyBlocked: true };
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);
         const existing = await client.query(
           "SELECT id, state, provider, guest_full_name, guest_phone, arrival_date, departure_date, room_type, occupancy, currency, total_amount, deposit_amount, version, created_at, updated_at, (provider = $3 AND guest_full_name = $4 AND guest_phone = $5 AND arrival_date = $6::date AND departure_date = $7::date AND room_type = $8 AND occupancy = $9 AND currency = $10 AND total_amount = $11::numeric) AS same_payload FROM booking_operations WHERE tenant_id = $1 AND idempotency_key = $2",
@@ -606,6 +616,7 @@ function createApp(options = {}) {
       });
       if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
       if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot create bookings." });
+      if (scoped.result.privacyBlocked) return res.status(503).json({ error: "Booking-data processing is not enabled for this hotel." });
       if (scoped.result.idempotencyConflict) return res.status(409).json({ error: "This idempotency key was already used for different booking details." });
       if (scoped.result.policyError) return res.status(409).json({ error: scoped.result.policyError });
       return res.status(scoped.result.replayed ? 200 : 201).json({

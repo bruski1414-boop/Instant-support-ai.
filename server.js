@@ -13,7 +13,7 @@ const { createAuthRouter } = require("./auth");
 const { encryptionKeyFromEnv, encryptSecret, decryptSecret } = require("./integration-secrets");
 const { amountToMinorUnits, calculateDeposit, validateDepositPolicyInput } = require("./hotel-deposit-policy");
 const { validateBookingIntake } = require("./booking-operation-input");
-const { checkTenantPrivacyApproval } = require("./tenant-privacy-approval");
+const { checkTenantPrivacyApproval, validatePrivacyApprovalRequest, validatePrivacyRevocationRequest } = require("./tenant-privacy-approval");
 
 function shouldEscalate(text) {
   const value = String(text || "");
@@ -390,6 +390,76 @@ function createApp(options = {}) {
       } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
       finally { client.release(); }
     } catch (error) { return workspaceFailure(res, error, "Veyra workspace list failed:"); }
+  });
+
+  // Tenant privacy approvals: append-only grant history, one-way revocation.
+  // These endpoints record hotel authorization only; they do not satisfy guest notice/consent.
+  app.get("/api/privacy/approvals", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin", "staff", "viewer"].includes(role)) return { forbiddenRole: true };
+        const result = await client.query(
+          "SELECT id, processing_scope, policy_version, policy_sha256, approved_by, approved_at, expires_at, revoked_at, revoked_by, revocation_reason_code, created_at FROM tenant_privacy_approvals WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 50",
+          [tenantId],
+        );
+        return {
+          approvals: result.rows,
+          policyConfigured: typeof env.VEYRA_PRIVACY_POLICY_VERSION === "string" &&
+            env.VEYRA_PRIVACY_POLICY_VERSION.trim().length > 0 &&
+            typeof env.VEYRA_PRIVACY_POLICY_SHA256 === "string" &&
+            /^[0-9a-f]{64}$/i.test(env.VEYRA_PRIVACY_POLICY_SHA256),
+        };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view privacy approvals." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra privacy approval read failed:"); }
+  });
+
+  app.post("/api/privacy/approvals", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const input = validatePrivacyApprovalRequest(req.body || {});
+    if (!input) return res.status(400).json({ error: "Provide a supported processing scope and an optional valid future expiry (maximum five years)." });
+    const policyVersion = typeof env.VEYRA_PRIVACY_POLICY_VERSION === "string" ? env.VEYRA_PRIVACY_POLICY_VERSION.trim() : "";
+    const policySha256 = typeof env.VEYRA_PRIVACY_POLICY_SHA256 === "string" ? env.VEYRA_PRIVACY_POLICY_SHA256.toLowerCase() : "";
+    if (!policyVersion || policyVersion.length > 80 || !/^[0-9a-f]{64}$/.test(policySha256)) {
+      return res.status(503).json({ error: "The current privacy policy is not configured; approval cannot be recorded." });
+    }
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin"].includes(role)) return { forbiddenRole: true };
+        const saved = await client.query(
+          "INSERT INTO tenant_privacy_approvals (tenant_id, processing_scope, policy_version, policy_sha256, approved_by, expires_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, processing_scope, policy_version, policy_sha256, approved_by, approved_at, expires_at, revoked_at, created_at",
+          [tenantId, input.scope, policyVersion, policySha256, req.auth.user.id, input.expiresAt],
+        );
+        return { approval: saved.rows[0] };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Only workspace owners and admins can grant privacy approval." });
+      return res.status(201).json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra privacy approval grant failed:"); }
+  });
+
+  app.post("/api/privacy/approvals/:id/revoke", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    if (!validUuid(req.params.id)) return res.status(400).json({ error: "Invalid privacy approval reference." });
+    const input = validatePrivacyRevocationRequest(req.body || {});
+    if (!input) return res.status(400).json({ error: "Provide a supported revocation reason code." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner", "admin"].includes(role)) return { forbiddenRole: true };
+        const revoked = await client.query(
+          "UPDATE tenant_privacy_approvals SET revoked_at = now(), revoked_by = $3, revocation_reason_code = $4 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id, processing_scope, policy_version, approved_at, expires_at, revoked_at, revoked_by, revocation_reason_code",
+          [tenantId, req.params.id, req.auth.user.id, input.reasonCode],
+        );
+        return { approval: revoked.rows[0] || null };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Only workspace owners and admins can revoke privacy approval." });
+      if (!scoped.result.approval) return res.status(404).json({ error: "Active privacy approval not found." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra privacy approval revocation failed:"); }
   });
 
   // Hotel deposit policy: readable by workspace staff, editable only by owners/admins.

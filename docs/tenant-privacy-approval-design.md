@@ -2,7 +2,9 @@
 
 ## Status
 
-Design specification only. This document does not implement or enable a privacy approval gate, change retention behaviour, or establish legal compliance. The current branch has a per-organization `conversation_retention_days` setting and a restricted scheduled cleanup function, but no tenant-specific approval record or revocation workflow has been verified.
+The tenant-scoped approval ledger and its database-level role/RLS, immutability, audit, revocation, and cross-tenant isolation checks are implemented. They passed CI run #2825 on commit `5d3d0f51ff262d25675533b98c3ad9e951c9cc27`.
+
+**The runtime authorization gate, owner/admin approval and revocation API, guest notice/consent workflow, and background-job rechecks are not implemented.** This document does not establish legal compliance. The ledger alone does not authorize processing.
 
 Guest-data processing and automated booking must remain disabled for a tenant until the runtime gate described below is implemented, tested, and explicitly enabled by an authorized hotel representative.
 

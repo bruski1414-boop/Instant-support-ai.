@@ -139,3 +139,35 @@ test("webhook handler rejects absent, empty, and oversized raw bodies before sig
     assert.equal(verified, false);
   }
 });
+
+
+test("passes the exact original raw bytes to verification and payment processing", async () => {
+  const rawBody = Buffer.from('{ "id": "evt-original", "amount": 12500 }');
+  let verifiedBody;
+  let processedBody;
+  let response;
+  const handler = createPaymentWebhookHandler({
+    db: { query: async () => ({ rowCount: 1, rows: [{
+      organization_id: "org-1", provider: "paydemo", merchant_account_id: "acct-expected",
+      encrypted_webhook_secret: "enc",
+    }] }) },
+    paymentAdapters: new Map([["paydemo", { providerKey: "paydemo" }]]),
+    credentialVault: { decrypt: () => ({ webhookSecret: "x".repeat(32) }) },
+    verifyWebhook: async ({ rawBody: bytes }) => {
+      verifiedBody = bytes;
+      return { merchantAccountId: "acct-expected", status: "succeeded" };
+    },
+    processPayment: async ({ rawBody: bytes }) => {
+      processedBody = bytes;
+      return { accepted: true, reservation: null };
+    },
+  });
+  await handler({ params: { endpointToken: "A".repeat(43) }, headers: {}, rawBody }, {
+    status(code) { response = { code }; return this; },
+    json(body) { response.body = body; return this; },
+  });
+  assert.equal(response.code, 200);
+  assert.strictEqual(verifiedBody, rawBody);
+  assert.strictEqual(processedBody, rawBody);
+  assert.deepEqual(processedBody, Buffer.from('{ "id": "evt-original", "amount": 12500 }'));
+});

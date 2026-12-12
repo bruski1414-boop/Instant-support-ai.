@@ -1,11 +1,18 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const { PmsIntegrationError, validateDateRange } = require("./pms-integration");
 
 const PROVIDER_KEY = /^[a-z][a-z0-9_-]{1,39}$/;
 
 function bookingIdempotencyKey(intentId) {
-  return "veyra_" + String(intentId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80);
+  if (typeof intentId !== "string" || !intentId.trim() || intentId.length > 256) {
+    throw new PmsIntegrationError("INVALID_BOOKING_IDEMPOTENCY_REFERENCE", "A valid booking intent reference is required.");
+  }
+  // Hash the complete stable reference instead of sanitizing/truncating it: lossy
+  // normalization could make distinct intent IDs share a provider idempotency key.
+  const digest = crypto.createHash("sha256").update(intentId, "utf8").digest("hex");
+  return "veyra_" + digest;
 }
 
 function safeBookingDetails(value) {

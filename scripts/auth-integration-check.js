@@ -101,6 +101,27 @@ async function main() {
 
     const csrfToken = decodeURIComponent(csrfMatch[1]);
     const workspaceHeaders = { cookie: cookies, "content-type": "application/json", "x-veyra-workspace": TENANT_ID, "x-csrf-token": csrfToken, origin };
+    // Production-default app has no notice verifier and must deny guest processing.
+    const blockedApp = createApp({
+      dbPool: runtimePool,
+      rateLimitLimit: 1000,
+      env: { NODE_ENV: "test", VEYRA_PRIVACY_POLICY_VERSION: "ci-2026-12", VEYRA_PRIVACY_POLICY_SHA256: "a".repeat(64), VEYRA_GUEST_PROCESSING_ENABLED: "true", VEYRA_BOOKING_PROCESSING_ENABLED: "true" },
+      openaiClient: { chat: { completions: { create: async (payload) => { aiCalls.push(payload); return { choices: [{ message: { content: JSON.stringify({ reply: "This should never run.", needsHuman: false }) } }] }; } } } },
+      logger: { error() {} },
+    });
+    blockedServer = blockedApp.listen(0, "127.0.0.1");
+    await new Promise((resolve, reject) => {
+      blockedServer.once("listening", resolve);
+      blockedServer.once("error", reject);
+    });
+    const blockedBase = `http://127.0.0.1:${blockedServer.address().port}`;
+    const aiCallsBeforeDefaultBlock = aiCalls.length;
+    const defaultBlockedGuest = await fetch(blockedBase + "/api/public/" + TENANT_ID + "/chat", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "What time is breakfast?" }),
+    });
+    assert.equal(defaultBlockedGuest.status, 503, "default production configuration must deny guest processing without a trusted notice verifier");
+    assert.equal(aiCalls.length, aiCallsBeforeDefaultBlock, "default-denied guest messages must not reach the AI provider");
+
     const badPrivacyScope = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "all_processing" }) });
     assert.equal(badPrivacyScope.status, 400, "privacy API must reject unsupported approval scopes");
     const guestApprovalResponse = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "guest_conversation_processing", expiresAt: "2027-01-01T00:00:00.000Z" }) });
@@ -243,6 +264,13 @@ async function main() {
       totalAmount: "10000.00",
     };
     const bookingHeaders = { ...workspaceHeaders, "idempotency-key": "ci-booking-api-key-0001" };
+    const defaultBlockedBooking = await fetch(blockedBase + "/api/bookings", {
+      method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
+    });
+    assert.equal(defaultBlockedBooking.status, 503, "default production configuration must deny booking intake without verified guest notice");
+    const defaultBlockedBookingRows = await admin.query("SELECT count(*)::int AS count FROM booking_operations WHERE tenant_id = $1 AND guest_phone = $2", [TENANT_ID, bookingPayload.guestPhone]);
+    assert.equal(defaultBlockedBookingRows.rows[0].count, 0, "default-denied booking intake must not persist guest personal data");
+
     const bookingCreateResponse = await fetch(base + "/api/bookings", {
       method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
     });
@@ -447,6 +475,7 @@ async function main() {
     process.stdout.write("PostgreSQL-backed login, tenant-scoped knowledge, conversations, guest chat, cross-tenant denial, dashboard gate, CSRF logout, and session revocation passed.\n");
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
+    if (blockedServer) await new Promise((resolve) => blockedServer.close(resolve));
     if (runtimePool) await runtimePool.end();
     try {
       await admin.query("DELETE FROM organizations WHERE id = ANY($1::uuid[])", [[TENANT_ID, OTHER_TENANT_ID]]);

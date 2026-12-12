@@ -23,6 +23,11 @@ function validMoney(amountMinor, currency) {
     typeof currency === "string" && CURRENCY.test(currency);
 }
 
+function validLookupIdentity(result) {
+  return ["tenantId", "bookingOperationId", "idempotencyKey", "requestFingerprint"]
+    .every(key => typeof result[key] === "string" && result[key].trim().length > 0 && result[key].length <= 200);
+}
+
 function invalid(code) {
   return { ok: false, status: "needs_staff", code };
 }
@@ -35,7 +40,8 @@ function validateProviderOutcome(method, result, options = {}) {
   if (!OUTCOMES.includes(result.status)) return invalid("unknown_provider_status");
 
   if (result.status === "not_found") {
-    if (method !== "getReservationByIdempotencyKey" || result.authoritative !== true || result.absenceFinal !== true ||\n        !validLookupIdentity(result)) {
+    if (method !== "getReservationByIdempotencyKey" || result.authoritative !== true || result.absenceFinal !== true ||
+        !validLookupIdentity(result)) {
       return invalid("provider_absence_not_authoritative");
     }
     return { ok: true, status: "not_found", actionable: true };

@@ -239,7 +239,7 @@ BEGIN
     RAISE EXCEPTION 'tenant B unexpectedly read tenant A privacy approval';
   END IF;
   PERFORM set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
-END $;
+END $$;
 
 DO $$
 DECLARE visible_count integer;

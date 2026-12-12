@@ -130,6 +130,11 @@ function createApp(options = {}) {
     : env.OPENAI_API_KEY
       ? (options.openaiClientFactory || ((config) => new OpenAI(config)))(openaiConfig)
       : null;
+  // Production defaults to deny unless a trusted server-side notice/consent
+  // verifier is explicitly supplied. Never accept a client boolean as evidence.
+  const guestNoticeVerifier = typeof options.guestNoticeVerifier === "function"
+    ? options.guestNoticeVerifier
+    : null;
 
   const app = express();
   const dbPool = options.dbPool || (env.DATABASE_URL ? new Pool({
@@ -273,6 +278,16 @@ function createApp(options = {}) {
   }
 
 
+  async function hasGuestNoticeEvidence(client, tenantId, scope) {
+    if (!guestNoticeVerifier) return false;
+    try {
+      return await guestNoticeVerifier({ client, tenantId, scope }) === true;
+    } catch (error) {
+      logger.error("Veyra guest notice verification failed:", error?.message || "Unknown error");
+      return false;
+    }
+  }
+
   async function withPublicTenantTransaction(tenantId, callback) {
     if (!dbPool) throw new Error("Database is not configured.");
     const client = await dbPool.connect();
@@ -285,9 +300,7 @@ function createApp(options = {}) {
         policyVersion: env.VEYRA_PRIVACY_POLICY_VERSION,
         policySha256: env.VEYRA_PRIVACY_POLICY_SHA256,
         processingEnabled: env.VEYRA_GUEST_PROCESSING_ENABLED === "true",
-        // No guest notice/consent capture workflow is implemented yet.
-        // Keep this false until that workflow verifies and records the requirement.
-        guestNoticeSatisfied: false,
+        guestNoticeSatisfied: await hasGuestNoticeEvidence(client, tenantId, "guest_conversation_processing"),
       });
       if (!privacy.allowed) {
         await client.query("ROLLBACK");
@@ -574,8 +587,7 @@ function createApp(options = {}) {
           policyVersion: env.VEYRA_PRIVACY_POLICY_VERSION,
           policySha256: env.VEYRA_PRIVACY_POLICY_SHA256,
           processingEnabled: env.VEYRA_BOOKING_PROCESSING_ENABLED === "true",
-          // No guest notice/consent evidence workflow exists yet.
-          guestNoticeSatisfied: false,
+          guestNoticeSatisfied: await hasGuestNoticeEvidence(client, tenantId, "booking_data_processing"),
         });
         if (!privacy.allowed) return { privacyBlocked: true };
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);

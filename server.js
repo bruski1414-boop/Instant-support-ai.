@@ -17,6 +17,16 @@ const {selectRelevantOffers,buildOfferContext}=require("./hotel-offers");
 const {buildPilotReadiness}=require("./pilot-readiness");
 const {PmsIntegrationError,createPmsRegistry,createSandboxAdapter}=require("./pms-integration");
 const {createPmsCredentialVault}=require("./pms-credential-vault");
+const {createBookingIntentFromLiveAvailability}=require("./booking-intent-service");
+const {createPmsReservationAfterVerifiedPayment}=require("./pms-reservation-orchestrator");
+const {createBookingReconciliationHandler,createBookingReconciliationDecisionHandler}=require("./booking-reconciliation-endpoint");
+const {createPaymentCredentialVault}=require("./payment-credential-vault");
+const {createPaymentWebhookHandler}=require("./payment-webhook-endpoint");
+const {createPaymentConnectionStatusHandler}=require("./payment-connection-status-endpoint");
+const {createDisablePaymentConnectionHandler}=require("./payment-connection-disable-endpoint");
+const {createBookingCheckout,BookingCheckoutError}=require("./booking-checkout-service");
+const {createPublicBookingIntentHandler}=require("./public-booking-endpoint");
+const {createPublicBookingCheckoutHandler}=require("./public-booking-checkout-endpoint");
 const {deliverStaffEscalation}=require("./staff-notifications");
 const {encryptWebhookConfig,decryptWebhookConfig,resolvePublicWebhook,postSignedWebhook}=require("./staff-webhook-security");
 function isValidReviewDueDate(value){
@@ -33,12 +43,16 @@ const db=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATABAS
 const storageKnowledgeReader=db?createStorageKnowledgeReader({db}):null;
 const pmsRegistry=createPmsRegistry([createSandboxAdapter()]);
 const pmsCredentialVault=createPmsCredentialVault();
+const paymentCredentialVault=createPaymentCredentialVault();
+// No payment adapter is enabled by default. A hotel-specific provider must be explicitly registered.
+const paymentAdapters=new Map();
+const paymentWebhookHandler=createPaymentWebhookHandler({db,paymentAdapters,credentialVault:paymentCredentialVault,pmsRegistry,pmsCredentialVault});
 const scrypt=promisify(crypto.scrypt);
 const prod=process.env.NODE_ENV==="production";
 const cookie=prod?"__Host-veyra_session":"veyra_session";
 app.disable("x-powered-by");
 app.use((_q,r,n)=>{r.setHeader("X-Content-Type-Options","nosniff");r.setHeader("X-Frame-Options","DENY");r.setHeader("Referrer-Policy","strict-origin-when-cross-origin");r.setHeader("Permissions-Policy","camera=(),microphone=(),geolocation=()");n();});
-app.use(cors((req,cb)=>{const o=req.get("Origin");const common={credentials:true,allowedHeaders:["Content-Type","X-CSRF-Token","X-Bootstrap-Token","X-Platform-Provisioning-Token"],methods:["GET","POST","PATCH","DELETE","OPTIONS"]};if(!o||origins.includes(o))return cb(null,{...common,origin:true});const segments=req.path.split("/");if(segments.length!==5||segments[1]!=="api"||segments[2]!=="public"||segments[4]!=="chat"||!db)return cb(null,{...common,origin:false});let hotelSlug;try{hotelSlug=decodeURIComponent(segments[3]);}catch{return cb(null,{...common,origin:false});}db.query("SELECT 1 FROM organizations o JOIN organization_settings s ON s.organization_id=o.id WHERE o.slug=$1 AND s.website_url=$2 LIMIT 1",[hotelSlug,o]).then(x=>cb(null,{...common,origin:x.rowCount>0})).catch(()=>cb(null,{...common,origin:false}));}));
+app.use(cors((req,cb)=>{const o=req.get("Origin");const common={credentials:true,allowedHeaders:["Content-Type","X-CSRF-Token","X-Bootstrap-Token","X-Platform-Provisioning-Token"],methods:["GET","POST","PATCH","DELETE","OPTIONS"]};if(!o||origins.includes(o))return cb(null,{...common,origin:true});const segments=req.path.split("/");const isPublicChat=segments.length===5&&segments[1]==="api"&&segments[2]==="public"&&segments[4]==="chat";const isPublicBooking=segments.length===7&&segments[1]==="api"&&segments[2]==="public"&&segments[4]==="bookings"&&["intents","checkout"].includes(segments[6]);if((!isPublicChat&&!isPublicBooking)||!db)return cb(null,{...common,origin:false});let hotelSlug;try{hotelSlug=decodeURIComponent(segments[3]);}catch{return cb(null,{...common,origin:false});}db.query("SELECT 1 FROM organizations o JOIN organization_settings s ON s.organization_id=o.id WHERE o.slug=$1 AND s.website_url=$2 LIMIT 1",[hotelSlug,o]).then(x=>cb(null,{...common,origin:x.rowCount>0})).catch(()=>cb(null,{...common,origin:false}));}));
 app.use(express.json({limit:"20kb",verify:(req,res,buf)=>{req.rawBody=Buffer.from(buf);}}));
 app.use("/api/",rateLimit({windowMs:60000,limit:60,standardHeaders:"draft-7",legacyHeaders:false}));
 app.use("/api/auth/",rateLimit({windowMs:900000,limit:10,standardHeaders:"draft-7",legacyHeaders:false}));
@@ -46,6 +60,7 @@ const setupLimiter=rateLimit({windowMs:3600000,limit:5,standardHeaders:"draft-7"
 const platformProvisionLimiter=rateLimit({windowMs:3600000,limit:10,standardHeaders:"draft-7",legacyHeaders:false});
 const integrationTestLimiter=rateLimit({windowMs:3600000,limit:5,standardHeaders:"draft-7",legacyHeaders:false});
 const publicChatLimiter=rateLimit({windowMs:300000,limit:10,standardHeaders:"draft-7",legacyHeaders:false});
+const publicBookingLimiter=rateLimit({windowMs:900000,limit:5,standardHeaders:"draft-7",legacyHeaders:false});
 const invitationAcceptLimiter=rateLimit({windowMs:3600000,limit:5,standardHeaders:"draft-7",legacyHeaders:false});
 app.use("/api/invitations/accept",invitationAcceptLimiter);
 app.use("/api/setup/organization",setupLimiter);
@@ -101,6 +116,16 @@ const schema=[
 "CREATE INDEX IF NOT EXISTS pms_connections_org_status_idx ON pms_connections(organization_id,status)",
 "CREATE TABLE IF NOT EXISTS pms_webhook_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,external_event_id TEXT NOT NULL,event_type TEXT NOT NULL,payload_sha256 CHAR(64) NOT NULL,received_at TIMESTAMPTZ NOT NULL DEFAULT now(),status TEXT NOT NULL DEFAULT 'received' CHECK(status IN ('received','processed','ignored','failed')),processed_at TIMESTAMPTZ,UNIQUE(organization_id,provider,external_event_id))",
 "CREATE INDEX IF NOT EXISTS pms_webhook_events_org_time_idx ON pms_webhook_events(organization_id,received_at DESC)",
+"CREATE TABLE IF NOT EXISTS booking_intents(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,idempotency_key TEXT NOT NULL,request_sha256 CHAR(64) NOT NULL,booking_details JSONB NOT NULL,state TEXT NOT NULL CHECK(state IN ('awaiting_payment','payment_pending','payment_verified','booking_pending','confirmed','payment_failed','booking_failed','cancelled')),currency CHAR(3) NOT NULL,total_amount_minor BIGINT NOT NULL CHECK(total_amount_minor>0),deposit_amount_minor BIGINT NOT NULL CHECK(deposit_amount_minor>0),balance_amount_minor BIGINT NOT NULL CHECK(balance_amount_minor>=0),payment_provider TEXT NOT NULL DEFAULT '',payment_reference TEXT NOT NULL DEFAULT '',pms_booking_id TEXT NOT NULL DEFAULT '',guest_access_token_sha256 CHAR(64),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,idempotency_key))",
+"ALTER TABLE booking_intents ADD COLUMN IF NOT EXISTS guest_access_token_sha256 CHAR(64)",
+"CREATE UNIQUE INDEX IF NOT EXISTS booking_intents_org_id_uq ON booking_intents(organization_id,id)",
+"CREATE TABLE IF NOT EXISTS organization_payment_connections(organization_id UUID PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,merchant_account_id TEXT NOT NULL,endpoint_token_sha256 CHAR(64) NOT NULL UNIQUE,encrypted_webhook_secret TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'disabled' CHECK(status IN ('active','disabled')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+"CREATE TABLE IF NOT EXISTS payment_checkout_attempts(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL,booking_intent_id UUID NOT NULL,provider TEXT NOT NULL,provider_checkout_id TEXT NOT NULL,merchant_account_id TEXT NOT NULL,hosted_checkout_url TEXT NOT NULL,expected_amount_minor BIGINT NOT NULL CHECK(expected_amount_minor>0),currency CHAR(3) NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','completed','failed','expired')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,provider,provider_checkout_id),FOREIGN KEY(organization_id,booking_intent_id) REFERENCES booking_intents(organization_id,id) ON DELETE CASCADE)",
+"ALTER TABLE payment_checkout_attempts ADD COLUMN IF NOT EXISTS idempotency_key TEXT NOT NULL DEFAULT ('legacy-' || gen_random_uuid()::text)",
+"CREATE UNIQUE INDEX IF NOT EXISTS payment_checkout_attempts_idempotency_uq ON payment_checkout_attempts(organization_id,booking_intent_id,idempotency_key)",
+"CREATE INDEX IF NOT EXISTS payment_checkout_attempts_org_intent_idx ON payment_checkout_attempts(organization_id,booking_intent_id)",
+"CREATE TABLE IF NOT EXISTS payment_webhook_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,provider_event_id TEXT NOT NULL,payload_sha256 CHAR(64) NOT NULL,event_type TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('received','processed','ignored')),received_at TIMESTAMPTZ NOT NULL DEFAULT now(),processed_at TIMESTAMPTZ,UNIQUE(organization_id,provider,provider_event_id))",
+"CREATE INDEX IF NOT EXISTS payment_webhook_events_org_time_idx ON payment_webhook_events(organization_id,received_at DESC)",
 "CREATE TABLE IF NOT EXISTS hotel_offer_attributions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,offer_id UUID NOT NULL REFERENCES hotel_offers(id) ON DELETE CASCADE,conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,status TEXT NOT NULL DEFAULT 'enquiry',amount_minor BIGINT,currency CHAR(3),notes TEXT NOT NULL DEFAULT '',marked_by UUID REFERENCES users(id) ON DELETE SET NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,offer_id,conversation_id))",
 ].join(";\n")+";";
 function hash(v){return crypto.createHash("sha256").update(v).digest("hex");}
@@ -124,6 +149,11 @@ async function auth(q,r,n){
 function role(){const ok=Array.from(arguments);return(q,r,n)=>ok.includes(q.actor.role)?n():r.status(403).json({error:"Insufficient permissions."});}
 async function audit(a,action,type,id){await db.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)",[a.organization_id,a.user_id,action,type||null,id||null]);}
 app.use("/api/admin/storage",requireDb,createStorageRouter({db,auth,role,audit}));
+app.post("/api/payments/webhooks/:endpointToken",requireDb,paymentWebhookHandler);
+app.get("/api/admin/bookings/reconciliation",requireDb,auth,role("owner","admin","staff"),createBookingReconciliationHandler({db}));
+app.post("/api/admin/bookings/:id/reconcile",requireDb,auth,role("owner","admin"),createBookingReconciliationDecisionHandler({db}));
+app.get("/api/admin/integrations/payment",requireDb,auth,role("owner","admin"),createPaymentConnectionStatusHandler({db,paymentAdapters,credentialVault:paymentCredentialVault}));
+app.post("/api/admin/integrations/payment/disable",requireDb,auth,role("owner","admin"),createDisablePaymentConnectionHandler({db}));
 const escalate=requiresStaffEscalation;
 async function notify(org,cid,reason){
  const saved=await db.query("SELECT encrypted_config FROM organization_staff_webhooks WHERE organization_id=$1 AND status='configured'",[org.id]);
@@ -192,6 +222,30 @@ app.get("/api/admin/retention",requireDb,auth,async(q,r,n)=>{try{const setting=a
 app.put("/api/admin/retention",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const days=q.body?.retentionDays;if(!Number.isInteger(days)||![0,30,60,90,180,365,730,1095,1825,3650].includes(days))return r.status(400).json({error:"Choose 0 (disabled) or one of the supported retention periods."});await db.query("INSERT INTO organization_settings(organization_id,conversation_retention_days,updated_by,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(organization_id) DO UPDATE SET conversation_retention_days=EXCLUDED.conversation_retention_days,updated_by=EXCLUDED.updated_by,updated_at=now()",[q.actor.organization_id,days,q.actor.user_id]);await audit(q.actor,"retention.policy_updated","organization_settings",q.actor.organization_id);r.json({retentionDays:days,enabled:days>0});}catch(e){n(e);}});
 app.post("/api/admin/retention/cleanup",requireDb,auth,role("owner","admin"),async(q,r,n)=>{if(q.body?.confirm!==true)return r.status(400).json({error:"Explicit confirmation is required."});try{const setting=await db.query("SELECT conversation_retention_days FROM organization_settings WHERE organization_id=$1",[q.actor.organization_id]);const days=setting.rows[0]?.conversation_retention_days||0;if(!days)return r.status(409).json({error:"Retention is disabled for this hotel."});const c=await db.connect();try{await c.query("BEGIN");const deleted=await c.query("DELETE FROM conversations c WHERE c.organization_id=$1 AND c.status='resolved' AND c.last_message_at<now()-($2::int*interval '1 day') AND NOT EXISTS(SELECT 1 FROM escalations e WHERE e.conversation_id=c.id AND e.status<>'resolved') RETURNING c.id",[q.actor.organization_id,days]);await c.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,'retention.cleanup_executed','conversation_batch',$3)",[q.actor.organization_id,q.actor.user_id,String(deleted.rowCount)]);await c.query("COMMIT");r.json({deleted:deleted.rowCount,retentionDays:days});}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){n(e);}});
 app.get("/api/admin/onboarding",requireDb,auth,async(q,r,n)=>{try{const [profile,knowledge,storage,integrationChecks,staffWebhook]=await Promise.all([db.query("SELECT website_url,support_email,timezone,language FROM organization_settings WHERE organization_id=$1",[q.actor.organization_id]),db.query("SELECT count(*)::int AS approved_count FROM knowledge_documents WHERE organization_id=$1 AND approved=true AND (review_due_at IS NULL OR review_due_at>=CURRENT_DATE)",[q.actor.organization_id]),db.query("SELECT status,provider FROM organization_storage_connections WHERE organization_id=$1 ORDER BY connected_at DESC LIMIT 1",[q.actor.organization_id]),db.query("SELECT integration,verified_at FROM organization_integration_checks WHERE organization_id=$1 AND verified_at>now()-interval '30 days'",[q.actor.organization_id]),db.query("SELECT status FROM organization_staff_webhooks WHERE organization_id=$1",[q.actor.organization_id])]);const p=profile.rows[0]||{website_url:"",support_email:"",timezone:"UTC",language:"en"};let originAllowed=false;if(p.website_url){try{const u=new URL(p.website_url);originAllowed=u.protocol==="https:"&&u.origin===p.website_url;}catch{}}const verified=Object.fromEntries(integrationChecks.rows.map(x=>[x.integration,x.verified_at]));const aiVerified=Boolean(ai&&verified.ai_provider),handoffConfigured=Boolean(staffWebhook.rowCount&&staffWebhook.rows[0].status==="configured"),handoffVerified=Boolean(handoffConfigured&&verified.staff_webhook);const checks=[{key:"profile",label:"Hotel profile",done:Boolean(p.website_url&&p.support_email),detail:p.website_url&&p.support_email?"Website and staff contact saved.":"Add the official HTTPS website and a staff contact email."},{key:"knowledge",label:"Approved hotel knowledge",done:knowledge.rows[0].approved_count>0,detail:knowledge.rows[0].approved_count+" approved document(s). A manager must verify every fact."},{key:"ai",label:"AI provider",done:aiVerified,detail:!ai?"OPENAI_API_KEY is not configured on the server.":aiVerified?"The configured model was verified for this hotel.":"Run the AI connection test for this hotel."},{key:"origin",label:"Hotel website CORS",done:originAllowed,detail:originAllowed?"This hotel's saved HTTPS origin is automatically allowed for its own widget.":"Save the hotel's exact HTTPS website origin in its profile."},{key:"handoff",label:"Staff notification",done:handoffVerified,detail:!process.env.STAFF_WEBHOOK_ENCRYPTION_KEY?"A dedicated encryption key must be configured by the platform operator.":!handoffConfigured?"Add this hotel's own HTTPS staff webhook and signing secret.":handoffVerified?"This hotel's signed test event was accepted.":"Run a test handoff for this hotel."},{key:"hotel_storage",label:"Hotel-owned storage connection",done:storage.rowCount>0&&storage.rows[0].status==="connected",detail:storage.rowCount?storage.rows[0].provider+" is "+storage.rows[0].status+". OAuth and sync must be verified before this is complete.":"Choose and authorize a hotel storage provider."},{key:"privacy",label:"Privacy and durable storage approval",done:process.env.GUEST_DATA_STORAGE_ENABLED==="true",detail:process.env.GUEST_DATA_STORAGE_ENABLED==="true"?"Storage is enabled; confirm written hotel approval, retention, backups and deletion process.":"Guest-data storage is safely disabled until privacy and retention approval."}];const readyForPilot=checks.every(x=>x.done);r.json({checks,readyForPilot,approvedKnowledgeCount:knowledge.rows[0].approved_count,settings:p,notice:"This checklist is operational guidance, not a legal or security certification. Do not use real guest data until the hotel has approved privacy, retention, backup and staff-response arrangements."});}catch(e){n(e);}});
+app.post("/api/public/:slug/bookings/:provider/intents",publicBookingLimiter,createPublicBookingIntentHandler({db,pmsRegistry,pmsCredentialVault,createIntent:createBookingIntentFromLiveAvailability,IntegrationError:PmsIntegrationError}));
+app.post("/api/public/:slug/bookings/:bookingIntentId/checkout",publicBookingLimiter,createPublicBookingCheckoutHandler({db,createCheckout:createBookingCheckout,CheckoutError:BookingCheckoutError}));
+app.post("/api/admin/bookings/:provider/intents",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{
+try{
+const result=await createBookingIntentFromLiveAvailability({
+db,pmsRegistry,pmsCredentialVault,organizationId:q.actor.organization_id,
+actorUserId:q.actor.user_id,provider:q.params.provider,input:q.body||{}
+});
+r.status(result.duplicate?200:201).json(result);
+}catch(e){
+if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});
+n(e);
+}});
+app.post("/api/admin/bookings/:bookingIntentId/checkout",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{const result=await createBookingCheckout({db,organizationId:q.actor.organization_id,bookingIntentId:q.params.bookingIntentId,idempotencyKey:q.body?.idempotencyKey,paymentAdapters,staffAuthorized:true});r.status(result.duplicate?200:201).json(result);}catch(e){if(e instanceof BookingCheckoutError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}});
+app.post("/api/admin/bookings/:bookingIntentId/create-reservation",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{
+const result=await createPmsReservationAfterVerifiedPayment({
+db,pmsRegistry,pmsCredentialVault,organizationId:q.actor.organization_id,
+bookingIntentId:q.params.bookingIntentId,actorUserId:q.actor.user_id
+});
+r.status(result.requiresStaffReview?202:200).json(result);
+}catch(e){
+if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});
+n(e);
+}});
 app.get("/api/admin/integrations/pms",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{
 const [tests,connections]=await Promise.all([
 db.query("SELECT provider,mode,test_passed,tested_at FROM organization_pms_adapter_tests WHERE organization_id=$1 ORDER BY tested_at DESC",[q.actor.organization_id]),

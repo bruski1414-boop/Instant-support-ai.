@@ -27,17 +27,17 @@ test("date ranges require valid ISO dates and a positive stay", () => {
 
 test("availability normalizer accepts only bounded, typed provider fields", () => {
   assert.deepEqual(normalizeAvailability({
-    roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "thb", amountMinor: 250000, availableUnits: 3,
-  }), { roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "THB", amountMinor: 250000, availableUnits: 3 });
-  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", amountMinor: -1, availableUnits: 2 }), PmsIntegrationError);
-  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", amountMinor: 100, availableUnits: "2" }), PmsIntegrationError);
+    roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "thb", totalAmountMinor: 250000, availableUnits: 3,
+  }), { roomTypeId: "deluxe", roomTypeName: "Deluxe Room", currency: "THB", totalAmountMinor: 250000, availableUnits: 3 });
+  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", totalAmountMinor: 0, availableUnits: 2 }), PmsIntegrationError);
+  assert.throws(() => normalizeAvailability({ roomTypeId: "x", roomTypeName: "X", currency: "THB", totalAmountMinor: 100, availableUnits: "2" }), PmsIntegrationError);
 });
 
 test("booking requests require an idempotency key and bounded guest count", () => {
   assert.deepEqual(normalizeBookingRequest({
-    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2, idempotencyKey: "booking_req_12345",
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2, roomCount: 2, idempotencyKey: "booking_req_12345",
   }), {
-    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2, idempotencyKey: "booking_req_12345",
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2, roomCount: 2, idempotencyKey: "booking_req_12345",
   });
   assert.throws(() => normalizeBookingRequest({
     checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe", guestCount: 2,
@@ -52,6 +52,8 @@ test("booking responses expose only a validated provider ID and status", () => {
     bookingId: "provider-123", status: "confirmed",
   });
   assert.throws(() => normalizeBooking({ bookingId: "provider-123", status: "unknown" }), PmsIntegrationError);
+  assert.throws(() => normalizeBooking({ bookingId: "provider-123\\nInjected", status: "confirmed" }), PmsIntegrationError);
+  assert.throws(() => normalizeBooking({ bookingId: "  ", status: "confirmed" }), PmsIntegrationError);
 });
 
 test("registry advertises sandbox mode without claiming production readiness", async () => {
@@ -245,7 +247,7 @@ test("production provider operations require validated server-side hotel credent
     async testConnection(context) { calls.push(["test", context.credentials]); return { ok: true }; },
     async getAvailability(_dates, context) {
       calls.push(["availability", context.credentials]);
-      return [{ roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR", amountMinor: 12000, availableUnits: 1 }];
+      return [{ roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR", totalAmountMinor: 12000, availableUnits: 1 }];
     },
     async createBooking(_request, context) {
       calls.push(["booking", context.credentials]);
@@ -275,4 +277,48 @@ test("production provider operations require validated server-side hotel credent
   assert.equal((await registry.createBooking("securedprovider", booking, context)).bookingId, "booking-1");
   assert.equal(calls.length, 3);
   assert.ok(calls.every(([, credentials]) => credentials.accessToken === "server-only-token"));
+});
+
+test("PMS booking requests preserve validated guest details for the reservation", () => {
+  const request = normalizeBookingRequest({
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe",
+    guestCount: 2, idempotencyKey: "booking_req_12345",
+    guest: { name: "  Synthetic   Guest ", phone: "+447700900123", email: "GUEST@example.test" },
+  });
+  assert.deepEqual(request.guest, {
+    name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test",
+  });
+  assert.throws(() => normalizeBookingRequest({
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe",
+    guestCount: 2, idempotencyKey: "booking_req_12345",
+    guest: { name: "Guest", phone: "not-a-phone" },
+  }), error => error.code === "INVALID_GUEST_DETAILS");
+});
+
+test("registry forwards validated guest details to a production PMS adapter", async () => {
+  let received;
+  const registry = createPmsRegistry([{
+    id: "guestforward",
+    name: "Guest forwarding test",
+    mode: "production",
+    capabilities: { booking: true },
+    async validateCredentials(input) {
+      if (input.token !== "server-token") throw new Error("invalid");
+      return { credentials: { token: input.token }, scopes: ["booking:write"] };
+    },
+    async testConnection() { return { ok: true }; },
+    async createBooking(request) {
+      received = request;
+      return { bookingId: "reservation-guest-1", status: "confirmed" };
+    },
+  }]);
+  const result = await registry.createBooking("guestforward", {
+    checkIn: "2027-01-10", checkOut: "2027-01-12", roomTypeId: "deluxe",
+    guestCount: 2, idempotencyKey: "booking_req_12345",
+    guest: { name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test" },
+  }, { credentials: { token: "server-token" } });
+  assert.equal(result.bookingId, "reservation-guest-1");
+  assert.deepEqual(received.guest, {
+    name: "Synthetic Guest", phone: "+447700900123", email: "guest@example.test",
+  });
 });

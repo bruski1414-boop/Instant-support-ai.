@@ -39,26 +39,42 @@ function normalizeAvailability(value) {
   const roomTypeId = typeof value.roomTypeId === "string" ? value.roomTypeId.trim() : "";
   const roomTypeName = typeof value.roomTypeName === "string" ? value.roomTypeName.trim() : "";
   const currency = typeof value.currency === "string" ? value.currency.trim().toUpperCase() : "";
-  const amountMinor = value.amountMinor;
+  const totalAmountMinor = value.totalAmountMinor;
   const availableUnits = value.availableUnits;
   if (!roomTypeId || roomTypeId.length > 120 || !roomTypeName || roomTypeName.length > 160 ||
-      !CURRENCIES.test(currency) || !Number.isSafeInteger(amountMinor) || amountMinor < 0 ||
+      !CURRENCIES.test(currency) || !Number.isSafeInteger(totalAmountMinor) || totalAmountMinor <= 0 ||
       !Number.isSafeInteger(availableUnits) || availableUnits < 0) {
     throw new PmsIntegrationError("INVALID_PROVIDER_RESPONSE", "Provider returned incomplete or unsafe availability fields.", 502);
   }
-  return { roomTypeId, roomTypeName, currency, amountMinor, availableUnits };
+  return { roomTypeId, roomTypeName, currency, totalAmountMinor, availableUnits };
 }
 
 function normalizeBookingRequest(input = {}) {
   const dates = validateDateRange(input);
   const roomTypeId = typeof input.roomTypeId === "string" ? input.roomTypeId.trim() : "";
   const guestCount = input.guestCount;
+  const roomCount = input.roomCount === undefined ? 1 : input.roomCount;
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
   if (!roomTypeId || roomTypeId.length > 120 || !Number.isInteger(guestCount) || guestCount < 1 || guestCount > 20 ||
+      !Number.isInteger(roomCount) || roomCount < 1 || roomCount > 20 ||
       !/^[A-Za-z0-9_-]{12,100}$/.test(idempotencyKey)) {
     throw new PmsIntegrationError("INVALID_BOOKING_REQUEST", "Room type, guest count and idempotency key are required.");
   }
-  return { ...dates, roomTypeId, guestCount, idempotencyKey };
+  const request = { ...dates, roomTypeId, guestCount, roomCount, idempotencyKey };
+  if (input.guest !== undefined) {
+    const guest = input.guest;
+    const name = guest && typeof guest.name === "string" ? guest.name.trim().replace(/\s+/g, " ") : "";
+    const phone = guest && typeof guest.phone === "string" ? guest.phone.trim() : "";
+    const email = guest && typeof guest.email === "string" ? guest.email.trim().toLowerCase() : "";
+    if (!guest || typeof guest !== "object" || Array.isArray(guest) ||
+        name.length < 2 || name.length > 120 || /[<>\u0000-\u001f]/.test(name) ||
+        !/^\+[1-9]\d{7,14}$/.test(phone) ||
+        (email && (email.length > 254 || !/^[-.+\w]+@[-.\w]+\.[A-Za-z]{2,}$/.test(email)))) {
+      throw new PmsIntegrationError("INVALID_GUEST_DETAILS", "A valid guest name and international phone number are required.");
+    }
+    request.guest = { name, phone, email: email || null };
+  }
+  return request;
 }
 
 function normalizeBooking(value) {
@@ -67,7 +83,7 @@ function normalizeBooking(value) {
   }
   const bookingId = typeof value.bookingId === "string" ? value.bookingId.trim() : "";
   const status = typeof value.status === "string" ? value.status.trim().toLowerCase() : "";
-  if (!bookingId || bookingId.length > 160 || !BOOKING_STATUSES.has(status)) {
+  if (!/^[A-Za-z0-9._:-]{1,160}$/.test(bookingId) || !BOOKING_STATUSES.has(status)) {
     throw new PmsIntegrationError("INVALID_PROVIDER_RESPONSE", "Provider returned incomplete booking details.", 502);
   }
   return { bookingId, status };

@@ -135,7 +135,7 @@ test("manual reconciliation refuses non-pending bookings and invalid PMS referen
     body: { pmsBookingId: "PMS-RES-7788" },
   }, res, error => { throw error; });
   assert.equal(res.statusCode, 409);
-  assert.equal(h.calls.some(x => x.sql.startsWith("UPDATE booking_intents")), false);
+  assert.equal(h.calls.some(x => typeof x.sql === "string" && x.sql.startsWith("UPDATE booking_intents")), false);
 
   const invalid = responseHarness();
   await handler({

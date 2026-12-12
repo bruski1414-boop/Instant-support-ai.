@@ -14,7 +14,7 @@ const IDENTITY = {
   idempotencyKey: "veyra-create-00000001",
   requestFingerprint: "fingerprint-0001",
 };
-const RESERVATION = { status: "confirmed", providerReservationRef: "res-1", providerStatus: "confirmed", guestDetailsPersisted: true, ...IDENTITY };
+const RESERVATION = { status: "confirmed", providerReservationRef: "res-1", providerStatus: "confirmed", guestDetailsPersisted: true };
 
 test("availability is actionable only with at least one complete, unexpired provider offer", () => {
   assert.deepEqual(validateProviderOutcome("searchAvailability", { status: "available", offers: [OFFER] }, { now: NOW }), { ok: true, status: "available", actionable: true });

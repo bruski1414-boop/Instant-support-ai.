@@ -137,6 +137,8 @@ async function main() {
     assert.equal(revokeAgain.status, 404, "privacy approval revocation must be one-way");
     const renewedGuestApproval = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "guest_conversation_processing" }) });
     assert.equal(renewedGuestApproval.status, 201, "a new explicit grant should be required after revocation");
+    const staleApprovalRevoke = await fetch(base + "/api/privacy/approvals/" + guestApproval.id + "/revoke", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ reasonCode: "hotel_request" }) });
+    assert.equal(staleApprovalRevoke.status, 404, "revoking an old approval must not report success while a newer grant is current");
     const aiCallsBeforeDefaultBlock = aiCalls.length;
     const defaultBlockedGuest = await fetch(blockedBase + "/api/public/" + TENANT_ID + "/chat", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "What time is breakfast?" }),

@@ -39,9 +39,12 @@ function validateProviderOutcome(method, result, options = {}) {
   if (!result || typeof result !== "object" || Array.isArray(result)) return invalid("invalid_provider_response");
   if (!OUTCOMES.includes(result.status)) return invalid("unknown_provider_status");
 
+  if (method === "getReservationByIdempotencyKey" && !validLookupIdentity(result)) {
+    return invalid("provider_lookup_identity_incomplete");
+  }
+
   if (result.status === "not_found") {
-    if (method !== "getReservationByIdempotencyKey" || result.authoritative !== true || result.absenceFinal !== true ||
-        !validLookupIdentity(result)) {
+    if (method !== "getReservationByIdempotencyKey" || result.authoritative !== true || result.absenceFinal !== true) {
       return invalid("provider_absence_not_authoritative");
     }
     return { ok: true, status: "not_found", actionable: true };

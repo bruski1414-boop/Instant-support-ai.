@@ -115,12 +115,6 @@ async function main() {
       blockedServer.once("error", reject);
     });
     const blockedBase = `http://127.0.0.1:${blockedServer.address().port}`;
-    const aiCallsBeforeDefaultBlock = aiCalls.length;
-    const defaultBlockedGuest = await fetch(blockedBase + "/api/public/" + TENANT_ID + "/chat", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "What time is breakfast?" }),
-    });
-    assert.equal(defaultBlockedGuest.status, 503, "default production configuration must deny guest processing without a trusted notice verifier");
-    assert.equal(aiCalls.length, aiCallsBeforeDefaultBlock, "default-denied guest messages must not reach the AI provider");
 
     const badPrivacyScope = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "all_processing" }) });
     assert.equal(badPrivacyScope.status, 400, "privacy API must reject unsupported approval scopes");
@@ -143,6 +137,12 @@ async function main() {
     assert.equal(revokeAgain.status, 404, "privacy approval revocation must be one-way");
     const renewedGuestApproval = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "guest_conversation_processing" }) });
     assert.equal(renewedGuestApproval.status, 201, "a new explicit grant should be required after revocation");
+    const aiCallsBeforeDefaultBlock = aiCalls.length;
+    const defaultBlockedGuest = await fetch(blockedBase + "/api/public/" + TENANT_ID + "/chat", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "What time is breakfast?" }),
+    });
+    assert.equal(defaultBlockedGuest.status, 503, "default production configuration must deny guest processing without a trusted notice verifier");
+    assert.equal(aiCalls.length, aiCallsBeforeDefaultBlock, "default-denied guest messages must not reach the AI provider");
     const privacyAudit = await admin.query("SELECT action FROM audit_events WHERE tenant_id = $1 AND resource_type = 'tenant_privacy_approval' AND resource_id = $2 ORDER BY created_at", [TENANT_ID, guestApproval.id]);
     assert.deepEqual(privacyAudit.rows.map((row) => row.action), ["privacy.approval_granted", "privacy.approval_revoked"], "grant and revoke must be audited");
 

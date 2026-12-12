@@ -103,7 +103,7 @@ BEGIN
      OR NEW.created_at IS DISTINCT FROM OLD.created_at
      OR OLD.revoked_at IS NOT NULL
      OR NEW.revoked_at IS NULL
-     OR NEW.revoked_by IS NULL
+     OR NEW.revoked_by IS DISTINCT FROM app_current_user_id()
      OR NEW.revocation_reason_code IS NULL THEN
     RAISE EXCEPTION 'privacy approval is immutable; only one-way revocation is permitted'
       USING ERRCODE = '55000';

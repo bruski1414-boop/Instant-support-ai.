@@ -13,6 +13,7 @@ const { createAuthRouter } = require("./auth");
 const { encryptionKeyFromEnv, encryptSecret, decryptSecret } = require("./integration-secrets");
 const { amountToMinorUnits, calculateDeposit, validateDepositPolicyInput } = require("./hotel-deposit-policy");
 const { validateBookingIntake } = require("./booking-operation-input");
+const { checkTenantPrivacyApproval } = require("./tenant-privacy-approval");
 
 function shouldEscalate(text) {
   const value = String(text || "");
@@ -278,6 +279,20 @@ function createApp(options = {}) {
     try {
       await client.query("BEGIN");
       await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      const privacy = await checkTenantPrivacyApproval(client, {
+        tenantId,
+        scope: "guest_conversation_processing",
+        policyVersion: env.VEYRA_PRIVACY_POLICY_VERSION,
+        policySha256: env.VEYRA_PRIVACY_POLICY_SHA256,
+        processingEnabled: env.VEYRA_GUEST_PROCESSING_ENABLED === "true",
+        // No guest notice/consent capture workflow is implemented yet.
+        // Keep this false until that workflow verifies and records the requirement.
+        guestNoticeSatisfied: false,
+      });
+      if (!privacy.allowed) {
+        await client.query("ROLLBACK");
+        return { privacyBlocked: true };
+      }
       // Enforce the workspace's retention policy on public guest traffic too,
       // not only when an authenticated staff member opens the dashboard.
       await purgeExpiredConversations(client, tenantId);
@@ -309,6 +324,7 @@ function createApp(options = {}) {
         const history = await client.query("SELECT sender_type, body FROM messages WHERE tenant_id = $1 AND conversation_id = $2 AND sender_type IN ('guest', 'assistant') ORDER BY created_at DESC LIMIT 7", [tenantId, current]);
         return { conversationId: current, documents, history: history.rows.reverse(), integration };
       });
+      if (scoped.privacyBlocked) return res.status(503).json({ error: "Guest support is not enabled for this hotel." });
       if (scoped.unavailable) return res.status(404).json({ error: "This support channel has no approved information yet." });
       if (scoped.result.notFound) return res.status(404).json({ error: "Conversation not found." });
       const currentId = scoped.result.conversationId;
@@ -339,11 +355,12 @@ function createApp(options = {}) {
           handoffReason = "AI service unavailable.";
         }
       }
-      await withPublicTenantTransaction(tenantId, async (client) => {
+      const persisted = await withPublicTenantTransaction(tenantId, async (client) => {
         await client.query("INSERT INTO messages (tenant_id, conversation_id, sender_type, body) VALUES ($1, $2, 'assistant', $3)", [tenantId, currentId, reply]);
         await client.query("UPDATE conversations SET updated_at = now(), status = CASE WHEN status = 'waiting_staff' THEN 'waiting_staff' WHEN $3 = 'waiting_staff' THEN 'waiting_staff' ELSE 'open' END WHERE tenant_id = $1 AND id = $2", [tenantId, currentId, needsHuman ? "waiting_staff" : "open"]);
         return true;
       });
+      if (persisted.privacyBlocked) return res.status(503).json({ error: "Guest support is not enabled for this hotel." });
       const notification = needsHuman
         ? await notifyTenantStaff(tenantId, scoped.result.integration, handoffReason, currentId)
         : { configured: Boolean(scoped.result.integration?.enabled), delivered: false };

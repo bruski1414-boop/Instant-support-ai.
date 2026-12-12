@@ -113,6 +113,8 @@ test("invalid service identifiers and malformed provider pages are rejected", as
   const discovery = createMewsCatalogDiscovery({ client: fixture.client });
   await assert.rejects(() => discovery.discover(credentials, { serviceId: "../bad" }),
     error => error.code === "INVALID_CATALOG_CONFIGURATION");
+  assert.equal(fixture.calls.length, 0, "invalid service IDs must be rejected before contacting Mews");
   await assert.rejects(() => discovery.discover(credentials),
     error => error.code === "INVALID_CATALOG_RESPONSE");
+  assert.equal(fixture.calls.length, 1);
 });

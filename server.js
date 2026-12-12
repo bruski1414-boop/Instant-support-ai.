@@ -19,6 +19,7 @@ const {PmsIntegrationError,createPmsRegistry,createSandboxAdapter}=require("./pm
 const {createPmsCredentialVault}=require("./pms-credential-vault");
 const {createBookingIntentFromLiveAvailability}=require("./booking-intent-service");
 const {createPmsReservationAfterVerifiedPayment}=require("./pms-reservation-orchestrator");
+const {createBookingReconciliationHandler}=require("./booking-reconciliation-endpoint");
 const {createPaymentCredentialVault}=require("./payment-credential-vault");
 const {createPaymentWebhookHandler}=require("./payment-webhook-endpoint");
 const {createPaymentConnectionStatusHandler}=require("./payment-connection-status-endpoint");
@@ -149,6 +150,7 @@ function role(){const ok=Array.from(arguments);return(q,r,n)=>ok.includes(q.acto
 async function audit(a,action,type,id){await db.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,$4,$5)",[a.organization_id,a.user_id,action,type||null,id||null]);}
 app.use("/api/admin/storage",requireDb,createStorageRouter({db,auth,role,audit}));
 app.post("/api/payments/webhooks/:endpointToken",requireDb,paymentWebhookHandler);
+app.get("/api/admin/bookings/reconciliation",requireDb,auth,role("owner","admin","staff"),createBookingReconciliationHandler({db}));
 app.get("/api/admin/integrations/payment",requireDb,auth,role("owner","admin"),createPaymentConnectionStatusHandler({db,paymentAdapters,credentialVault:paymentCredentialVault}));
 app.post("/api/admin/integrations/payment/disable",requireDb,auth,role("owner","admin"),createDisablePaymentConnectionHandler({db}));
 const escalate=requiresStaffEscalation;

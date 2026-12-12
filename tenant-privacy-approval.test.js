@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { checkTenantPrivacyApproval } = require("./tenant-privacy-approval");
+const { checkTenantPrivacyApproval, validatePrivacyApprovalRequest, validatePrivacyRevocationRequest } = require("./tenant-privacy-approval");
 
 const TENANT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const POLICY_VERSION = "2026-12";
@@ -86,4 +86,23 @@ test("fails closed when approval timestamp is in the future", async () => {
 test("propagates approval-store errors so callers can abort the transaction", async () => {
   const client = { async query() { throw new Error("database unavailable"); } };
   await assert.rejects(checkTenantPrivacyApproval(client, options()), /database unavailable/);
+});
+
+test("approval request validation accepts only supported scopes and bounded future expiry", () => {
+  assert.deepEqual(validatePrivacyApprovalRequest({ scope: "booking_data_processing" }, NOW), {
+    scope: "booking_data_processing", expiresAt: null,
+  });
+  assert.deepEqual(validatePrivacyApprovalRequest({ scope: "guest_conversation_processing", expiresAt: "2027-01-01T00:00:00.000Z" }, NOW), {
+    scope: "guest_conversation_processing", expiresAt: "2027-01-01T00:00:00.000Z",
+  });
+  assert.equal(validatePrivacyApprovalRequest({ scope: "all_data" }, NOW), null);
+  assert.equal(validatePrivacyApprovalRequest({ scope: "booking_data_processing", expiresAt: "2026-12-01T00:00:00.000Z" }, NOW), null);
+  assert.equal(validatePrivacyApprovalRequest({ scope: "booking_data_processing", expiresAt: "not-a-date" }, NOW), null);
+  assert.equal(validatePrivacyApprovalRequest({ scope: "booking_data_processing", expiresAt: "2035-01-01T00:00:00.000Z" }, NOW), null);
+});
+
+test("revocation request validation accepts only the database reason codes", () => {
+  assert.deepEqual(validatePrivacyRevocationRequest({ reasonCode: "hotel_request" }), { reasonCode: "hotel_request" });
+  assert.equal(validatePrivacyRevocationRequest({ reasonCode: "guest_changed_mind" }), null);
+  assert.equal(validatePrivacyRevocationRequest([]), null);
 });

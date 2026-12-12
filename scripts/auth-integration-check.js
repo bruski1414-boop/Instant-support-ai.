@@ -23,6 +23,7 @@ async function main() {
   const slackDeliveries = [];
   const encryptionKey = Buffer.alloc(32, 7).toString("base64");
   const aiCalls = [];
+  let syntheticNoticeVerified = true;
   try {
     await admin.query(`CREATE ROLE ${ROLE} LOGIN PASSWORD '${PASSWORD}' NOSUPERUSER NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE postgres TO ${ROLE}`);
@@ -52,7 +53,7 @@ async function main() {
       database: process.env.PGDATABASE || "postgres",
       max: 3,
     });
-    const app = createApp({ dbPool: runtimePool, rateLimitLimit: 1000, env: { NODE_ENV: "test", TENANT_INTEGRATION_ENCRYPTION_KEY: encryptionKey, VEYRA_PRIVACY_POLICY_VERSION: "ci-2026-12", VEYRA_PRIVACY_POLICY_SHA256: "a".repeat(64), VEYRA_GUEST_PROCESSING_ENABLED: "true", VEYRA_BOOKING_PROCESSING_ENABLED: "true" }, guestNoticeVerifier: async ({ tenantId, scope }) => tenantId === TENANT_ID && ["guest_conversation_processing", "booking_data_processing"].includes(scope), fetchImpl: async (url, init) => { slackDeliveries.push({ url, payload: JSON.parse(init.body) }); return { ok: true, status: 200 }; }, openaiClient: { chat: { completions: { create: async (payload) => { aiCalls.push(payload); return { choices: [{ message: { content: JSON.stringify({ reply: "Breakfast is served from 7 AM to 10 AM.", needsHuman: false, handoffReason: "" }) } }] }; } } } }, logger: { error() {} } });
+    const app = createApp({ dbPool: runtimePool, rateLimitLimit: 1000, env: { NODE_ENV: "test", TENANT_INTEGRATION_ENCRYPTION_KEY: encryptionKey, VEYRA_PRIVACY_POLICY_VERSION: "ci-2026-12", VEYRA_PRIVACY_POLICY_SHA256: "a".repeat(64), VEYRA_GUEST_PROCESSING_ENABLED: "true", VEYRA_BOOKING_PROCESSING_ENABLED: "true" }, guestNoticeVerifier: async ({ tenantId, scope }) => syntheticNoticeVerified && tenantId === TENANT_ID && ["guest_conversation_processing", "booking_data_processing"].includes(scope), fetchImpl: async (url, init) => { slackDeliveries.push({ url, payload: JSON.parse(init.body) }); return { ok: true, status: 200 }; }, openaiClient: { chat: { completions: { create: async (payload) => { aiCalls.push(payload); return { choices: [{ message: { content: JSON.stringify({ reply: "Breakfast is served from 7 AM to 10 AM.", needsHuman: false, handoffReason: "" }) } }] }; } } } }, logger: { error() {} } });
     server = app.listen(0, "127.0.0.1");
     await new Promise((resolve, reject) => {
       server.once("listening", resolve);
@@ -268,12 +269,14 @@ async function main() {
       totalAmount: "10000.00",
     };
     const bookingHeaders = { ...workspaceHeaders, "idempotency-key": "ci-booking-api-key-0001" };
-    const defaultBlockedBooking = await fetch(blockedBase + "/api/bookings", {
+    syntheticNoticeVerified = false;
+    const defaultBlockedBooking = await fetch(base + "/api/bookings", {
       method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
     });
-    assert.equal(defaultBlockedBooking.status, 503, "default production configuration must deny booking intake without verified guest notice");
+    syntheticNoticeVerified = true;
+    assert.equal(defaultBlockedBooking.status, 503, "booking intake must deny when the trusted notice verifier cannot verify the guest");
     const defaultBlockedBookingRows = await admin.query("SELECT count(*)::int AS count FROM booking_operations WHERE tenant_id = $1 AND guest_phone = $2", [TENANT_ID, bookingPayload.guestPhone]);
-    assert.equal(defaultBlockedBookingRows.rows[0].count, 0, "default-denied booking intake must not persist guest personal data");
+    assert.equal(defaultBlockedBookingRows.rows[0].count, 0, "denied booking intake must not persist guest personal data");
 
     const bookingCreateResponse = await fetch(base + "/api/bookings", {
       method: "POST", headers: bookingHeaders, body: JSON.stringify(bookingPayload),
@@ -482,7 +485,12 @@ async function main() {
     if (blockedServer) await new Promise((resolve) => blockedServer.close(resolve));
     if (runtimePool) await runtimePool.end();
     try {
-      await admin.query("DELETE FROM organizations WHERE id = ANY($1::uuid[])", [[TENANT_ID, OTHER_TENANT_ID]]);
+      await admin.query("ALTER TABLE tenant_privacy_approvals DISABLE TRIGGER tenant_privacy_approvals_immutable");
+      try {
+        await admin.query("DELETE FROM organizations WHERE id = ANY($1::uuid[])", [[TENANT_ID, OTHER_TENANT_ID]]);
+      } finally {
+        await admin.query("ALTER TABLE tenant_privacy_approvals ENABLE TRIGGER tenant_privacy_approvals_immutable");
+      }
       await admin.query("DELETE FROM users WHERE id = $1", [USER_ID]);
       await admin.query(`DROP OWNED BY ${ROLE}`);
       await admin.query(`DROP ROLE IF EXISTS ${ROLE}`);

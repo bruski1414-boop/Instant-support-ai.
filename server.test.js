@@ -695,7 +695,7 @@ test("booking intake checks the separate privacy scope before reading or writing
   assert.notEqual(gate, -1, "booking intake must require its own tenant authorization scope");
   assert.ok(idempotency > gate, "privacy authorization must run before idempotency lookups");
   assert.ok(insert > gate, "privacy authorization must run before guest booking data is stored");
-  assert.match(route, /guestNoticeSatisfied:\\s*false/, "booking intake must remain blocked until guest notice/consent is verified");
+  assert.match(route, /guestNoticeSatisfied:\s*false/, "booking intake must remain blocked until guest notice/consent is verified");
   assert.match(route, /if \(scoped\.result\.privacyBlocked\) return res\.status\(503\)/);
 });
 

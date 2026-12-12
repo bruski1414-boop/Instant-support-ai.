@@ -141,6 +141,8 @@ async function main() {
     assert.equal((await revokeApproval.json()).approval.revocation_reason_code, "hotel_request");
     const revokeAgain = await fetch(base + "/api/privacy/approvals/" + guestApproval.id + "/revoke", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ reasonCode: "hotel_request" }) });
     assert.equal(revokeAgain.status, 404, "privacy approval revocation must be one-way");
+    const renewedGuestApproval = await fetch(base + "/api/privacy/approvals", { method: "POST", headers: workspaceHeaders, body: JSON.stringify({ scope: "guest_conversation_processing" }) });
+    assert.equal(renewedGuestApproval.status, 201, "a new explicit grant should be required after revocation");
     const privacyAudit = await admin.query("SELECT action FROM audit_events WHERE tenant_id = $1 AND resource_type = 'tenant_privacy_approval' AND resource_id = $2 ORDER BY created_at", [TENANT_ID, guestApproval.id]);
     assert.deepEqual(privacyAudit.rows.map((row) => row.action), ["privacy.approval_granted", "privacy.approval_revoked"], "grant and revoke must be audited");
 

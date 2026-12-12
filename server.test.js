@@ -682,6 +682,23 @@ test("public guest chat enforces tenant conversation retention without staff das
     "retention cleanup must commit even when the hotel has no approved knowledge yet");
 });
 
+test("booking intake checks the separate privacy scope before reading or writing booking data", () => {
+  const source = fs.readFileSync(require("node:path").join(__dirname, "server.js"), "utf8");
+  const start = source.indexOf('app.post("/api/bookings"');
+  const end = source.indexOf('app.get("/api/bookings/:id"', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const route = source.slice(start, end);
+  const gate = route.indexOf('scope: "booking_data_processing"');
+  const idempotency = route.indexOf("pg_advisory_xact_lock");
+  const insert = route.indexOf("INSERT INTO booking_operations");
+  assert.notEqual(gate, -1, "booking intake must require its own tenant authorization scope");
+  assert.ok(idempotency > gate, "privacy authorization must run before idempotency lookups");
+  assert.ok(insert > gate, "privacy authorization must run before guest booking data is stored");
+  assert.match(route, /guestNoticeSatisfied:\\s*false/, "booking intake must remain blocked until guest notice/consent is verified");
+  assert.match(route, /if \(scoped\.result\.privacyBlocked\) return res\.status\(503\)/);
+});
+
 test("public guest chat applies a dedicated per-IP rate limit", async (t) => {
   const base = await withServer(t, makeApp({ publicChatRateLimit: 2 }));
   const url = base + "/api/public/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/chat";

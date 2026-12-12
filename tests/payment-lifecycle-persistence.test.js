@@ -15,12 +15,13 @@ const event = {
   occurredAt: "2026-12-02T11:59:59.000Z",
 };
 const rawBody = Buffer.from('{"synthetic":true}');
-function fakeDb({ duplicate = false, mismatch = false, bookingState = "payment_pending" } = {}) {
+function fakeDb({ duplicate = false, mismatch = false, bookingState = "payment_pending", failAudit = false } = {}) {
   const calls = [];
   let released = false;
   const client = {
     async query(sql, params = []) {
       calls.push({ sql, params });
+      if (failAudit && sql.startsWith("INSERT INTO audit_logs")) throw new Error("synthetic audit failure");
       if (sql.startsWith("INSERT INTO payment_webhook_events")) {
         return duplicate ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{ id: "event-row" }] };
       }
@@ -124,4 +125,20 @@ test("rejects reuse of an event ID with a different raw-body digest", async () =
     error => error instanceof PaymentPersistenceError && error.code === "PAYMENT_EVENT_CONFLICT",
   );
   assert.ok(fake.calls.some(x => x.sql === "ROLLBACK"));
+});
+
+
+test("rolls back payment and checkout transitions when the audit write fails", async () => {
+  const fake = fakeDb({ failAudit: true });
+  await assert.rejects(
+    persistVerifiedPaymentEvent({
+      db: fake.db, organizationId: "hotel-a", provider: "paydemo", event, rawBody,
+    }),
+    /synthetic audit failure/,
+  );
+  assert.ok(fake.calls.some(x => x.sql.startsWith("UPDATE booking_intents SET state=$1")));
+  assert.ok(fake.calls.some(x => x.sql.startsWith("UPDATE payment_checkout_attempts SET status=$1")));
+  assert.ok(fake.calls.some(x => x.sql === "ROLLBACK"));
+  assert.equal(fake.calls.some(x => x.sql === "COMMIT"), false);
+  assert.equal(fake.released, true);
 });

@@ -78,6 +78,11 @@ function createPaymentWebhookHandler({
       });
       // Do not reveal whether an endpoint token was ever provisioned.
       if (!connection) return res.status(404).json({ error: "Webhook endpoint unavailable." });
+      // Signature verification must use the exact raw bytes received from the provider.
+      // Never fall back to parsed JSON or an absent/empty body.
+      if (!Buffer.isBuffer(req.rawBody) || req.rawBody.length === 0 || req.rawBody.length > 256 * 1024) {
+        return res.status(400).json({ error: "Webhook body is invalid." });
+      }
       const adapter = paymentAdapters?.get?.(connection.provider);
       if (!adapter || adapter.providerKey !== connection.provider) return res.status(503).json({ error: "Payment provider is not enabled." });
       const event = await verifyWebhook({

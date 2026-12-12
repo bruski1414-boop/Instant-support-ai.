@@ -26,16 +26,11 @@ function validateBaseUrl(value) {
 
 function validateCredentials(credentials) {
   if (!credentials || typeof credentials !== "object" || Array.isArray(credentials) ||
-      typeof credentials.clientToken !== "string" || credentials.clientToken.length < 16 ||
-      credentials.clientToken.length > 256 ||
       typeof credentials.accessToken !== "string" || credentials.accessToken.length < 16 ||
       credentials.accessToken.length > 256) {
-    throw new MewsConnectorError("INVALID_CREDENTIALS", "Mews Connector credentials are incomplete.", 401);
+    throw new MewsConnectorError("INVALID_CREDENTIALS", "Mews Connector hotel access token is incomplete.", 401);
   }
-  return {
-    clientToken: credentials.clientToken,
-    accessToken: credentials.accessToken,
-  };
+  return { accessToken: credentials.accessToken };
 }
 
 async function readBoundedBody(response, maxBytes) {
@@ -98,6 +93,7 @@ function createMewsConnectorClient({
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let response;
+    let text;
     try {
       response = await fetchImpl(origin + "/api/connector/v1/" + resource + "/" + operation, {
         method: "POST",
@@ -111,7 +107,9 @@ function createMewsConnectorClient({
           Client: clientName.trim(),
         }),
       });
+      text = await readBoundedBody(response, maxResponseBytes);
     } catch (error) {
+      if (error instanceof MewsConnectorError) throw error;
       if (error?.name === "AbortError") {
         throw new MewsConnectorError("PROVIDER_TIMEOUT", "Mews Connector request timed out.", 504);
       }
@@ -120,23 +118,16 @@ function createMewsConnectorClient({
       clearTimeout(timeout);
     }
 
-    let text;
-    try {
-      text = await readBoundedBody(response, maxResponseBytes);
-    } catch (error) {
-      if (error instanceof MewsConnectorError) throw error;
-      throw new MewsConnectorError("INVALID_PROVIDER_RESPONSE", "Mews Connector response could not be read.", 502);
-    }
-
-    let data;
-    try { data = JSON.parse(text); } catch {
-      throw new MewsConnectorError("INVALID_PROVIDER_RESPONSE", "Mews Connector returned invalid JSON.", 502);
-    }
     if (!response.ok) {
       if (response.status === 429) {
         throw new MewsConnectorError("PROVIDER_RATE_LIMITED", "Mews Connector rate limit was reached.", 429);
       }
       throw new MewsConnectorError("PROVIDER_REQUEST_FAILED", "Mews Connector rejected the operation.", 502);
+    }
+
+    let data;
+    try { data = JSON.parse(text); } catch {
+      throw new MewsConnectorError("INVALID_PROVIDER_RESPONSE", "Mews Connector returned invalid JSON.", 502);
     }
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new MewsConnectorError("INVALID_PROVIDER_RESPONSE", "Mews Connector returned an unexpected response shape.", 502);

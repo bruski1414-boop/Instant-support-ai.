@@ -70,13 +70,13 @@ test("preflight rejects privileged database roles", async () => {
 
 test("preflight rejects missing tables, incomplete RLS, and app-owned tables", async () => {
   const pool = fakePool({
-    tables: REQUIRED_TABLES.filter((table) => table !== "tenant_widget_settings"),
+    tables: REQUIRED_TABLES.filter((table) => table !== "tenant_privacy_approvals"),
     rls: [{ table_name: "organizations", relrowsecurity: true, relforcerowsecurity: false, has_policy: true }],
     ownedCount: 2,
   });
   const result = await runPreflight({ env: goodEnv, poolFactory: () => pool });
   assert.equal(result.ok, false);
-  assert.ok(result.issues.some((issue) => issue.includes("tenant_widget_settings")));
+  assert.ok(result.issues.some((issue) => issue.includes("tenant_privacy_approvals")));
   assert.ok(result.issues.some((issue) => issue.includes("Row-level security")));
   assert.ok(result.issues.some((issue) => issue.includes("must not own")));
 });

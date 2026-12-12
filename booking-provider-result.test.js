@@ -8,7 +8,13 @@ const NOW = new Date("2026-12-11T12:00:00.000Z");
 const FUTURE = "2026-12-11T13:00:00.000Z";
 const OFFER = { offerReference: "offer-1", roomTypeReference: "room-1", totalAmountMinor: 250000, currency: "EUR", expiresAt: FUTURE };
 const HOLD = { status: "held", providerHoldRef: "hold-1", providerHoldStatus: "held", holdExpiresAt: FUTURE };
-const RESERVATION = { status: "confirmed", providerReservationRef: "res-1", providerStatus: "confirmed", guestDetailsPersisted: true };
+const IDENTITY = {
+  tenantId: "tenant-0001",
+  bookingOperationId: "booking-0001",
+  idempotencyKey: "veyra-create-00000001",
+  requestFingerprint: "fingerprint-0001",
+};
+const RESERVATION = { status: "confirmed", providerReservationRef: "res-1", providerStatus: "confirmed", guestDetailsPersisted: true, ...IDENTITY };
 
 test("availability is actionable only with at least one complete, unexpired provider offer", () => {
   assert.deepEqual(validateProviderOutcome("searchAvailability", { status: "available", offers: [OFFER] }, { now: NOW }), { ok: true, status: "available", actionable: true });
@@ -64,7 +70,7 @@ test("release is acknowledged only by an explicit terminal provider outcome", ()
 
 
 test("idempotency lookup accepts only an explicitly authoritative final absence", () => {
-  const absent = { status: "not_found", authoritative: true, absenceFinal: true };
+  const absent = { status: "not_found", authoritative: true, absenceFinal: true, ...IDENTITY };
   assert.deepEqual(validateProviderOutcome("getReservationByIdempotencyKey", absent, { now: NOW }),
     { ok: true, status: "not_found", actionable: true });
   assert.equal(validateProviderOutcome("getReservation", absent, { now: NOW }).ok, false);
@@ -72,7 +78,7 @@ test("idempotency lookup accepts only an explicitly authoritative final absence"
     ...absent, absenceFinal: false,
   }, { now: NOW }).ok, false);
   assert.equal(validateProviderOutcome("getReservationByIdempotencyKey", {
-    status: "not_found", authoritative: true,
+    status: "not_found", authoritative: true, ...IDENTITY,
   }, { now: NOW }).ok, false);
 });
 

@@ -128,3 +128,22 @@ test("network failures are sanitized and provider redirects are not followed", a
   await assert.rejects(() => client.request("services", "getAll", validCredentials), error =>
     error.code === "PROVIDER_UNAVAILABLE" && !error.message.includes("sensitive"));
 });
+
+test("Mews Connector request timeout aborts the request and returns a sanitized timeout error", async () => {
+  const client = createMewsConnectorClient({
+    baseUrl: "https://api.mews-demo.example",
+    clientToken: "application-token-123456",
+    clientName: "Veyra",
+    timeoutMs: 1000,
+    fetchImpl: async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => {
+        const error = new Error("internal timeout detail");
+        error.name = "AbortError";
+        reject(error);
+      }, { once: true });
+    }),
+  });
+  await assert.rejects(() => client.request("services", "getAll", validCredentials), error =>
+    error.code === "PROVIDER_TIMEOUT" && error.status === 504 &&
+    !error.message.includes("internal timeout detail"));
+});

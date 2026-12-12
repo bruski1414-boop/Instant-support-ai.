@@ -187,6 +187,60 @@ SELECT set_config('app.login_email', '', true);
 SELECT set_config('app.user_id', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
 SELECT set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
 
+-- Tenant-specific privacy approvals are visible only inside their tenant.
+INSERT INTO tenant_privacy_approvals
+  (tenant_id, processing_scope, policy_version, policy_sha256, approved_by)
+VALUES
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'guest_conversation_processing',
+   'v1', repeat('a', 64), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+
+DO $
+DECLARE approval_id uuid;
+BEGIN
+  SELECT id INTO approval_id FROM tenant_privacy_approvals
+    WHERE processing_scope = 'guest_conversation_processing';
+  IF approval_id IS NULL THEN RAISE EXCEPTION 'tenant owner cannot read its privacy approval'; END IF;
+  IF (SELECT count(*) FROM audit_events WHERE action = 'privacy.approval_granted') <> 1 THEN
+    RAISE EXCEPTION 'privacy approval grant was not audited';
+  END IF;
+  BEGIN
+    UPDATE tenant_privacy_approvals SET policy_version = 'tampered' WHERE id = approval_id;
+    RAISE EXCEPTION 'privacy approval policy fields unexpectedly changed';
+  EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+  END;
+  PERFORM set_config('app.user_id', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', true);
+  BEGIN
+    INSERT INTO tenant_privacy_approvals
+      (tenant_id, processing_scope, policy_version, policy_sha256, approved_by)
+    VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'booking_data_processing',
+      'v1', repeat('b', 64), 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+    RAISE EXCEPTION 'ordinary staff unexpectedly granted privacy approval';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM set_config('app.user_id', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
+  UPDATE tenant_privacy_approvals
+    SET revoked_at = now(), revoked_by = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        revocation_reason_code = 'hotel_request'
+    WHERE id = approval_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'hotel owner could not revoke privacy approval'; END IF;
+  IF (SELECT count(*) FROM audit_events WHERE action = 'privacy.approval_revoked') <> 1 THEN
+    RAISE EXCEPTION 'privacy approval revocation was not audited';
+  END IF;
+  BEGIN
+    UPDATE tenant_privacy_approvals
+      SET revoked_at = NULL, revoked_by = NULL, revocation_reason_code = NULL
+      WHERE id = approval_id;
+    RAISE EXCEPTION 'privacy approval revocation unexpectedly reversed';
+  EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+  END;
+  PERFORM set_config('app.user_id', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
+  PERFORM set_config('app.tenant_id', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', true);
+  IF (SELECT count(*) FROM tenant_privacy_approvals) <> 0 THEN
+    RAISE EXCEPTION 'tenant B unexpectedly read tenant A privacy approval';
+  END IF;
+  PERFORM set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
+END $;
+
 DO $$
 DECLARE visible_count integer;
 BEGIN

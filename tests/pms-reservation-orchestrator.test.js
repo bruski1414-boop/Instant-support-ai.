@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPmsReservationAfterVerifiedPayment } = require("../pms-reservation-orchestrator");
+const { createPmsReservationAfterVerifiedPayment, bookingIdempotencyKey } = require("../pms-reservation-orchestrator");
 
 const baseIntent = {
   id: "intent-123",
@@ -169,4 +169,23 @@ test("rejects impossible calendar dates before calling the PMS", async () => {
     ...h, organizationId: "hotel-a", bookingIntentId: "intent-123",
   }), error => error.code === "INVALID_DATE_RANGE");
   assert.equal(h.registryCalls.length, 0);
+});
+
+
+test("booking idempotency keys are deterministic and collision-resistant across lossy-normalization cases", () => {
+  const first = bookingIdempotencyKey("intent/a");
+  const second = bookingIdempotencyKey("intenta");
+  assert.match(first, /^veyra_[a-f0-9]{64}$/);
+  assert.match(second, /^veyra_[a-f0-9]{64}$/);
+  assert.notEqual(first, second);
+  assert.equal(first, bookingIdempotencyKey("intent/a"));
+});
+
+test("booking idempotency key rejects empty, non-string, and oversized references", () => {
+  for (const value of ["", "   ", null, 123, "x".repeat(257)]) {
+    assert.throws(
+      () => bookingIdempotencyKey(value),
+      error => error.code === "INVALID_BOOKING_IDEMPOTENCY_REFERENCE",
+    );
+  }
 });

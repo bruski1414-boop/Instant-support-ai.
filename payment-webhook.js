@@ -141,6 +141,8 @@ function createPaymentWebhookRequestHandler({
         "BOOKING_NOT_FOUND",
         "BOOKING_ALREADY_PAID",
         "INVALID_BOOKING_PAYMENT_STATE",
+        "WEBHOOK_EVENT_ID_COLLISION",
+        "PAYMENT_REFERENCE_ALREADY_USED",
       ]);
       const code = typeof error?.code === "string" && safeCodes.has(error.code)
         ? error.code

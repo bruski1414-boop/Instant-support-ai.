@@ -104,6 +104,8 @@ async function ensurePaymentSchema(db) {
       "ALTER TABLE booking_intents ADD CONSTRAINT booking_intents_deposit_half_check CHECK (deposit_amount_minor = (total_amount_minor / 2) + (total_amount_minor % 2)) NOT VALID",
     );
   }
+  // Validate legacy rows too; NOT VALID alone only protects future writes.
+  await db.query("ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check");
 }
 
 function normalizeBookingIntent(input = {}) {

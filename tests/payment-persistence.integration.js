@@ -425,6 +425,14 @@ async function run() {
   );
   assert.equal(auditEvents.rowCount, 2);
 
+  await pool.query("DELETE FROM users WHERE id=$1", [staffUserId]);
+  const preservedHistory = await pool.query(
+    "SELECT actor_user_id,staff_note FROM booking_reconciliation_events WHERE organization_id=$1 AND booking_id IN ($2,$3)",
+    [organizationA, staffNotFoundBooking.id, staffConfirmedBooking.id],
+  );
+  assert.equal(preservedHistory.rowCount, 2);
+  assert.ok(preservedHistory.rows.every(row => row.actor_user_id === null && row.staff_note.length >= 5));
+
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],

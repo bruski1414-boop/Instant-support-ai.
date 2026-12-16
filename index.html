@@ -26,7 +26,7 @@ footer{border-top:1px solid #ffffff12;padding:28px 0;color:#7e8da3;font-size:12p
 <div class="hero"><div><div class="eyebrow">INTELLIGENT SUPPORT. ELEVATED.</div><h1>Every enquiry<br>deserves an <span>exceptional answer.</span></h1><p class="lead">Premium AI customer support for hospitality and service businesses—helping teams respond quickly, capture enquiries, and hand complex requests to real staff.</p><div class="actions"><a class="primary" href="#demo">Explore the interactive demo ↗</a><a class="secondary" href="#how">See how it works</a></div><div class="fine">Prototype · Live AI requires server deployment and an API key</div></div>
 <div class="preview"><div class="previewtop"><div><b>Support overview</b><div class="fine" style="margin:5px 0 0">Illustrative dashboard</div></div><span class="status">● Demo data</span></div><div class="metricgrid"><div class="metric"><small>Enquiries received</small><strong>128</strong></div><div class="metric"><small>Response target</small><strong>&lt; 1 min</strong></div><div class="metric"><small>Needs staff</small><strong>12</strong></div><div class="metric"><small>Handled in demo</small><strong>84%</strong></div></div><div class="fine">Illustrative activity only — no real customer data</div><div class="spark" aria-label="Decorative sample activity chart"><i style="height:35%"></i><i style="height:50%"></i><i style="height:43%"></i><i style="height:68%"></i><i style="height:54%"></i><i style="height:82%"></i><i style="height:70%"></i><i style="height:95%"></i><i style="height:75%"></i><i style="height:100%"></i></div></div></div>
 <section id="features"><div class="sectionhead"><div class="eyebrow">Built for busy teams</div><h2>Fast replies. Thoughtful handoffs.<br>More enquiries handled.</h2><p>Designed to support your staff—not replace them. The real product will need each business’s approved information, integrations, and escalation rules.</p></div><div class="features"><div class="feature"><div class="icon">⚡</div><h3>Quick first response</h3><p>Give visitors a helpful first reply while your team is busy or away.</p></div><div class="feature"><div class="icon">✧</div><h3>Business-specific answers</h3><p>Use approved FAQs, service details, policies, and availability information.</p></div><div class="feature"><div class="icon">↗</div><h3>Human handoff</h3><p>Route sensitive, urgent, uncertain, or high-value requests to staff.</p></div></div></section>
-<section id="demo"><div class="demoarea"><div class="demo-copy"><div class="eyebrow">Interactive preview</div><h2 style="font-size:38px;letter-spacing:-.04em">Try a sample hotel conversation.</h2><p>This is a fictional hotel demo with sample information, so you can test natural conversations even before connecting a live AI key. Sample facts are not real hotel policies.</p><p><b>Example business:</b> Northstar Hotel (fictional)<br><b>Demo assistant:</b> Ava</p><div class="fine">Live AI uses the business’s approved information. Staff notifications are not connected in this prototype.</div></div>
+<section id="demo"><div class="demoarea"><div class="demo-copy"><div class="eyebrow">Interactive preview</div><h2 style="font-size:38px;letter-spacing:-.04em">Try a sample hotel conversation.</h2><p>This is a fictional hotel demo with sample information, so you can test natural conversations even before connecting a live AI key. Sample facts are not real hotel policies.</p><p><b>Example business:</b> Northstar Hotel (fictional)<br><b>Demo assistant:</b> Ava</p><div class="fine">Live AI uses the business’s approved information. Staff notifications are not connected in this prototype.</div><p class="fine">Privacy: No demo question is sent to the Veyra server. All sample replies run locally in this page.</p></div>
 <div class="chat"><div class="chathead"><div class="avatar">A</div><div><b>Ava · Northstar Hotel</b><small id="serviceStatus">Checking assistant connection…</small></div></div>
 <div class="messages" id="messages" aria-live="polite"><div class="bubble bot">Hello and welcome to Northstar Hotel. I’m Ava, your sample hotel assistant. Ask me about check-in, breakfast, amenities, directions, or planning your stay.</div></div>
 <div class="quick"><button onclick="ask('What time is check-in?')">Check-in time</button><button onclick="ask('What is available for breakfast?')">Breakfast</button><button onclick="ask('Do you have airport transfers?')">Airport transfer</button><button onclick="ask('What can I do nearby?')">Things nearby</button><button onclick="ask('Can I speak to staff?')">Speak to staff</button></div>
@@ -35,48 +35,21 @@ footer{border-top:1px solid #ffffff12;padding:28px 0;color:#7e8da3;font-size:12p
 <section><div class="cta"><div><h2>Make every enquiry count.</h2><p>Explore the demo now. The next build step is a secure backend and real AI integration.</p></div><a class="primary" href="#demo">Try the demo ↗</a></div></section>
 </main><footer><span>© 2026 Veyra AI · Prototype</span><span>Fictional sample hotel · Staff notifications and hotel integrations are not configured</span></footer>
 </div>
+<script src="/demo-assistant.js"></script>
 <script>
 const messages=document.getElementById('messages');
 const input=document.getElementById('question');
 const serviceStatus=document.getElementById('serviceStatus');
-const conversationHistory=[];
-let liveAI=false;
-async function checkService(){
- try{const r=await fetch('/api/health');if(!r.ok)throw new Error();const d=await r.json();liveAI=d.mode==='ai-configured';serviceStatus.textContent=liveAI?'Live AI · Connected':'Demo assistant · Sample knowledge';}
- catch{liveAI=false;serviceStatus.textContent='Demo assistant · Sample knowledge';}
-}
-checkService();
+serviceStatus.textContent='Offline demo · sample knowledge only';
 function add(text,who){const el=document.createElement('div');el.className='bubble '+who;el.textContent=text;messages.appendChild(el);messages.scrollTop=messages.scrollHeight;}
-function demoResponse(q){
- const s=q.toLowerCase();
- const has=(...words)=>words.some(w=>s.includes(w));
- if(has('hello','hi ','hey','good morning','good evening'))return 'Hello! Welcome to Northstar Hotel. I’m Ava. Are you planning a stay, already staying with us, or just exploring?';
- if(has('check-in','check in','checkin','check-out','checkout','check out'))return 'For this fictional demo hotel, check-in is 3:00 PM and check-out is 11:00 AM. Early check-in or late check-out would depend on availability, so the real hotel team would need to confirm.';
- if(has('breakfast','food','restaurant','dining','eat'))return 'In this sample hotel, breakfast is served from 7:00–10:30 AM at the Ocean Terrace. The demo menu includes continental and cooked options. These are fictional sample details, not real hotel information.';
- if(has('airport','transfer','transport','taxi','ride'))return 'The fictional Northstar Hotel demo offers airport transfers by request. To arrange one, a real concierge would ask for your arrival date, flight number, arrival time, and number of passengers, then confirm the price with the transport team.';
- if(has('pool','swim'))return 'The fictional demo hotel has an infinity pool open from 7:00 AM to 8:00 PM. Pool hours and safety rules at a real property must be confirmed with the hotel.';
- if(has('wifi','wi-fi','internet'))return 'For this demo, the sample Wi-Fi network is “Northstar-Guest” and the sample password is “Welcome-Sea”. These are invented test credentials—never use them at a real hotel.';
- if(has('gym','fitness','workout'))return 'The fictional demo hotel’s fitness room is open 6:00 AM–10:00 PM. A real hotel’s facilities and hours should be verified from its approved guest information.';
- if(has('pet','dog','cat'))return 'Pet policies vary by hotel, room type, and fees. The sample hotel has no verified pet policy, so I would ask the concierge to confirm before you book.';
- if(has('parking','car park','carpark'))return 'Parking availability, fees, and vehicle restrictions depend on the property. The demo does not have a verified parking policy; I’d recommend confirming with the hotel before arrival.';
- if(has('nearby','near by','things to do','attractions','activity','activities','visit','explore'))return 'I can help plan your stay. Are you interested in beaches, local food, cultural sights, shopping, or family activities? For a real hotel, I’d use its location and approved local recommendations.';
- if(has('room','suite','bed','view','balcony'))return 'The fictional Northstar Hotel demo offers Ocean, Garden, and Family room examples. Actual room categories, views, amenities, and availability must be checked against the hotel’s booking system.';
- if(has('price','cost','rate','how much','book','booking','reservation','available'))return 'I can help you figure out what information is needed to check rates or availability, but I can’t make a real booking or quote live prices in this demo. What dates and room type are you considering?';
- if(has('staff','human','person','manager','concierge','someone'))return 'Of course. I can mark this as needing staff, but this prototype cannot actually message the hotel team yet. In the real Veyra setup, this should create a staff alert and let the team reply.';
- if(has('thank'))return 'You’re very welcome! Is there anything else I can help you plan for your stay?';
- if(has('who are you','your name','name'))return 'I’m Ava, the fictional Northstar Hotel assistant in this Veyra demo. I can help with sample hotel questions and guest planning.';
- if(has('what can you','help','what do you do'))return 'I can help with sample check-in and check-out times, dining, amenities, transport, room information, and planning a visit. Try asking about breakfast or airport transfers.';
- return 'I can help with hotel questions and planning. Tell me a little more—are you asking about amenities, dining, transport, room options, or activities nearby? For property-specific facts not included in this fictional sample, I’ll clearly say what needs confirmation rather than make it up.';
-}
-async function ask(q){
- q=q.trim();if(!q)return;add(q,'user');input.value='';conversationHistory.push({role:'user',content:q});
- const pending=document.createElement('div');pending.className='bubble bot';pending.textContent='Thinking…';messages.appendChild(pending);messages.scrollTop=messages.scrollHeight;
- let reply='';let needsHuman=false;
- try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q,history:conversationHistory.slice(0,-1)})});const d=await r.json();
- if(r.ok&&d.reply){liveAI=d.mode==='live-ai';serviceStatus.textContent=liveAI?'Live AI · Connected':'Assistant connected';reply=d.reply;needsHuman=Boolean(d.needsHuman);}
- else{reply=demoResponse(q);serviceStatus.textContent='Demo assistant · Sample knowledge';}
- }catch{reply=demoResponse(q);serviceStatus.textContent='Demo assistant · Sample knowledge';}
- pending.remove();if(needsHuman)reply+='\n\nStaff review is recommended. (This demo flags handoff but does not send a staff notification.)';add(reply,'bot');conversationHistory.push({role:'assistant',content:reply});
+function ask(q){
+ q=String(q||'').trim();if(!q)return;
+ add(q,'user');input.value='';
+ const pending=document.createElement('div');pending.className='bubble bot';pending.textContent='Checking the sample information…';messages.appendChild(pending);messages.scrollTop=messages.scrollHeight;
+ const result=window.VeyraDemoAssistant.respond(q);
+ pending.remove();
+ add(result.reply,'bot');
+ serviceStatus.textContent=result.needsHuman?'Demo only · staff action not sent':'Offline demo · sample knowledge only';
 }
 document.getElementById('chatform').addEventListener('submit',e=>{e.preventDefault();ask(input.value);});
 </script>

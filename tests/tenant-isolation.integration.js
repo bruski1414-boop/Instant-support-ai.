@@ -100,14 +100,16 @@ async function readTranscript(cookie, conversationId) {
 
 async function seedKnowledge(tenant) {
   const org = await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenant.slug]);
+  tenant.organizationId = org.rows[0].id;
   const title = "Private policy " + tenant.name;
   const privateContent = "PRIVATE KNOWLEDGE FOR " + tenant.name;
   const inserted = await pool.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved) VALUES($1,$2,'general',$3,false) RETURNING id", [org.rows[0].id, title, privateContent]);
   tenant.knowledgeId = inserted.rows[0].id;
   tenant.privateKnowledge = privateContent;
   tenant.approvedKnowledge = "APPROVED KNOWLEDGE FOR " + tenant.name;
-  const approved = await pool.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved) VALUES($1,$2,'general',$3,true) RETURNING id", [org.rows[0].id, "Approved policy " + tenant.name, tenant.approvedKnowledge]);
+  const approved = await pool.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved) VALUES($1,$2,'general',$3,true) RETURNING id,updated_at", [org.rows[0].id, "Approved policy " + tenant.name, tenant.approvedKnowledge]);
   tenant.approvedKnowledgeId = approved.rows[0].id;
+  tenant.approvedKnowledgeUpdatedAt = approved.rows[0].updated_at.toISOString();
   await pool.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved,review_due_at) VALUES($1,$2,'general',$3,true,CURRENT_DATE - INTERVAL '1 day')", [org.rows[0].id, "Expired policy " + tenant.name, "EXPIRED KNOWLEDGE FOR " + tenant.name]);
   await pool.query("INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,change_type) VALUES($1,$2,$3,'general',$4,false,'created')", [org.rows[0].id, tenant.knowledgeId, title, privateContent]);
 }
@@ -396,6 +398,49 @@ try {
   assert.equal(JSON.stringify(approvedA.rows).includes(tenants[1].approvedKnowledge), false, "tenant A guest context must never include tenant B knowledge");
   assert.equal(JSON.stringify(approvedB.rows).includes(tenants[0].approvedKnowledge), false, "tenant B guest context must never include tenant A knowledge");
 
+  // Force the final audit insert to fail after the document and version inserts.
+  // The API must roll back all three writes rather than leave a partial document.
+  const atomicCreateTitle = "FAIL ATOMIC CREATE " + Date.now();
+  await pool.query("DROP TRIGGER IF EXISTS test_fail_knowledge_created_audit ON audit_logs");
+  await pool.query("DROP FUNCTION IF EXISTS test_fail_knowledge_created_audit()");
+  await pool.query(`
+    CREATE FUNCTION test_fail_knowledge_created_audit() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.action='knowledge.created' AND NEW.target_type='knowledge_document' THEN
+        RAISE EXCEPTION 'intentional integration-test audit failure';
+      END IF;
+      RETURN NEW;
+    END;
+    $$
+  `);
+  await pool.query("CREATE TRIGGER test_fail_knowledge_created_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_fail_knowledge_created_audit()");
+  try {
+    const failedCreate = await fetch(baseUrl + "/api/admin/knowledge", {
+      method: "POST",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: atomicCreateTitle,
+        category: "general",
+        content: "Synthetic document used to verify transaction rollback.",
+      }),
+    });
+    assert.equal(failedCreate.status, 500, "an audit failure must fail the create request");
+    const partialDocument = await pool.query(
+      "SELECT id FROM knowledge_documents WHERE organization_id=$1 AND title=$2",
+      [tenants[0].organizationId, atomicCreateTitle],
+    );
+    const partialVersion = await pool.query(
+      "SELECT id FROM knowledge_document_versions WHERE organization_id=$1 AND title=$2",
+      [tenants[0].organizationId, atomicCreateTitle],
+    );
+    assert.equal(partialDocument.rowCount, 0, "failed audit insert must roll back the new document");
+    assert.equal(partialVersion.rowCount, 0, "failed audit insert must roll back the initial version");
+  } finally {
+    await pool.query("DROP TRIGGER IF EXISTS test_fail_knowledge_created_audit ON audit_logs");
+    await pool.query("DROP FUNCTION IF EXISTS test_fail_knowledge_created_audit()");
+  }
+
   const crossEdit = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[1].approvedKnowledgeId, {
     method: "PATCH",
     headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
@@ -405,7 +450,7 @@ try {
   const ownEdit = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
     method: "PATCH",
     headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
-    body: JSON.stringify({ content: "Updated policy content requiring fresh approval" }),
+    body: JSON.stringify({ content: "Updated policy content requiring fresh approval", expected_updated_at: tenants[0].approvedKnowledgeUpdatedAt }),
   });
   assert.equal(ownEdit.status, 200, "tenant A must be able to update its own knowledge");
   const ownEditBody = await ownEdit.json();
@@ -414,6 +459,56 @@ try {
   assert.equal(afterEditA.rows.length, 0, "edited content must not return to guest context before reapproval");
   const afterEditB = await loadApprovedKnowledge(pool, orgB);
   assert.equal(afterEditB.rows.length, 1, "editing tenant A content must not affect tenant B guest context");
+
+  // Two editor sessions save from the same document version at the same time.
+  // Row locking plus expected_updated_at must allow only one write to commit.
+  const concurrentDocument = await pool.query(
+    "SELECT updated_at FROM knowledge_documents WHERE id=$1 AND organization_id=$2",
+    [tenants[0].approvedKnowledgeId, tenants[0].organizationId],
+  );
+  assert.equal(concurrentDocument.rowCount, 1, "tenant A's concurrency fixture must exist");
+  const sharedVersion = concurrentDocument.rows[0].updated_at.toISOString();
+  // Use separate authenticated browser sessions, each with its own CSRF token.
+  const concurrentCookieA = cookieA;
+  const concurrentCsrfA = tenants[0].csrfToken;
+  const concurrentCookieB = await login(tenants[0]);
+  const concurrentCsrfB = tenants[0].csrfToken;
+  tenants[0].csrfToken = concurrentCsrfA; // Preserve the original session for later tenant-isolation checks.
+  const concurrentSaves = await Promise.all([
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
+      method: "PATCH",
+      headers: { cookie: concurrentCookieA, "X-CSRF-Token": concurrentCsrfA, "content-type": "application/json" },
+      body: JSON.stringify({ content: "Concurrent editor session one saved this policy.", expected_updated_at: sharedVersion }),
+    }),
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
+      method: "PATCH",
+      headers: { cookie: concurrentCookieB, "X-CSRF-Token": concurrentCsrfB, "content-type": "application/json" },
+      body: JSON.stringify({ content: "Concurrent editor session two saved this policy.", expected_updated_at: sharedVersion }),
+    }),
+  ]);
+  const concurrentStatuses = concurrentSaves.map(response => response.status).sort((a, b) => a - b);
+  assert.deepEqual(concurrentStatuses, [200, 409], "exactly one concurrent save must succeed and the stale save must conflict");
+  const concurrentDocumentAfter = await pool.query(
+    "SELECT content,approved FROM knowledge_documents WHERE id=$1 AND organization_id=$2",
+    [tenants[0].approvedKnowledgeId, tenants[0].organizationId],
+  );
+  assert.equal(concurrentDocumentAfter.rowCount, 1);
+  assert.ok(
+    ["Concurrent editor session one saved this policy.", "Concurrent editor session two saved this policy."].includes(concurrentDocumentAfter.rows[0].content),
+    "the committed document must contain exactly one winning editor's content",
+  );
+  assert.equal(concurrentDocumentAfter.rows[0].approved, false, "concurrent edits must not restore approval before manager review");
+  const concurrentVersionCount = await pool.query(
+    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=$2",
+    [tenants[0].organizationId, tenants[0].approvedKnowledgeId],
+  );
+  assert.equal(concurrentVersionCount.rows[0].count, 2, "the original edit and only the winning concurrent save may create document versions");
+  const concurrentAuditCount = await pool.query(
+    "SELECT count(*)::int AS count FROM audit_logs WHERE organization_id=$1 AND target_type='knowledge_document' AND target_id=$2 AND action='knowledge.edited_unapproved'",
+    [tenants[0].organizationId, tenants[0].approvedKnowledgeId],
+  );
+  assert.equal(concurrentAuditCount.rows[0].count, 2, "the original edit and only the winning concurrent save may create edit audit events");
+
 
   const crossDelete = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[1].knowledgeId, {
     method: "DELETE",

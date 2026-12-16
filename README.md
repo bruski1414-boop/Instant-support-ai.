@@ -9,6 +9,11 @@ Veyra AI is a hotel customer-support platform prototype. It is designed to answe
 - First workspace setup: https://veyra-ai-prototype.onrender.com/setup.html
 - Source code: https://github.com/bruski1414-boop/Instant-support-ai.
 
+### Public interactive demo
+
+The landing-page hotel conversation is an **offline, synthetic demonstration** for the fictional Northstar Hotel. Its sample answers are implemented in `demo-assistant.js` and run in the visitor's browser. Demo questions are not sent to Veyra's API, OpenAI, a hotel, or a staff notification endpoint. The demo cannot check live inventory, quote real rates, create or change bookings, process payments, or notify staff. Requests requiring those actions are explicitly described as needing a real hotel team. Automated tests protect the local-only behaviour and the sample-answer boundaries.
+
+
 ## Current deployment
 
 The Render web service is connected to PostgreSQL. GitHub Actions CI runs on Node.js 20 with a temporary PostgreSQL 16 service and executes the complete test suite, including a live two-hotel API isolation test. A successful deployment or CI run is useful evidence, but neither certifies the product for real guest data or a hotel launch.

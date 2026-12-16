@@ -79,11 +79,50 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS booking_fulfilment_status_idx
     ON booking_fulfilment(organization_id, status, updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS booking_fulfilment_stale_idx
+    ON booking_fulfilment(organization_id, last_attempt_at)
+    WHERE status = 'in_progress'`,
+  `CREATE INDEX IF NOT EXISTS booking_fulfilment_reconciliation_idx
+    ON booking_fulfilment(organization_id, last_attempt_at, booking_id)
+    WHERE status = 'reconciliation_required'`,
+  `CREATE TABLE IF NOT EXISTS booking_reconciliation_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    booking_id UUID NOT NULL,
+    actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    resolution TEXT NOT NULL CHECK (resolution IN ('confirmed','not_found')),
+    pms_booking_id TEXT,
+    staff_note TEXT NOT NULL CHECK (char_length(staff_note) BETWEEN 5 AND 500),
+    verified_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (organization_id, booking_id)
+      REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
+    CHECK ((resolution = 'confirmed') = (pms_booking_id IS NOT NULL))
+  )`,
+  // Existing installations may still have the former one-event-per-booking
+  // constraint. Remove it so each recovery cycle can be retained.
+  // A booking may need more than one staff check when a verified-not-found result
+  // is followed by a fresh attempt that later becomes uncertain. Keep every
+  // decision in the append-only history rather than limiting a booking to one.
+  `ALTER TABLE booking_reconciliation_events
+    DROP CONSTRAINT IF EXISTS booking_reconciliation_events_organization_id_booking_id_key`,
+  `CREATE INDEX IF NOT EXISTS booking_reconciliation_events_org_time_idx
+    ON booking_reconciliation_events(organization_id, verified_at DESC)`,
 ];
 
 function requiredText(value, min, max) {
   return typeof value === "string" && value.trim().length >= min &&
     value.trim().length <= max && !/[\u0000-\u001f]/.test(value);
+}
+
+
+function containsGuestContactOrPaymentData(value) {
+  if (typeof value !== "string") return false;
+  const note = value.trim();
+  const hasEmail = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(note);
+  const hasInternationalPhone = /(?:^|\D)(?:\+|00)\d(?:[\s().-]*\d){7,14}(?!\d)/.test(note);
+  const hasLocalPhone = /(?:^|\D)0\d(?:[\s().-]*\d){7,13}(?!\d)/.test(note);
+  const hasCardLikeNumber = /(?:\d[ -]?){13,19}/.test(note);
+  return hasEmail || hasInternationalPhone || hasLocalPhone || hasCardLikeNumber;
 }
 
 async function ensurePaymentSchema(db) {
@@ -241,6 +280,31 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   }
 }
 
+/**
+ * Moves abandoned in-flight PMS submissions into a manual reconciliation state.
+ * This deliberately never re-queues a reservation: the worker may have reached
+ * the PMS before it stopped, so an expired local attempt is an uncertain result.
+ */
+async function markStaleBookingFulfilmentForReconciliation(db, organizationId, staleAfterSeconds = 900) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !Number.isInteger(staleAfterSeconds) || staleAfterSeconds < 300 || staleAfterSeconds > 86400) {
+    throw new PmsIntegrationError(
+      "INVALID_BOOKING_RECOVERY_CONTEXT",
+      "A hotel, database and stale interval between five minutes and 24 hours are required.",
+      400,
+    );
+  }
+  const result = await db.query(
+    "UPDATE booking_fulfilment SET status='reconciliation_required',failure_code='PMS_WORKER_INTERRUPTED',updated_at=now() WHERE organization_id=$1 AND status='in_progress' AND last_attempt_at <= now() - ($2 * interval '1 second') RETURNING booking_id",
+    [organizationId, staleAfterSeconds],
+  );
+  return {
+    updated: result.rowCount,
+    bookingIds: result.rows.map(row => row.booking_id),
+  };
+}
+
 async function claimBookingFulfilment(db, organizationId, bookingId) {
   if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" || !organizationId.trim() ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "")) {
@@ -318,7 +382,7 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
     );
     if (!bookingResult.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
     const rowResult = await client.query(
-      "SELECT status,idempotency_key,pms_booking_id FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      "SELECT status,idempotency_key,pms_booking_id,failure_code FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
       [organizationId, bookingId],
     );
     if (!rowResult.rowCount) throw new PmsIntegrationError("BOOKING_FULFILMENT_NOT_FOUND", "No reservation attempt exists for this booking.", 404);
@@ -331,7 +395,17 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
       }
       throw new PmsIntegrationError("BOOKING_ALREADY_CONFIRMED", "A confirmed reservation cannot be overwritten.", 409);
     }
-    if (!["in_progress","reconciliation_required"].includes(row.status)) {
+    // A staff-verified "not found" is a point-in-time check, not proof that
+    // an earlier in-flight provider request can never complete. Accept a
+    // subsequent authoritative confirmation for the same stable idempotency
+    // key, but do not reopen unrelated failed attempts.
+    const lateStaffVerifiedConfirmation =
+      row.status === "failed" &&
+      row.failure_code === "STAFF_VERIFIED_NOT_FOUND" &&
+      outcome.status === "confirmed" &&
+      bookingResult.rows[0].state === "booking_failed";
+    if (!["in_progress","reconciliation_required"].includes(row.status) &&
+        !lateStaffVerifiedConfirmation) {
       throw new PmsIntegrationError("BOOKING_ATTEMPT_NOT_ACTIVE", "This reservation attempt is not awaiting an outcome.", 409);
     }
     if (outcome.status === "confirmed") {
@@ -340,7 +414,7 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
         [organizationId, bookingId, outcome.pmsBookingId],
       );
       await client.query(
-        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state IN ('booking_pending','booking_failed')",
         [organizationId, bookingId],
       );
     } else if (outcome.status === "failed") {
@@ -368,6 +442,159 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
   }
 }
 
+/**
+ * Lists uncertain PMS submissions for one hotel without returning guest contact
+ * details. The authenticated staff workflow can use the booking ID as its
+ * internal reference and retrieve additional details only through existing
+ * permission-checked booking workflows.
+ */
+async function listBookingReconciliation(db, organizationId, limit = 50) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new PmsIntegrationError(
+      "INVALID_BOOKING_RECOVERY_CONTEXT",
+      "A hotel and a result limit between 1 and 100 are required.",
+      400,
+    );
+  }
+  // Refreshing the staff queue also discovers abandoned attempts. This is
+  // tenant-scoped and idempotent; it never submits or retries a PMS booking.
+  await markStaleBookingFulfilmentForReconciliation(db, organizationId, 900);
+  const result = await db.query(
+    `SELECT f.booking_id, f.status, f.failure_code, f.attempts,
+            f.last_attempt_at, f.updated_at, b.check_in, b.check_out,
+            b.room_type_id, b.guest_count, b.created_at
+       FROM booking_fulfilment f
+       JOIN booking_intents b
+         ON b.organization_id=f.organization_id AND b.id=f.booking_id
+      WHERE f.organization_id=$1 AND f.status='reconciliation_required'
+      ORDER BY f.last_attempt_at ASC, f.booking_id ASC
+      LIMIT $2`,
+    [organizationId, limit],
+  );
+  return result.rows;
+}
+
+/**
+ * Returns recent staff reconciliation decisions for one hotel. Deleted staff
+ * accounts remain represented as "Former staff account"; guest contact data is
+ * never selected.
+ */
+async function listBookingReconciliationHistory(db, organizationId, limit = 20) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new PmsIntegrationError(
+      "INVALID_BOOKING_RECOVERY_CONTEXT",
+      "A hotel and a result limit between 1 and 100 are required.",
+      400,
+    );
+  }
+  const result = await db.query(
+    `SELECT e.booking_id, e.resolution, e.pms_booking_id, e.staff_note,
+            e.verified_at, COALESCE(u.email, 'Former staff account') AS verified_by
+       FROM booking_reconciliation_events e
+       LEFT JOIN users u
+         ON u.id=e.actor_user_id AND u.organization_id=e.organization_id
+      WHERE e.organization_id=$1
+      ORDER BY e.verified_at DESC, e.id DESC
+      LIMIT $2`,
+    [organizationId, limit],
+  );
+  return result.rows;
+}
+
+/**
+ * Records a staff-verified PMS lookup and its resolution atomically with the
+ * booking state and audit log. No provider call or automatic retry occurs here.
+ */
+async function resolveBookingReconciliation(db, organizationId, actorUserId, bookingId, input = {}) {
+  const resolution = input?.resolution;
+  const pmsBookingId = typeof input?.pmsBookingId === "string" ? input.pmsBookingId.trim() : "";
+  const staffNote = typeof input?.staffNote === "string" ? input.staffNote.trim() : "";
+  if (!db || typeof db.connect !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      typeof actorUserId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(actorUserId) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "") ||
+      !["confirmed", "not_found"].includes(resolution) ||
+      !requiredText(staffNote, 5, 500) ||
+      containsGuestContactOrPaymentData(staffNote) ||
+      (resolution === "confirmed" && !requiredText(pmsBookingId, 1, 200)) ||
+      (resolution === "not_found" && pmsBookingId)) {
+    throw new PmsIntegrationError(
+      "INVALID_BOOKING_RECONCILIATION",
+      "A valid booking and staff verification note are required; notes must not contain guest contact or payment details.",
+      400,
+    );
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const actor = await client.query(
+      "SELECT id FROM users WHERE id=$1 AND organization_id=$2 AND active=true FOR SHARE",
+      [actorUserId, organizationId],
+    );
+    if (!actor.rowCount) {
+      throw new PmsIntegrationError("BOOKING_RECONCILIATION_FORBIDDEN", "The staff account is not active for this hotel.", 403);
+    }
+    const booking = await client.query(
+      "SELECT state FROM booking_intents WHERE organization_id=$1 AND id=$2 FOR UPDATE",
+      [organizationId, bookingId],
+    );
+    if (!booking.rowCount) {
+      throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+    }
+    const fulfilment = await client.query(
+      "SELECT status FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId],
+    );
+    if (!fulfilment.rowCount) {
+      throw new PmsIntegrationError("BOOKING_FULFILMENT_NOT_FOUND", "No reservation attempt exists for this booking.", 404);
+    }
+    if (fulfilment.rows[0].status !== "reconciliation_required" || booking.rows[0].state !== "booking_pending") {
+      throw new PmsIntegrationError("BOOKING_RECONCILIATION_CONFLICT", "This booking is no longer awaiting staff reconciliation.", 409);
+    }
+
+    if (resolution === "confirmed") {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='confirmed',pms_booking_id=$3,failure_code=NULL,confirmed_at=now(),updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, pmsBookingId],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    } else {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='failed',failure_code='STAFF_VERIFIED_NOT_FOUND',updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='booking_failed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    }
+
+    await client.query(
+      "INSERT INTO booking_reconciliation_events(organization_id,booking_id,actor_user_id,resolution,pms_booking_id,staff_note) VALUES($1,$2,$3,$4,$5,$6)",
+      [organizationId, bookingId, actorUserId, resolution, resolution === "confirmed" ? pmsBookingId : null, staffNote],
+    );
+    await client.query(
+      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'booking_fulfilment',$4)",
+      [organizationId, actorUserId, resolution === "confirmed" ? "booking.reconciliation_confirmed" : "booking.reconciliation_not_found", bookingId],
+    );
+    await client.query("COMMIT");
+    return { updated:true, status:resolution === "confirmed" ? "confirmed" : "failed", pmsBookingId:resolution === "confirmed" ? pmsBookingId : null };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   ensurePaymentSchema,
   normalizeBookingIntent,
@@ -375,5 +602,9 @@ module.exports = {
   markBookingPaymentPending,
   recordVerifiedDeposit,
   claimBookingFulfilment,
+  markStaleBookingFulfilmentForReconciliation,
+  listBookingReconciliation,
+  listBookingReconciliationHistory,
+  resolveBookingReconciliation,
   recordBookingFulfilmentOutcome,
 };

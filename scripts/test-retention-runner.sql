@@ -86,7 +86,7 @@ BEGIN
     RAISE EXCEPTION 'retention owner unexpectedly has schema CREATE privilege';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $;
+END $$;
 RESET ROLE;
 
 DO $$

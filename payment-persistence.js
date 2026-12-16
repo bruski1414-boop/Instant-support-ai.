@@ -382,7 +382,7 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
     );
     if (!bookingResult.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
     const rowResult = await client.query(
-      "SELECT status,idempotency_key,pms_booking_id FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      "SELECT status,idempotency_key,pms_booking_id,failure_code FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
       [organizationId, bookingId],
     );
     if (!rowResult.rowCount) throw new PmsIntegrationError("BOOKING_FULFILMENT_NOT_FOUND", "No reservation attempt exists for this booking.", 404);
@@ -395,7 +395,17 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
       }
       throw new PmsIntegrationError("BOOKING_ALREADY_CONFIRMED", "A confirmed reservation cannot be overwritten.", 409);
     }
-    if (!["in_progress","reconciliation_required"].includes(row.status)) {
+    // A staff-verified "not found" is a point-in-time check, not proof that
+    // an earlier in-flight provider request can never complete. Accept a
+    // subsequent authoritative confirmation for the same stable idempotency
+    // key, but do not reopen unrelated failed attempts.
+    const lateStaffVerifiedConfirmation =
+      row.status === "failed" &&
+      row.failure_code === "STAFF_VERIFIED_NOT_FOUND" &&
+      outcome.status === "confirmed" &&
+      bookingResult.rows[0].state === "booking_failed";
+    if (!["in_progress","reconciliation_required"].includes(row.status) &&
+        !lateStaffVerifiedConfirmation) {
       throw new PmsIntegrationError("BOOKING_ATTEMPT_NOT_ACTIVE", "This reservation attempt is not awaiting an outcome.", 409);
     }
     if (outcome.status === "confirmed") {
@@ -404,7 +414,7 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
         [organizationId, bookingId, outcome.pmsBookingId],
       );
       await client.query(
-        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state IN ('booking_pending','booking_failed')",
         [organizationId, bookingId],
       );
     } else if (outcome.status === "failed") {

@@ -31,7 +31,8 @@ function calculateDeposit(totalAmountMinor, depositPercent = 50) {
       !Number.isInteger(depositPercent) || depositPercent !== 50) {
     throw new PmsIntegrationError("INVALID_DEPOSIT_AMOUNT", "A positive quoted total and the configured 50% deposit are required.");
   }
-  const depositAmountMinor = Math.ceil(totalAmountMinor * depositPercent / 100);
+  // Divide first: multiplying a large safe integer can lose precision before rounding.
+  const depositAmountMinor = Math.ceil(totalAmountMinor / 2);
   return {
     totalAmountMinor, depositPercent, depositAmountMinor,
     balanceAmountMinor: totalAmountMinor - depositAmountMinor,

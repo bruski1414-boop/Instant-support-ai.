@@ -109,10 +109,10 @@ function requiredText(value, min, max) {
 function containsGuestContactOrPaymentData(value) {
   if (typeof value !== "string") return false;
   const note = value.trim();
-  const hasEmail = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(note);
-  const hasInternationalPhone = /(?:^|\\D)(?:\\+|00)\\d(?:[\\s().-]*\\d){7,14}(?!\\d)/.test(note);
-  const hasLocalPhone = /(?:^|\\D)0\\d(?:[\\s().-]*\\d){7,13}(?!\\d)/.test(note);
-  const hasCardLikeNumber = /(?:\\d[ -]?){13,19}/.test(note);
+  const hasEmail = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(note);
+  const hasInternationalPhone = /(?:^|\D)(?:\+|00)\d(?:[\s().-]*\d){7,14}(?!\d)/.test(note);
+  const hasLocalPhone = /(?:^|\D)0\d(?:[\s().-]*\d){7,13}(?!\d)/.test(note);
+  const hasCardLikeNumber = /(?:\d[ -]?){13,19}/.test(note);
   return hasEmail || hasInternationalPhone || hasLocalPhone || hasCardLikeNumber;
 }
 

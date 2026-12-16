@@ -30,7 +30,7 @@ test("edited approved knowledge is presented as requiring a fresh review", () =>
 test("knowledge updates require the exact version timestamp displayed to the manager", () => {
   const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
   const dashboard = fs.readFileSync(path.join(__dirname, "..", "dashboard.html"), "utf8");
-  const updateRoute = server.slice(server.indexOf('app.patch("/api/admin/knowledge/:id"'), server.indexOf('app.get("/api/admin/knowledge/:id/versions"')));
+  const updateRoute = server.slice(server.indexOf('app.patch("/api/admin/knowledge/:id"'), server.indexOf('app.get("/api/admin/knowledge/:id/versions"'));
   assert.match(updateRoute, /expected_updated_at/);
   assert.match(updateRoute, /current\.updated_at\)\.getTime\(\)!==Date\.parse\(body\.expected_updated_at\)/);
   assert.match(updateRoute, /status\(409\)/);

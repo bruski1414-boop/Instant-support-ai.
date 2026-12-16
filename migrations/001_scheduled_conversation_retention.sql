@@ -87,7 +87,9 @@ BEGIN
 END;
 $$;
 
+GRANT CREATE ON SCHEMA public TO veyra_retention_owner;
 ALTER FUNCTION public.run_conversation_retention_cleanup() OWNER TO veyra_retention_owner;
+REVOKE CREATE ON SCHEMA public FROM veyra_retention_owner;
 REVOKE ALL ON FUNCTION public.run_conversation_retention_cleanup() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.run_conversation_retention_cleanup() TO veyra_retention_runner;
 

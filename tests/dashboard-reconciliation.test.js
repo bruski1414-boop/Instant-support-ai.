@@ -27,6 +27,8 @@ test("reconciliation UI requires a selected PMS result and explicit confirmation
   assert.match(dashboard, /data-reconciliation-note maxlength="500" rows="2" required/);
   assert.match(dashboard, /if\(!confirm\(promptText\)\)return/);
   assert.match(dashboard, /api\("\/api\/admin\/booking-reconciliation\//);
+  assert.match(dashboard, /api\("\/api\/admin\/booking-reconciliation\/history/);
+  assert.match(dashboard, /id="reconciliationHistory"/);
 });
 
 test("reconciliation UI avoids rendering guest names and phone numbers", () => {

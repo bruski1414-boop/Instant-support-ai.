@@ -98,4 +98,4 @@ test("booking intent idempotency rejects reuse of a key with different guest or 
     error => error.code === "BOOKING_IDEMPOTENCY_CONFLICT" && error.status === 409,
   );
 });
-\n
+

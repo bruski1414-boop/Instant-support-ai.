@@ -248,7 +248,7 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
         throw new PmsIntegrationError("WEBHOOK_EVENT_ID_COLLISION", "The provider reused an event ID with different payment data.", 409);
       }
       await client.query("COMMIT");
-      return { accepted:false,duplicate:true,state:"payment_verified" };
+      return { accepted:false,duplicate:true,state:row.state };
     }
     if (Number(row.deposit_amount_minor) !== evidence.amountMinor || row.currency.trim() !== evidence.currency) {
       throw new PmsIntegrationError("PAYMENT_AMOUNT_MISMATCH", "The verified payment does not match the booking deposit.", 409);

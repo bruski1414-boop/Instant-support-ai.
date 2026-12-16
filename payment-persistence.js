@@ -83,7 +83,7 @@ const PAYMENT_SCHEMA = [
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL,
     booking_id UUID NOT NULL,
-    actor_user_id UUID NOT NULL REFERENCES users(id),
+    actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
     resolution TEXT NOT NULL CHECK (resolution IN ('confirmed','not_found')),
     pms_booking_id TEXT,
     staff_note TEXT NOT NULL CHECK (char_length(staff_note) BETWEEN 5 AND 500),

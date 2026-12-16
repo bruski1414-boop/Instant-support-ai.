@@ -74,6 +74,19 @@ async function run() {
   organizationA = a.rows[0].id;
   organizationB = b.rows[0].id;
 
+  const owner = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
+    [organizationA, "owner-" + tag + "@example.test"],
+  );
+  const staff = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','staff') RETURNING id",
+    [organizationA, "staff-" + tag + "@example.test"],
+  );
+  const otherTenantOwner = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
+    [organizationB, "owner-b-" + tag + "@example.test"],
+  );
+
 
   const created = await createBookingIntent(pool, organizationA, bookingInput());
   assert.equal(created.duplicate, false);
@@ -332,19 +345,6 @@ async function run() {
     [organizationA],
   );
   assert.equal(savedEvents.rows[0].count, 6);
-
-  const owner = await pool.query(
-    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
-    [organizationA, "owner-" + tag + "@example.test"],
-  );
-  const staff = await pool.query(
-    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','staff') RETURNING id",
-    [organizationA, "staff-" + tag + "@example.test"],
-  );
-  const otherTenantOwner = await pool.query(
-    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
-    [organizationB, "owner-b-" + tag + "@example.test"],
-  );
   const reconciliationBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_manual_reconcile_" + tag),
   );

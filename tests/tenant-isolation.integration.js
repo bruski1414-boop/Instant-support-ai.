@@ -365,54 +365,6 @@ try {
   const crossKnowledgeBtoA = await readKnowledgeVersions(cookieB, tenants[0].knowledgeId);
   assert.equal(crossKnowledgeBtoA.status, 404, "tenant B must not read tenant A knowledge history");
 
-  // Two editor sessions save from the same document version at the same time.
-  // Row locking plus expected_updated_at must allow only one write to commit.
-  const concurrentDocument = await pool.query(
-    "SELECT updated_at FROM knowledge_documents WHERE id=$1 AND organization_id=$2",
-    [tenants[0].approvedKnowledgeId, tenants[0].organizationId],
-  );
-  assert.equal(concurrentDocument.rowCount, 1, "tenant A's concurrency fixture must exist");
-  const sharedVersion = concurrentDocument.rows[0].updated_at.toISOString();
-  const concurrentHeaders = {
-    cookie: cookieA,
-    "X-CSRF-Token": tenants[0].csrfToken,
-    "content-type": "application/json",
-  };
-  const concurrentSaves = await Promise.all([
-    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
-      method: "PATCH",
-      headers: concurrentHeaders,
-      body: JSON.stringify({ content: "Concurrent editor session one saved this policy.", expected_updated_at: sharedVersion }),
-    }),
-    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
-      method: "PATCH",
-      headers: concurrentHeaders,
-      body: JSON.stringify({ content: "Concurrent editor session two saved this policy.", expected_updated_at: sharedVersion }),
-    }),
-  ]);
-  const concurrentStatuses = concurrentSaves.map(response => response.status).sort((a, b) => a - b);
-  assert.deepEqual(concurrentStatuses, [200, 409], "exactly one concurrent save must succeed and the stale save must conflict");
-  const concurrentDocumentAfter = await pool.query(
-    "SELECT content,approved FROM knowledge_documents WHERE id=$1 AND organization_id=$2",
-    [tenants[0].approvedKnowledgeId, tenants[0].organizationId],
-  );
-  assert.equal(concurrentDocumentAfter.rowCount, 1);
-  assert.ok(
-    ["Concurrent editor session one saved this policy.", "Concurrent editor session two saved this policy."].includes(concurrentDocumentAfter.rows[0].content),
-    "the committed document must contain exactly one winning editor's content",
-  );
-  assert.equal(concurrentDocumentAfter.rows[0].approved, false, "editing approved knowledge must return it to pending review");
-  const concurrentVersionCount = await pool.query(
-    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=$2",
-    [tenants[0].organizationId, tenants[0].approvedKnowledgeId],
-  );
-  assert.equal(concurrentVersionCount.rows[0].count, 1, "only the winning save may create a document version");
-  const concurrentAuditCount = await pool.query(
-    "SELECT count(*)::int AS count FROM audit_logs WHERE organization_id=$1 AND target_type='knowledge_document' AND target_id=$2 AND action='knowledge.edited_unapproved'",
-    [tenants[0].organizationId, tenants[0].approvedKnowledgeId],
-  );
-  assert.equal(concurrentAuditCount.rows[0].count, 1, "only the winning save may create an edit audit event");
-
   const orgA = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[0].slug])).rows[0].id;
   const orgB = (await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[1].slug])).rows[0].id;
   const webhookReceivedAt = new Date();
@@ -464,6 +416,55 @@ try {
   assert.equal(afterEditA.rows.length, 0, "edited content must not return to guest context before reapproval");
   const afterEditB = await loadApprovedKnowledge(pool, orgB);
   assert.equal(afterEditB.rows.length, 1, "editing tenant A content must not affect tenant B guest context");
+
+  // Two editor sessions save from the same document version at the same time.
+  // Row locking plus expected_updated_at must allow only one write to commit.
+  const concurrentDocument = await pool.query(
+    "SELECT updated_at FROM knowledge_documents WHERE id=$1 AND organization_id=$2",
+    [tenants[0].approvedKnowledgeId, tenants[0].organizationId],
+  );
+  assert.equal(concurrentDocument.rowCount, 1, "tenant A's concurrency fixture must exist");
+  const sharedVersion = concurrentDocument.rows[0].updated_at.toISOString();
+  const concurrentHeaders = {
+    cookie: cookieA,
+    "X-CSRF-Token": tenants[0].csrfToken,
+    "content-type": "application/json",
+  };
+  const concurrentSaves = await Promise.all([
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
+      method: "PATCH",
+      headers: concurrentHeaders,
+      body: JSON.stringify({ content: "Concurrent editor session one saved this policy.", expected_updated_at: sharedVersion }),
+    }),
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
+      method: "PATCH",
+      headers: concurrentHeaders,
+      body: JSON.stringify({ content: "Concurrent editor session two saved this policy.", expected_updated_at: sharedVersion }),
+    }),
+  ]);
+  const concurrentStatuses = concurrentSaves.map(response => response.status).sort((a, b) => a - b);
+  assert.deepEqual(concurrentStatuses, [200, 409], "exactly one concurrent save must succeed and the stale save must conflict");
+  const concurrentDocumentAfter = await pool.query(
+    "SELECT content,approved FROM knowledge_documents WHERE id=$1 AND organization_id=$2",
+    [tenants[0].approvedKnowledgeId, tenants[0].organizationId],
+  );
+  assert.equal(concurrentDocumentAfter.rowCount, 1);
+  assert.ok(
+    ["Concurrent editor session one saved this policy.", "Concurrent editor session two saved this policy."].includes(concurrentDocumentAfter.rows[0].content),
+    "the committed document must contain exactly one winning editor's content",
+  );
+  assert.equal(concurrentDocumentAfter.rows[0].approved, false, "editing approved knowledge must return it to pending review");
+  const concurrentVersionCount = await pool.query(
+    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=$2",
+    [tenants[0].organizationId, tenants[0].approvedKnowledgeId],
+  );
+  assert.equal(concurrentVersionCount.rows[0].count, 2, "the original edit and only the winning concurrent save may create document versions");
+  const concurrentAuditCount = await pool.query(
+    "SELECT count(*)::int AS count FROM audit_logs WHERE organization_id=$1 AND target_type='knowledge_document' AND target_id=$2 AND action='knowledge.edited_unapproved'",
+    [tenants[0].organizationId, tenants[0].approvedKnowledgeId],
+  );
+  assert.equal(concurrentAuditCount.rows[0].count, 2, "the original edit and only the winning concurrent save may create edit audit events");
+
 
   const crossDelete = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[1].knowledgeId, {
     method: "DELETE",

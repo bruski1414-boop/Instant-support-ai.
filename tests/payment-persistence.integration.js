@@ -364,6 +364,15 @@ async function run() {
     evidenceReference: "hotel-pms-audit-" + tag,
     note: "Owner checked the reservation directly in the hotel PMS.",
   };
+
+  await assert.rejects(
+    () => pool.query(
+      "INSERT INTO booking_reconciliation_audit(organization_id,booking_id,actor_user_id,outcome,evidence_reference,note) VALUES($1,$2,$3,'confirmed',$4,$5)",
+      [organizationA, reconciliationBooking.id, otherTenantOwner.rows[0].id,
+        "foreign-tenant-evidence-" + tag, "This actor belongs to another hotel."],
+    ),
+    error => error.code === "23503",
+  );
   await assert.rejects(
     () => resolveBookingReconciliation(
       pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,

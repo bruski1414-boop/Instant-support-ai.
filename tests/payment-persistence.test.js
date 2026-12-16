@@ -93,7 +93,7 @@ test("reconciliation queue discovers stale attempts before listing tenant-scoped
   assert.deepEqual(queries[1].params, ["organization-a", 25]);
   assert.match(queries[1].sql, /f.organization_id=\$1/);
   assert.match(queries[1].sql, /f.status='reconciliation_required'/);
-  assert.doesNotMatch(queries[1].sql, /guest_name|guest_phone/);
+  assert.doesNotMatch(queries[1].sql, /guest_name|guest_phone|deposit_amount_minor|total_amount_minor/);
 });
 
 test("reconciliation queue rejects invalid limits and tenant context", async () => {

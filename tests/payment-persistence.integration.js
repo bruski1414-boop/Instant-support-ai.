@@ -118,7 +118,7 @@ async function run() {
     [created.id,organizationA],
   );
   const duplicate = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
-  assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "payment_verified" });
+  assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "booking_pending" });
 
   await assert.rejects(
     () => recordVerifiedDeposit(pool, organizationB, "testpay", evidence(created.id)),

@@ -105,6 +105,17 @@ function requiredText(value, min, max) {
     value.trim().length <= max && !/[\u0000-\u001f]/.test(value);
 }
 
+
+function containsGuestContactOrPaymentData(value) {
+  if (typeof value !== "string") return false;
+  const note = value.trim();
+  const hasEmail = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(note);
+  const hasInternationalPhone = /(?:^|\\D)(?:\\+|00)\\d(?:[\\s().-]*\\d){7,14}(?!\\d)/.test(note);
+  const hasLocalPhone = /(?:^|\\D)0\\d(?:[\\s().-]*\\d){7,13}(?!\\d)/.test(note);
+  const hasCardLikeNumber = /(?:\\d[ -]?){13,19}/.test(note);
+  return hasEmail || hasInternationalPhone || hasLocalPhone || hasCardLikeNumber;
+}
+
 async function ensurePaymentSchema(db) {
   if (!db || typeof db.query !== "function") {
     throw new TypeError("A PostgreSQL query client is required.");
@@ -489,11 +500,12 @@ async function resolveBookingReconciliation(db, organizationId, actorUserId, boo
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "") ||
       !["confirmed", "not_found"].includes(resolution) ||
       !requiredText(staffNote, 5, 500) ||
+      containsGuestContactOrPaymentData(staffNote) ||
       (resolution === "confirmed" && !requiredText(pmsBookingId, 1, 200)) ||
       (resolution === "not_found" && pmsBookingId)) {
     throw new PmsIntegrationError(
       "INVALID_BOOKING_RECONCILIATION",
-      "A valid booking, staff verification result and note are required.",
+      "A valid booking and staff verification note are required; notes must not contain guest contact or payment details.",
       400,
     );
   }

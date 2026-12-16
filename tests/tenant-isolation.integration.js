@@ -100,6 +100,7 @@ async function readTranscript(cookie, conversationId) {
 
 async function seedKnowledge(tenant) {
   const org = await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenant.slug]);
+  tenant.organizationId = org.rows[0].id;
   const title = "Private policy " + tenant.name;
   const privateContent = "PRIVATE KNOWLEDGE FOR " + tenant.name;
   const inserted = await pool.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved) VALUES($1,$2,'general',$3,false) RETURNING id", [org.rows[0].id, title, privateContent]);

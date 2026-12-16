@@ -1,5 +1,15 @@
 # Veyra AI — supervised hotel pilot runbook
 
+## Latest verification snapshot — 16 December 2026
+
+- Current development branch head: `9b565db83a1b849bbd80ea4395f8295585906443`.
+- GitHub Actions run #49744800335 was created for that exact head and was still **in progress** when this note was written. Its result is not yet known; do not describe this head as CI-passing until the run completes successfully.
+- The current workflow at `.github/workflows/test.yml` applies migrations `001` through `015` in order and includes browser checks, restricted-role tenant-isolation checks, task pagination checks, scheduled-retention permission checks, and reservation-recovery lease concurrency checks.
+- The last previously verified application-code CI result remains run #2419 on commit `f118e2d84076021a6d37102f734ec8c33bf027a2`. That older run applied eleven migrations and does not verify the later additions.
+- The `main` branch and `build/veyra-real-demo` branch are divergent (the comparison currently reports 597 commits ahead and 491 behind). Keep PR #1 in draft; do not merge or force-update either branch until the histories and product architectures have been reviewed and reconciled.
+
+This snapshot supersedes older migration-count and latest-CI statements below where they conflict. It does not change the no-guest-traffic approval status.
+
 **Status: NOT APPROVED FOR HOTEL GUEST TRAFFIC.** This runbook is a controlled path from the current development demo to a supervised, limited pilot. Completing the automated CI suite is necessary but not sufficient.
 
 A parent/guardian or authorised adult operator must own the hosting, database, AI-provider account, billing, legal agreements, incident response, and security review. Do not place real guest data in this system until every applicable gate below is signed off.
@@ -47,7 +57,7 @@ Use a new isolated staging environment; do not repoint or overwrite the existing
 - [ ] Provision a private hosted PostgreSQL database in a region approved by the hotel and its privacy reviewer.
 - [ ] Create a separate database-owner/migration role and a separate least-privilege application runtime login. The web service must never use the owner connection string.
 - [ ] Require verified TLS for database connections.
-- [ ] Apply migrations 001 through 011 in order using the authorised migration role. The current CI workflow applies and tests all eleven migrations against disposable PostgreSQL; staging still requires an authorised operator to apply them to the approved staging database.
+- [ ] Apply migrations 001 through 015 in order using the authorised migration role. The current CI workflow applies and tests these fifteen migrations against disposable PostgreSQL; staging still requires an authorised operator to apply them to the approved staging database. Recheck the migration list against `.github/workflows/test.yml` before applying future schema changes.
 - [ ] Configure `DATABASE_URL`, `DATABASE_SSL=true`, `APP_ORIGIN` (exact HTTPS origin), `NODE_ENV=production`, `OPENAI_API_KEY`, `OPENAI_MODEL`, and a randomly generated 32-byte base64 `TENANT_INTEGRATION_ENCRYPTION_KEY` as hosting-provider secrets. Never commit or paste secret values.
 - [ ] Keep `HANDOFF_INCLUDE_MESSAGE=false`; do not forward guest message contents to Slack during the first pilot.
 - [ ] Use an adult-controlled, approved AI-provider account with a strict spend limit.

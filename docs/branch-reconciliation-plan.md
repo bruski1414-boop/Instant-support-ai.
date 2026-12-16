@@ -30,6 +30,7 @@ The main-architecture implementation now exports `markStaleBookingFulfilmentForR
 - The interval is bounded to 300–86,400 seconds; the default is 900 seconds.
 - The status becomes `reconciliation_required` with the fixed internal reason `PMS_WORKER_INTERRUPTED`.
 - It returns the affected booking IDs for an authenticated staff workflow to display.
+- The staff reconciliation queue invokes this sweep with the 15-minute default before listing cases, so abandoned attempts become visible when staff refresh the queue. A partial index on `(organization_id, last_attempt_at)` for `in_progress` rows keeps this tenant-scoped scan targeted.
 - It never invokes the PMS, marks the booking failed, or retries a reservation. A late authoritative PMS confirmation can still be recorded through the existing reconciliation outcome path.
 - Unit coverage checks tenant scoping, status/age filters and interval validation. PostgreSQL integration coverage checks stale-vs-fresh records, blocked retry and late confirmation.
 

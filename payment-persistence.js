@@ -434,8 +434,7 @@ async function listBookingReconciliation(db, organizationId, limit = 50) {
   const result = await db.query(
     `SELECT f.booking_id, f.status, f.failure_code, f.attempts,
             f.last_attempt_at, f.updated_at, b.check_in, b.check_out,
-            b.room_type_id, b.guest_count, b.currency, b.deposit_amount_minor,
-            b.created_at
+            b.room_type_id, b.guest_count, b.created_at
        FROM booking_fulfilment f
        JOIN booking_intents b
          ON b.organization_id=f.organization_id AND b.id=f.booking_id

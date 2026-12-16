@@ -14,6 +14,19 @@ test("payment schema enforces the rounded-up 50 percent deposit at database leve
   assert.ok(statements.some(sql => sql === "ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check"));
 });
 
+test("payment schema does not add a duplicate constraint and still validates an existing one", async () => {
+  const statements = [];
+  await ensurePaymentSchema({
+    async query(sql) {
+      statements.push(sql);
+      if (sql.includes("FROM pg_constraint")) return { rowCount: 1, rows: [{ "?column?": 1 }] };
+      return { rowCount: 0, rows: [] };
+    },
+  });
+  assert.equal(statements.some(sql => sql.startsWith("ALTER TABLE booking_intents ADD CONSTRAINT")), false);
+  assert.ok(statements.includes("ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check"));
+});
+
 const valid = () => ({
   guestName:"Alex Guest",guestPhone:"+66812345678",checkIn:"2027-01-10",checkOut:"2027-01-12",
   roomTypeId:"ocean-villa",guestCount:2,totalAmountMinor:100001,depositAmountMinor:50001,

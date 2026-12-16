@@ -305,6 +305,21 @@ async function run() {
   const freshClaim = await claimBookingFulfilment(pool, organizationA, freshBooking.id);
   assert.equal(freshClaim.claimed, true);
 
+  const otherTenantBooking = await createBookingIntent(
+    pool, organizationB, bookingInput("booking_req_other_tenant_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationB, otherTenantBooking.id);
+  await recordVerifiedDeposit(pool, organizationB, "testpay", evidence(otherTenantBooking.id, {
+    eventId: "evt_other_tenant_" + tag,
+    paymentId: "pay_other_tenant_" + tag,
+  }));
+  const otherTenantClaim = await claimBookingFulfilment(pool, organizationB, otherTenantBooking.id);
+  assert.equal(otherTenantClaim.claimed, true);
+  await pool.query(
+    "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
+    [organizationB, otherTenantBooking.id],
+  );
+
   const swept = await markStaleBookingFulfilmentForReconciliation(pool, organizationA, 900);
   assert.equal(swept.updated, 1);
   assert.deepEqual(swept.bookingIds, [staleBooking.id]);
@@ -316,6 +331,11 @@ async function run() {
     [organizationA, freshBooking.id],
   );
   assert.equal(stillFresh.rows[0].status, "in_progress");
+  const otherTenantStillInProgress = await pool.query(
+    "SELECT status FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2",
+    [organizationB, otherTenantBooking.id],
+  );
+  assert.equal(otherTenantStillInProgress.rows[0].status, "in_progress");
 
   const lateProviderConfirmation = await recordBookingFulfilmentOutcome(
     pool, organizationA, staleBooking.id, staleClaim.idempotencyKey,

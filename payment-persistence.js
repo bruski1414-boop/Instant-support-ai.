@@ -395,6 +395,89 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
   }
 }
 
+
+/**
+ * Resolve an uncertain PMS result only after an active hotel owner/admin
+ * records the external evidence they checked. The update and audit event
+ * commit together; staff/viewer accounts cannot resolve reservations.
+ */
+async function resolveBookingReconciliation(db, organizationId, bookingId, idempotencyKey, resolution, actorUserId) {
+  const validResolution = resolution && ["confirmed", "failed"].includes(resolution.status);
+  if (!db || typeof db.connect !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "") ||
+      !requiredText(idempotencyKey, 12, 160) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(actorUserId || "") ||
+      !validResolution ||
+      !requiredText(resolution.evidenceReference, 8, 300) ||
+      !requiredText(resolution.note, 10, 1000) ||
+      (resolution.status === "confirmed" && !requiredText(resolution.pmsBookingId, 1, 200)) ||
+      (resolution.status === "failed" && !/^[A-Z0-9_]{2,64}$/.test(resolution.failureCode || ""))) {
+    throw new PmsIntegrationError("INVALID_RECONCILIATION_RESOLUTION", "A valid resolution, evidence reference and explanation are required.", 400);
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const actor = await client.query(
+      "SELECT role FROM users WHERE id=$1 AND organization_id=$2 AND active=true FOR SHARE",
+      [actorUserId, organizationId],
+    );
+    if (!actor.rowCount || !["owner", "admin"].includes(actor.rows[0].role)) {
+      throw new PmsIntegrationError("RECONCILIATION_FORBIDDEN", "Only an active hotel owner or administrator can resolve an uncertain reservation.", 403);
+    }
+    const booking = await client.query(
+      "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      [bookingId, organizationId],
+    );
+    if (!booking.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+    if (booking.rows[0].state !== "booking_pending") {
+      throw new PmsIntegrationError("BOOKING_STATE_MISMATCH", "The booking is no longer awaiting reconciliation.", 409);
+    }
+    const fulfilment = await client.query(
+      "SELECT status,idempotency_key FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId],
+    );
+    if (!fulfilment.rowCount || fulfilment.rows[0].status !== "reconciliation_required") {
+      throw new PmsIntegrationError("BOOKING_NOT_AWAITING_RECONCILIATION", "This reservation is not awaiting manual reconciliation.", 409);
+    }
+    if (fulfilment.rows[0].idempotency_key !== idempotencyKey) {
+      throw new PmsIntegrationError("BOOKING_ATTEMPT_KEY_MISMATCH", "The reservation attempt key does not match.", 409);
+    }
+
+    if (resolution.status === "confirmed") {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='confirmed',pms_booking_id=$3,failure_code=NULL,confirmed_at=now(),updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, resolution.pmsBookingId.trim()],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    } else {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='failed',failure_code=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, resolution.failureCode],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='booking_failed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    }
+    await client.query(
+      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'booking',$4)",
+      [organizationId, actorUserId, "booking.reconciliation_" + resolution.status, bookingId],
+    );
+    await client.query("COMMIT");
+    return { updated:true, status:resolution.status, pmsBookingId:resolution.status === "confirmed" ? resolution.pmsBookingId.trim() : null };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   ensurePaymentSchema,
   normalizeBookingIntent,
@@ -403,4 +486,5 @@ module.exports = {
   recordVerifiedDeposit,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
+  resolveBookingReconciliation,
 };

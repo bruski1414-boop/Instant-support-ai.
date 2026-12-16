@@ -39,7 +39,7 @@ The staff API workflow is now implemented on the main architecture:
 - `GET /api/admin/booking-reconciliation` is available only to authenticated owner, admin and staff roles. It is scoped to the actor's organization, bounds results to 1–100, and deliberately omits guest names and phone numbers.
 - `POST /api/admin/booking-reconciliation/:id/resolve` requires an authenticated owner/admin/staff session and the existing CSRF protection. The actor is revalidated as active in the same organization inside the transaction.
 - `GET /api/admin/booking-reconciliation/history` returns recent staff decisions, PMS references, verification notes and staff attribution, scoped to the same organization. Deleted staff accounts remain labelled as former staff without deleting the audit history.
-- Staff must submit either `confirmed` with a PMS booking reference, or `not_found` without one, plus a 5–500 character verification note.
+- Staff must submit either `confirmed` with a PMS booking reference, or `not_found` without one, plus a 5–500 character verification note. The API rejects notes containing obvious email, phone-number or payment-card patterns; staff must still avoid entering guest names or other personal details because automated text checks cannot identify every form of personal information.
 - The booking, fulfilment status, staff verification event and audit log are committed atomically. Repeated or conflicting resolutions return a conflict instead of overwriting an outcome.
 - The workflow does not call a PMS or retry a reservation. Staff must independently verify the reservation in the hotel's PMS before resolving it.
 

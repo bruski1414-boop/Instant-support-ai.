@@ -401,8 +401,52 @@ async function run() {
   assert.equal(evidenceAudit.rows[0].evidence_reference, resolution.evidenceReference);
   assert.equal(evidenceAudit.rows[0].note, resolution.note);
   assert.equal(evidenceAudit.rows[0].pms_booking_id, resolution.pmsBookingId);
-}
 
+  const failedReconciliationBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_manual_failure_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, failedReconciliationBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(failedReconciliationBooking.id, {
+    eventId: "evt_manual_failure_" + tag,
+    paymentId: "pay_manual_failure_" + tag,
+  }));
+  const failedReconciliationClaim = await claimBookingFulfilment(pool, organizationA, failedReconciliationBooking.id);
+  await recordBookingFulfilmentOutcome(
+    pool, organizationA, failedReconciliationBooking.id, failedReconciliationClaim.idempotencyKey,
+    { status: "reconciliation_required", failureCode: "PMS_TIMEOUT" },
+  );
+  const failedResolution = await resolveBookingReconciliation(
+    pool, organizationA, failedReconciliationBooking.id, failedReconciliationClaim.idempotencyKey,
+    {
+      status: "failed",
+      failureCode: "PMS_RESERVATION_ABSENT",
+      evidenceReference: "hotel-pms-absence-" + tag,
+      note: "Owner checked the hotel PMS and confirmed no reservation exists.",
+    },
+    owner.rows[0].id,
+  );
+  assert.deepEqual(failedResolution, {
+    updated: true, status: "failed", pmsBookingId: null,
+  });
+  const failedBookingState = await pool.query(
+    "SELECT b.state,f.status,f.failure_code FROM booking_intents b JOIN booking_fulfilment f ON f.booking_id=b.id AND f.organization_id=b.organization_id WHERE b.id=$1 AND b.organization_id=$2",
+    [failedReconciliationBooking.id, organizationA],
+  );
+  assert.deepEqual(failedBookingState.rows[0], {
+    state: "booking_failed",
+    status: "failed",
+    failure_code: "PMS_RESERVATION_ABSENT",
+  });
+  const failedAudit = await pool.query(
+    "SELECT outcome,evidence_reference,note,pms_booking_id FROM booking_reconciliation_audit WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, failedReconciliationBooking.id],
+  );
+  assert.equal(failedAudit.rowCount, 1);
+  assert.equal(failedAudit.rows[0].outcome, "failed");
+  assert.equal(failedAudit.rows[0].evidence_reference, "hotel-pms-absence-" + tag);
+  assert.equal(failedAudit.rows[0].pms_booking_id, null);
+}
+ 
 run()
   .then(() => process.stdout.write("Payment persistence PostgreSQL integration tests passed.\n"))
   .catch(error => {

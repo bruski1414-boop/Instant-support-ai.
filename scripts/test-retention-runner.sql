@@ -81,7 +81,12 @@ BEGIN
     RAISE EXCEPTION 'retention owner unexpectedly read guest session tokens';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $$;
+  BEGIN
+    CREATE TABLE public.retention_owner_forbidden_table(id integer);
+    RAISE EXCEPTION 'retention owner unexpectedly has schema CREATE privilege';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $;
 RESET ROLE;
 
 DO $$

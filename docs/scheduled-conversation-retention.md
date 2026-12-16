@@ -46,11 +46,11 @@ The main `organization_id` schema currently enforces tenant scoping in applicati
 - The runner uses one database connection, a 10-second connection timeout, 10-second lock timeout, 120-second statement timeout, 130-second query timeout, and PostgreSQL application name `veyra-retention-cleanup`.
 - The runner logs only the number of tenants processed and conversations deleted. It never prints the connection string, guest content, or SQL error details.
 - Any database failure causes the function call to fail; it does not report partial success.
-- The SQL migration is safe to reapply. The CI verification applies it twice.
+- The migration is a one-time database-owner operation. Record that it has been applied; do not rerun it as a routine deploy step. If a later change to the maintenance function is needed, ship a new reviewed migration.
 
 ## Verification
 
-CI runs `npm run test:retention-integration` against disposable PostgreSQL after the main application schema is bootstrapped. It verifies:
+CI runs `npm run test:retention-integration` against disposable PostgreSQL after the main application schema is bootstrapped. It applies the migration once, then verifies:
 
 - different retention periods for different hotels;
 - retention disabled when the configured value is zero;

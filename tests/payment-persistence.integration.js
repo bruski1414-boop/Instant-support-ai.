@@ -286,6 +286,32 @@ async function run() {
   );
   assert.equal(retriedConfirmation.status, "confirmed");
 
+  const cancelledBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_cancelled_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, cancelledBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(cancelledBooking.id, {
+    eventId: "evt_cancelled_" + tag,
+    paymentId: "pay_cancelled_" + tag,
+  }));
+  const cancelledClaim = await claimBookingFulfilment(pool, organizationA, cancelledBooking.id);
+  await pool.query(
+    "UPDATE booking_intents SET state='cancelled' WHERE id=$1 AND organization_id=$2",
+    [cancelledBooking.id, organizationA],
+  );
+  await assert.rejects(
+    () => recordBookingFulfilmentOutcome(
+      pool, organizationA, cancelledBooking.id, cancelledClaim.idempotencyKey,
+      { status: "confirmed", pmsBookingId: "PMS-STALE-" + tag },
+    ),
+    error => error.code === "BOOKING_STATE_MISMATCH" && error.status === 409,
+  );
+  const staleOutcome = await pool.query(
+    "SELECT status FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, cancelledBooking.id],
+  );
+  assert.equal(staleOutcome.rows[0].status, "in_progress");
+
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],

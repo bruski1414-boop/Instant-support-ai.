@@ -83,11 +83,13 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS booking_fulfilment_status_idx
     ON booking_fulfilment(organization_id, status, updated_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS users_organization_id_id_unique
+    ON users(organization_id, id)`,
   `CREATE TABLE IF NOT EXISTS booking_reconciliation_audit (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     booking_id UUID NOT NULL,
-    actor_user_id UUID NOT NULL REFERENCES users(id),
+    actor_user_id UUID NOT NULL,
     outcome TEXT NOT NULL CHECK (outcome IN ('confirmed','failed')),
     evidence_reference TEXT NOT NULL CHECK (char_length(evidence_reference) BETWEEN 8 AND 300),
     note TEXT NOT NULL CHECK (char_length(note) BETWEEN 10 AND 1000),
@@ -95,7 +97,21 @@ const PAYMENT_SCHEMA = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (organization_id, booking_id)
       REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE
-  )`,
+  )`,,
+  `DO $
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'booking_reconciliation_audit_actor_tenant_fk'
+          AND conrelid = 'booking_reconciliation_audit'::regclass
+      ) THEN
+        ALTER TABLE booking_reconciliation_audit
+          ADD CONSTRAINT booking_reconciliation_audit_actor_tenant_fk
+          FOREIGN KEY (organization_id, actor_user_id)
+          REFERENCES users(organization_id, id);
+      END IF;
+    END
+  $`,
   `CREATE INDEX IF NOT EXISTS booking_reconciliation_audit_org_time_idx
     ON booking_reconciliation_audit(organization_id, created_at DESC)`,
 ];

@@ -82,6 +82,9 @@ const PAYMENT_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS booking_fulfilment_stale_idx
     ON booking_fulfilment(organization_id, last_attempt_at)
     WHERE status = 'in_progress'`,
+  `CREATE INDEX IF NOT EXISTS booking_fulfilment_reconciliation_idx
+    ON booking_fulfilment(organization_id, last_attempt_at, booking_id)
+    WHERE status = 'reconciliation_required'`,
   `CREATE TABLE IF NOT EXISTS booking_reconciliation_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL,
@@ -450,7 +453,7 @@ async function listBookingReconciliation(db, organizationId, limit = 50) {
        JOIN booking_intents b
          ON b.organization_id=f.organization_id AND b.id=f.booking_id
       WHERE f.organization_id=$1 AND f.status='reconciliation_required'
-      ORDER BY f.updated_at ASC, f.booking_id ASC
+      ORDER BY f.last_attempt_at ASC, f.booking_id ASC
       LIMIT $2`,
     [organizationId, limit],
   );

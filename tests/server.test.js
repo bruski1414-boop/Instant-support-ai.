@@ -516,3 +516,9 @@ test("staff handoff replies are tenant-scoped, audited and record first response
 
  assert.match(server,/percentile_cont\(0\.95\) WITHIN GROUP\(ORDER BY EXTRACT\(EPOCH FROM \(first_staff_response_at-created_at\)\)\*1000\)/);
 });
+
+test("API error responses are never cacheable", async () => {
+  const response = await fetch(`${baseUrl}/api/route-that-does-not-exist`);
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+});

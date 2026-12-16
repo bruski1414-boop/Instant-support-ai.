@@ -415,6 +415,22 @@ async function run() {
   );
   assert.equal(secondNotFoundResolution.status, "failed");
 
+  // A provider may return an authoritative success after staff checked the PMS
+  // and recorded "not found". The stable idempotency key ties that late result
+  // to the original reservation request, so it must restore confirmed state.
+  const lateAfterStaffNotFound = await recordBookingFulfilmentOutcome(
+    pool, organizationA, staffNotFoundBooking.id, firstStaffNotFoundAttempt.idempotencyKey,
+    { status: "confirmed", pmsBookingId: "PMS-LATE-AFTER-STAFF-CHECK-" + tag },
+  );
+  assert.equal(lateAfterStaffNotFound.status, "confirmed");
+  const lateAfterStaffNotFoundState = await pool.query(
+    "SELECT b.state,f.status,f.pms_booking_id FROM booking_intents b JOIN booking_fulfilment f ON f.organization_id=b.organization_id AND f.booking_id=b.id WHERE b.organization_id=$1 AND b.id=$2",
+    [organizationA, staffNotFoundBooking.id],
+  );
+  assert.equal(lateAfterStaffNotFoundState.rows[0].state, "confirmed");
+  assert.equal(lateAfterStaffNotFoundState.rows[0].status, "confirmed");
+  assert.equal(lateAfterStaffNotFoundState.rows[0].pms_booking_id, "PMS-LATE-AFTER-STAFF-CHECK-" + tag);
+
   const staffConfirmedBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_staff_confirmed_" + tag),
   );

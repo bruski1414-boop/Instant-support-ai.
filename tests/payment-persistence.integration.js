@@ -74,6 +74,7 @@ async function run() {
   organizationA = a.rows[0].id;
   organizationB = b.rows[0].id;
 
+
   const created = await createBookingIntent(pool, organizationA, bookingInput());
   assert.equal(created.duplicate, false);
   assert.equal(created.state, "awaiting_payment");
@@ -247,9 +248,22 @@ async function run() {
   const blockedRetry = await claimBookingFulfilment(pool, organizationA, recoveryBooking.id);
   assert.equal(blockedRetry.claimed, false);
   assert.equal(blockedRetry.status, "reconciliation_required");
-  const reconciled = await recordBookingFulfilmentOutcome(
+  await assert.rejects(
+    () => recordBookingFulfilmentOutcome(
+      pool, organizationA, recoveryBooking.id, firstClaim.idempotencyKey,
+      { status: "confirmed", pmsBookingId: "PMS-RECOVERED-" + tag },
+    ),
+    error => error.code === "BOOKING_ATTEMPT_NOT_ACTIVE" && error.status === 409,
+  );
+  const reconciled = await resolveBookingReconciliation(
     pool, organizationA, recoveryBooking.id, firstClaim.idempotencyKey,
-    { status: "confirmed", pmsBookingId: "PMS-RECOVERED-" + tag },
+    {
+      status: "confirmed",
+      pmsBookingId: "PMS-RECOVERED-" + tag,
+      evidenceReference: "recovery-audit-" + tag,
+      note: "Owner verified the booking directly in the hotel PMS.",
+    },
+    owner.rows[0].id,
   );
   assert.equal(reconciled.status, "confirmed");
   const duplicateConfirmation = await recordBookingFulfilmentOutcome(

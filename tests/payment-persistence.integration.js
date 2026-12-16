@@ -364,7 +364,8 @@ async function run() {
     eventId: "evt_staff_not_found_" + tag,
     paymentId: "pay_staff_not_found_" + tag,
   }));
-  await claimBookingFulfilment(pool, organizationA, staffNotFoundBooking.id);
+  const firstStaffNotFoundAttempt = await claimBookingFulfilment(pool, organizationA, staffNotFoundBooking.id);
+  assert.equal(firstStaffNotFoundAttempt.claimed, true);
   await pool.query(
     "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
     [organizationA, staffNotFoundBooking.id],
@@ -399,6 +400,9 @@ async function run() {
   const secondAttempt = await claimBookingFulfilment(pool, organizationA, staffNotFoundBooking.id);
   assert.equal(secondAttempt.claimed, true);
   assert.equal(secondAttempt.attempts, 2);
+  // Reuse the same provider idempotency key across recovery attempts so a
+  // delayed first response cannot cause a duplicate PMS reservation.
+  assert.equal(secondAttempt.idempotencyKey, firstStaffNotFoundAttempt.idempotencyKey);
   await pool.query(
     "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
     [organizationA, staffNotFoundBooking.id],

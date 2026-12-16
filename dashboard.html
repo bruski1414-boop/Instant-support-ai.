@@ -496,7 +496,6 @@ async function loadBookingReconciliation(){
    '<div><strong>Booking reference</strong><div class="muted" style="font-size:12px;overflow-wrap:anywhere">'+id+'</div></div>',
    '<div><strong>Stay</strong><div class="muted">'+dateRange+'</div></div>',
    '<div><strong>Room</strong><div class="muted">'+safe(x.room_type_id)+' · '+safe(x.guest_count)+' guest(s)</div></div>',
-   '<div><strong>Deposit</strong><div class="muted">'+moneyMinor(Number(x.deposit_amount_minor||0),x.currency||"THB")+'</div></div>',
    '<div><strong>Reason</strong><div class="muted">'+safe(x.failure_code||"Unknown PMS outcome")+'</div></div>',
    '<div><strong>Attempts</strong><div class="muted">'+safe(x.attempts)+' · Last attempt '+date(x.last_attempt_at)+'</div></div>'
   ].join("");

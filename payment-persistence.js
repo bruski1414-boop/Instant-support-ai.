@@ -96,9 +96,10 @@ const PAYMENT_SCHEMA = [
     verified_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (organization_id, booking_id)
       REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
-    CHECK ((resolution = 'confirmed') = (pms_booking_id IS NOT NULL)),
-    UNIQUE (organization_id, booking_id)
+    CHECK ((resolution = 'confirmed') = (pms_booking_id IS NOT NULL))
   )`,
+  // Existing installations may still have the former one-event-per-booking
+  // constraint. Remove it so each recovery cycle can be retained.
   // A booking may need more than one staff check when a verified-not-found result
   // is followed by a fresh attempt that later becomes uncertain. Keep every
   // decision in the append-only history rather than limiting a booking to one.

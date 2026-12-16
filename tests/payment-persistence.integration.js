@@ -442,11 +442,11 @@ async function run() {
     paymentId: "pay_definitive_failure_" + tag,
   }));
   const definitiveFailureAttempt = await claimBookingFulfilment(pool, organizationA, definitiveFailureBooking.id);
-  const definitiveFailure = await recordBookingFulfilmentOutcome(
+  const definitiveFailureOutcome = await recordBookingFulfilmentOutcome(
     pool, organizationA, definitiveFailureBooking.id, definitiveFailureAttempt.idempotencyKey,
     { status: "failed", failureCode: "PMS_REJECTED" },
   );
-  assert.equal(definitiveFailure.status, "failed");
+  assert.equal(definitiveFailureOutcome.status, "failed");
   await assert.rejects(
     recordBookingFulfilmentOutcome(
       pool, organizationA, definitiveFailureBooking.id, definitiveFailureAttempt.idempotencyKey,

@@ -431,6 +431,30 @@ async function run() {
   assert.equal(lateAfterStaffNotFoundState.rows[0].status, "confirmed");
   assert.equal(lateAfterStaffNotFoundState.rows[0].pms_booking_id, "PMS-LATE-AFTER-STAFF-CHECK-" + tag);
 
+  // The exception is deliberately narrow: an ordinary definitive PMS failure
+  // must not be overwritten by a later, unrelated confirmation.
+  const definitiveFailureBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_definitive_failure_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, definitiveFailureBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(definitiveFailureBooking.id, {
+    eventId: "evt_definitive_failure_" + tag,
+    paymentId: "pay_definitive_failure_" + tag,
+  }));
+  const definitiveFailureAttempt = await claimBookingFulfilment(pool, organizationA, definitiveFailureBooking.id);
+  const definitiveFailure = await recordBookingFulfilmentOutcome(
+    pool, organizationA, definitiveFailureBooking.id, definitiveFailureAttempt.idempotencyKey,
+    { status: "failed", failureCode: "PMS_REJECTED" },
+  );
+  assert.equal(definitiveFailure.status, "failed");
+  await assert.rejects(
+    recordBookingFulfilmentOutcome(
+      pool, organizationA, definitiveFailureBooking.id, definitiveFailureAttempt.idempotencyKey,
+      { status: "confirmed", pmsBookingId: "PMS-UNRELATED-LATE-" + tag },
+    ),
+    error => error.code === "BOOKING_ATTEMPT_NOT_ACTIVE",
+  );
+
   const staffConfirmedBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_staff_confirmed_" + tag),
   );

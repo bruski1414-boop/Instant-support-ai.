@@ -10,6 +10,7 @@ test("new knowledge documents are always saved pending manager review", () => {
   assert.match(submitHandler[0], /approved:false/);
   assert.doesNotMatch(dashboard, /id="kApproved"/);
   assert.match(dashboard, /New documents are always saved as pending review/);
+  assert.doesNotMatch(dashboard, /\\n\s*<div class="formrow">/, "the source field must not be preceded by a literal escaped newline");
 });
 
 test("approval requires an explicit manager confirmation after reviewing source and facts", () => {

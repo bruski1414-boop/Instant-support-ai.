@@ -21,14 +21,23 @@ The function writes a content-free `audit_logs` entry for each hotel where rows 
 
 The application schema must exist before applying the migration. The normal Veyra server startup creates the base tables, including `organization_settings`, `conversations`, `escalations`, and `audit_logs`.
 
-1. Have the database administrator apply `migrations/001_scheduled_conversation_retention.sql` using a database-owner account.
-2. The migration creates:
+1. Have a database administrator with `CREATEROLE` apply `migrations/001_scheduled_conversation_retention.sql`. A PostgreSQL superuser can perform the ownership transfer directly. A non-superuser migration role must also be able to `SET ROLE veyra_retention_owner` for the `ALTER FUNCTION ... OWNER TO` step. Because the migration creates the role if it is absent but does not grant membership to the operator, pre-create the owner role and grant it to the migration role before applying the migration; revoke that temporary membership after the migration succeeds. The migration itself normalizes the role's security attributes.
+2. The migration creates or normalizes:
    - `veyra_retention_owner`: NOLOGIN, NOSUPERUSER, NOBYPASSRLS, and NOINHERIT. It receives only column-level reads of retention settings, conversation metadata and escalation metadata; DELETE on conversations; and INSERT on the content-free audit columns.
    - `veyra_retention_runner`: NOLOGIN, NOSUPERUSER, NOBYPASSRLS, and NOINHERIT. It receives EXECUTE on the single fixed maintenance function and no direct table privileges.
 3. The database administrator creates a separate login for the Cron Job and grants it membership in `veyra_retention_runner` plus CONNECT on the Veyra database.
 4. Set Render's `RETENTION_DATABASE_URL` to that dedicated login and `DATABASE_SSL=true`. Store the connection string only in Render's secret environment settings.
 
-Example database-administrator commands (set the password through a secure secret-management workflow; never commit it):
+Example commands for a non-superuser migration operator (substitute the actual database-admin role; revoke the temporary owner-role membership after the migration succeeds):
+
+```sql
+CREATE ROLE veyra_retention_owner NOLOGIN;
+GRANT veyra_retention_owner TO your_migration_admin_role;
+-- Apply migrations/001_scheduled_conversation_retention.sql.
+REVOKE veyra_retention_owner FROM your_migration_admin_role;
+```
+
+Example commands for the dedicated Cron Job login (set the password through a secure secret-management workflow; never commit it):
 
 ```sql
 CREATE ROLE veyra_retention_cron LOGIN;

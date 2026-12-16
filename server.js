@@ -335,7 +335,8 @@ app.post("/api/admin/knowledge",requireDb,auth,role("owner","admin"),async(q,r,n
   }catch(e){if(inTransaction){try{await c.query("ROLLBACK");}catch{}}n(e);}
   finally{c.release();}
  });
- const body=q.body||{},keys=Object.keys(body);
+ app.patch("/api/admin/knowledge/:id",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+  const body=q.body||{},keys=Object.keys(body);
  if(!keys.length||keys.some(k=>!["title","category","content","approved","source_reference","review_due_at","expected_updated_at"].includes(k)))return r.status(400).json({error:"Unsupported fields."});
  if(body.title!==undefined&&(typeof body.title!=="string"||body.title.trim().length<2||body.title.length>160))return r.status(400).json({error:"Title must be 2–160 characters."});
  if(body.category!==undefined&&(typeof body.category!=="string"||!body.category.trim()||body.category.length>60))return r.status(400).json({error:"Category must be 1–60 characters."});

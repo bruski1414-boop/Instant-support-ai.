@@ -21,6 +21,7 @@ test("50 percent deposit is calculated in integer minor currency units", () => {
   assert.deepEqual(calculateDeposit(10001), {
     totalAmountMinor: 10001, depositPercent: 50, depositAmountMinor: 5001, balanceAmountMinor: 5000,
   });
+  assert.equal(calculateDeposit(Number.MAX_SAFE_INTEGER).depositAmountMinor, 4503599627370496);
   assert.throws(() => calculateDeposit(0), e => e.code === "INVALID_DEPOSIT_AMOUNT");
   assert.throws(() => calculateDeposit(10000, 30), e => e.code === "INVALID_DEPOSIT_AMOUNT");
 });

@@ -186,6 +186,14 @@ test("first-owner bootstrap serializes competing setup requests", () => {
   assert.match(server, /pg_advisory_xact_lock\(20261111\)/);
 });
 
+test("knowledge API cannot create a pre-approved document even when a client requests it", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  const createRoute = server.slice(server.indexOf('app.post("/api/admin/knowledge"'), server.indexOf('app.patch("/api/admin/knowledge/:id"'));
+  assert.match(createRoute, /if\(b\.approved===true\)return r\.status\(400\)/);
+  assert.match(createRoute, /const approved=false/);
+  assert.match(createRoute, /New knowledge must be saved pending review/);
+});
+
 test("editing approved hotel knowledge requires reapproval", () => {
   const server = fs.readFileSync("server.js", "utf8");
   assert.match(server, /contentChanged\?false:Boolean\(v\.approved\)/);

@@ -10,6 +10,7 @@ const {
   recordVerifiedDeposit,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
+  resolveBookingReconciliation,
 } = require("../payment-persistence");
 const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
 const {
@@ -317,6 +318,55 @@ async function run() {
     [organizationA],
   );
   assert.equal(savedEvents.rows[0].count, 6);
+
+  const owner = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
+    [organizationA, "owner-" + tag + "@example.test"],
+  );
+  const staff = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','staff') RETURNING id",
+    [organizationA, "staff-" + tag + "@example.test"],
+  );
+  const reconciliationBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_manual_reconcile_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, reconciliationBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(reconciliationBooking.id, {
+    eventId: "evt_manual_reconcile_" + tag,
+    paymentId: "pay_manual_reconcile_" + tag,
+  }));
+  const reconciliationClaim = await claimBookingFulfilment(pool, organizationA, reconciliationBooking.id);
+  await recordBookingFulfilmentOutcome(
+    pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+    { status: "reconciliation_required", failureCode: "PMS_TIMEOUT" },
+  );
+  const resolution = {
+    status: "confirmed",
+    pmsBookingId: "PMS-MANUAL-" + tag,
+    evidenceReference: "hotel-pms-audit-" + tag,
+    note: "Owner checked the reservation directly in the hotel PMS.",
+  };
+  await assert.rejects(
+    () => resolveBookingReconciliation(
+      pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+      resolution, staff.rows[0].id,
+    ),
+    error => error.code === "RECONCILIATION_FORBIDDEN" && error.status === 403,
+  );
+  const resolved = await resolveBookingReconciliation(
+    pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+    resolution, owner.rows[0].id,
+  );
+  assert.deepEqual(resolved, {
+    updated: true, status: "confirmed", pmsBookingId: resolution.pmsBookingId,
+  });
+  const audit = await pool.query(
+    "SELECT action,actor_user_id,target_id FROM audit_logs WHERE organization_id=$1 AND target_id=$2",
+    [organizationA, reconciliationBooking.id],
+  );
+  assert.equal(audit.rowCount, 1);
+  assert.equal(audit.rows[0].action, "booking.reconciliation_confirmed");
+  assert.equal(audit.rows[0].actor_user_id, owner.rows[0].id);
 }
 
 run()

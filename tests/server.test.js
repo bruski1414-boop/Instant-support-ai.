@@ -201,6 +201,19 @@ test("knowledge cannot be approved without a traceable source and review due dat
   assert.match(updateRoute, /Add a traceable source reference and a review due date/);
 });
 
+test("knowledge edits lock the tenant-owned row and atomically commit version, update and audit", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  const updateRoute = server.slice(server.indexOf('app.patch("/api/admin/knowledge/:id"'), server.indexOf('app.get("/api/admin/knowledge/:id/versions"'));
+  assert.match(updateRoute, /await c\.query\("BEGIN"\)/);
+  assert.match(updateRoute, /organization_id=\$2 FOR UPDATE/);
+  assert.match(updateRoute, /INSERT INTO knowledge_document_versions/);
+  assert.match(updateRoute, /UPDATE knowledge_documents SET/);
+  assert.match(updateRoute, /INSERT INTO audit_logs/);
+  assert.match(updateRoute, /await c\.query\("COMMIT"\)/);
+  assert.match(updateRoute, /await c\.query\("ROLLBACK"\)/);
+  assert.match(updateRoute, /finally\{c\.release\(\);\}/);
+});
+
 test("editing approved hotel knowledge requires reapproval", () => {
   const server = fs.readFileSync("server.js", "utf8");
   assert.match(server, /contentChanged\?false:Boolean\(v\.approved\)/);

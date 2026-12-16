@@ -241,6 +241,31 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   }
 }
 
+/**
+ * Moves abandoned in-flight PMS submissions into a manual reconciliation state.
+ * This deliberately never re-queues a reservation: the worker may have reached
+ * the PMS before it stopped, so an expired local attempt is an uncertain result.
+ */
+async function markStaleBookingFulfilmentForReconciliation(db, organizationId, staleAfterSeconds = 900) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !Number.isInteger(staleAfterSeconds) || staleAfterSeconds < 300 || staleAfterSeconds > 86400) {
+    throw new PmsIntegrationError(
+      "INVALID_BOOKING_RECOVERY_CONTEXT",
+      "A hotel, database and stale interval between five minutes and 24 hours are required.",
+      400,
+    );
+  }
+  const result = await db.query(
+    "UPDATE booking_fulfilment SET status='reconciliation_required',failure_code='PMS_WORKER_INTERRUPTED',updated_at=now() WHERE organization_id=$1 AND status='in_progress' AND last_attempt_at <= now() - ($2 * interval '1 second') RETURNING booking_id",
+    [organizationId, staleAfterSeconds],
+  );
+  return {
+    updated: result.rowCount,
+    bookingIds: result.rows.map(row => row.booking_id),
+  };
+}
+
 async function claimBookingFulfilment(db, organizationId, bookingId) {
   if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" || !organizationId.trim() ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "")) {
@@ -375,5 +400,6 @@ module.exports = {
   markBookingPaymentPending,
   recordVerifiedDeposit,
   claimBookingFulfilment,
+  markStaleBookingFulfilmentForReconciliation,
   recordBookingFulfilmentOutcome,
 };

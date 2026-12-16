@@ -398,6 +398,51 @@ try {
   assert.equal(JSON.stringify(approvedA.rows).includes(tenants[1].approvedKnowledge), false, "tenant A guest context must never include tenant B knowledge");
   assert.equal(JSON.stringify(approvedB.rows).includes(tenants[0].approvedKnowledge), false, "tenant B guest context must never include tenant A knowledge");
 
+  // Force the final audit insert to fail after the document and version inserts.
+  // The API must roll back all three writes rather than leave a partial document.
+  const atomicCreateTitle = "FAIL ATOMIC CREATE " + Date.now();
+  await pool.query("DROP TRIGGER IF EXISTS test_fail_knowledge_created_audit ON audit_logs");
+  await pool.query("DROP FUNCTION IF EXISTS test_fail_knowledge_created_audit()");
+  await pool.query(`
+    CREATE FUNCTION test_fail_knowledge_created_audit() RETURNS trigger
+    LANGUAGE plpgsql AS $
+    BEGIN
+      IF NEW.action='knowledge.created'
+         AND NEW.target_type='knowledge_document'
+         AND EXISTS (SELECT 1 FROM knowledge_documents WHERE id::text=NEW.target_id::text AND title=$`" + atomicCreateTitle + `$) THEN
+        RAISE EXCEPTION 'intentional integration-test audit failure';
+      END IF;
+      RETURN NEW;
+    END;
+    $
+  `);
+  await pool.query("CREATE TRIGGER test_fail_knowledge_created_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_fail_knowledge_created_audit()");
+  try {
+    const failedCreate = await fetch(baseUrl + "/api/admin/knowledge", {
+      method: "POST",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: atomicCreateTitle,
+        category: "general",
+        content: "Synthetic document used to verify transaction rollback.",
+      }),
+    });
+    assert.equal(failedCreate.status, 500, "an audit failure must fail the create request");
+    const partialDocument = await pool.query(
+      "SELECT id FROM knowledge_documents WHERE organization_id=$1 AND title=$2",
+      [tenants[0].organizationId, atomicCreateTitle],
+    );
+    const partialVersion = await pool.query(
+      "SELECT id FROM knowledge_document_versions WHERE organization_id=$1 AND title=$2",
+      [tenants[0].organizationId, atomicCreateTitle],
+    );
+    assert.equal(partialDocument.rowCount, 0, "failed audit insert must roll back the new document");
+    assert.equal(partialVersion.rowCount, 0, "failed audit insert must roll back the initial version");
+  } finally {
+    await pool.query("DROP TRIGGER IF EXISTS test_fail_knowledge_created_audit ON audit_logs");
+    await pool.query("DROP FUNCTION IF EXISTS test_fail_knowledge_created_audit()");
+  }
+
   const crossEdit = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[1].approvedKnowledgeId, {
     method: "PATCH",
     headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },

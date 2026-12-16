@@ -425,20 +425,20 @@ try {
   );
   assert.equal(concurrentDocument.rowCount, 1, "tenant A's concurrency fixture must exist");
   const sharedVersion = concurrentDocument.rows[0].updated_at.toISOString();
-  const concurrentHeaders = {
-    cookie: cookieA,
-    "X-CSRF-Token": tenants[0].csrfToken,
-    "content-type": "application/json",
-  };
+  // Use separate authenticated browser sessions, each with its own CSRF token.
+  const concurrentCookieA = cookieA;
+  const concurrentCsrfA = tenants[0].csrfToken;
+  const concurrentCookieB = await login(tenants[0]);
+  const concurrentCsrfB = tenants[0].csrfToken;
   const concurrentSaves = await Promise.all([
     fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
       method: "PATCH",
-      headers: concurrentHeaders,
+      headers: { cookie: concurrentCookieA, "X-CSRF-Token": concurrentCsrfA, "content-type": "application/json" },
       body: JSON.stringify({ content: "Concurrent editor session one saved this policy.", expected_updated_at: sharedVersion }),
     }),
     fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
       method: "PATCH",
-      headers: concurrentHeaders,
+      headers: { cookie: concurrentCookieB, "X-CSRF-Token": concurrentCsrfB, "content-type": "application/json" },
       body: JSON.stringify({ content: "Concurrent editor session two saved this policy.", expected_updated_at: sharedVersion }),
     }),
   ]);

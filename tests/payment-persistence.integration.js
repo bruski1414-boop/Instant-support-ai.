@@ -82,6 +82,14 @@ async function run() {
   assert.equal(replay.id, created.id);
 
   await assert.rejects(
+    () => pool.query(
+      "UPDATE booking_intents SET deposit_amount_minor=$1 WHERE id=$2 AND organization_id=$3",
+      [150000, created.id, organizationA],
+    ),
+    error => error.code === "23514",
+  );
+
+  await assert.rejects(
     () => createBookingIntent(pool, organizationA, { ...bookingInput(), guestName: "Different Guest" }),
     error => error.code === "BOOKING_IDEMPOTENCY_CONFLICT",
   );

@@ -405,16 +405,14 @@ try {
   await pool.query("DROP FUNCTION IF EXISTS test_fail_knowledge_created_audit()");
   await pool.query(`
     CREATE FUNCTION test_fail_knowledge_created_audit() RETURNS trigger
-    LANGUAGE plpgsql AS $
+    LANGUAGE plpgsql AS $$
     BEGIN
-      IF NEW.action='knowledge.created'
-         AND NEW.target_type='knowledge_document'
-         AND EXISTS (SELECT 1 FROM knowledge_documents WHERE id::text=NEW.target_id::text AND title=$`" + atomicCreateTitle + `$) THEN
+      IF NEW.action='knowledge.created' AND NEW.target_type='knowledge_document' THEN
         RAISE EXCEPTION 'intentional integration-test audit failure';
       END IF;
       RETURN NEW;
     END;
-    $
+    $$
   `);
   await pool.query("CREATE TRIGGER test_fail_knowledge_created_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_fail_knowledge_created_audit()");
   try {

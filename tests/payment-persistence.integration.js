@@ -9,6 +9,7 @@ const {
   markBookingPaymentPending,
   recordVerifiedDeposit,
   claimBookingFulfilment,
+  markStaleBookingFulfilmentForReconciliation,
   recordBookingFulfilmentOutcome,
 } = require("../payment-persistence");
 const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
@@ -277,6 +278,55 @@ async function run() {
     { status: "confirmed", pmsBookingId: "PMS-RETRY-" + tag },
   );
   assert.equal(retriedConfirmation.status, "confirmed");
+
+  const staleBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_stale_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, staleBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(staleBooking.id, {
+    eventId: "evt_stale_" + tag,
+    paymentId: "pay_stale_" + tag,
+  }));
+  const staleClaim = await claimBookingFulfilment(pool, organizationA, staleBooking.id);
+  assert.equal(staleClaim.claimed, true);
+  await pool.query(
+    "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, staleBooking.id],
+  );
+
+  const freshBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_fresh_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, freshBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(freshBooking.id, {
+    eventId: "evt_fresh_" + tag,
+    paymentId: "pay_fresh_" + tag,
+  }));
+  const freshClaim = await claimBookingFulfilment(pool, organizationA, freshBooking.id);
+  assert.equal(freshClaim.claimed, true);
+
+  const swept = await markStaleBookingFulfilmentForReconciliation(pool, organizationA, 900);
+  assert.equal(swept.updated, 1);
+  assert.deepEqual(swept.bookingIds, [staleBooking.id]);
+  const blockedStaleRetry = await claimBookingFulfilment(pool, organizationA, staleBooking.id);
+  assert.equal(blockedStaleRetry.claimed, false);
+  assert.equal(blockedStaleRetry.status, "reconciliation_required");
+  const stillFresh = await pool.query(
+    "SELECT status FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, freshBooking.id],
+  );
+  assert.equal(stillFresh.rows[0].status, "in_progress");
+
+  const lateProviderConfirmation = await recordBookingFulfilmentOutcome(
+    pool, organizationA, staleBooking.id, staleClaim.idempotencyKey,
+    { status: "confirmed", pmsBookingId: "PMS-LATE-RECOVERY-" + tag },
+  );
+  assert.equal(lateProviderConfirmation.status, "confirmed");
+  const staleBookingState = await pool.query(
+    "SELECT state FROM booking_intents WHERE organization_id=$1 AND id=$2",
+    [organizationA, staleBooking.id],
+  );
+  assert.equal(staleBookingState.rows[0].state, "confirmed");
 
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",

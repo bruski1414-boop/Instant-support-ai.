@@ -1,0 +1,43 @@
+# Veyra AI branch reconciliation plan
+
+**Status: review only — no schema or runtime changes made.**
+
+## Why a separate integration branch exists
+
+- `build/veyra-reconcile-main` was created directly from `main` at commit `eb8895bee860856b40cb85c17f41831cec488e37`. It was verified identical to `main` at creation.
+- The existing PR branch, `build/veyra-real-demo`, was at `6473d8f83b7b7877dc2789752899959567b1401d` when this plan was written.
+- GitHub's comparison reported the two histories as diverged: the PR branch was 597 commits ahead and 491 behind. PR #1 remains draft and not mergeable.
+- The existing Render web service is configured to deploy `main`. This makes `main` the practical integration baseline; it does not make the deployed service production-ready.
+
+## The two booking architectures are not schema-compatible
+
+| Concern | `main` | `build/veyra-real-demo` |
+|---|---|---|
+| Tenant identifier | `organization_id` | `tenant_id` |
+| Booking record | `booking_intents` | `booking_operations` |
+| Payment record | `payment_events` and payment webhook persistence | `booking_payment_sessions` |
+| PMS fulfilment | `booking_fulfilment` | reservation recovery state/attempt records |
+| Main workflow modules | `booking-workflow.js`, `booking-fulfilment.js`, `payment-persistence.js`, `pms-integration.js` | `booking-state.js`, `booking-provider.js`, `reservation-recovery-*.js` |
+| Database evolution | payment schema setup in the main application modules and the main test workflow | ordered migrations `001`–`015` and tenant-scoped RLS helpers |
+
+These are different persistence contracts, not two sets of migrations that can safely be concatenated. Do not copy migrations 001–015 directly into `main`, rename `tenant_id` mechanically, or merge either server implementation wholesale.
+
+## Candidate capabilities to evaluate and port selectively
+
+1. **Reservation recovery leases.** The PR branch has an atomic lease table, hashed owner tokens, expiry/reclaim handling, renewal, stale-owner protection, and PostgreSQL concurrency tests. Main already has a persisted fulfilment claim and idempotency handling. First determine whether its existing claim is sufficient; if not, adapt lease semantics to `organization_id` and the main `booking_fulfilment` lifecycle, with concurrency tests against the main schema.
+2. **Booking state guards.** Main already has a booking state machine and evidence checks. Compare the two state graphs and port only missing invariants, not a second parallel booking state model.
+3. **Scheduled retention.** The PR branch contains a restricted SQL function, a dedicated runner script, permission tests, and a Render Cron Job Blueprint. The Blueprint does not prove the Cron Job or its credentials are deployed. Before porting, inspect main's conversation schema and RLS policies, then adapt the least-privilege runner and verify it against disposable PostgreSQL.
+4. **Tenant privacy approval ledger.** The PR branch has versioned approval/revocation records. Map its tenant/user foreign keys and RLS rules to main's organization/membership model. Do not treat hotel-operator approval as a replacement for guest notice, consent, or legal review.
+
+## Required workflow for any port
+
+- Keep changes on `build/veyra-reconcile-main`; do not force-push, merge PR #1, or change `main`.
+- Before each feature, document the main-branch schema/API contract and the intended additive migration.
+- Add tests for positive paths, invalid transitions, duplicate/replayed requests, concurrent workers, and cross-tenant access using the main schema.
+- Run the full main CI workflow through a pull request targeting `main`. The current workflow only runs on pushes to `main` and pull requests targeting `main`; a direct push to this integration branch does not trigger it.
+- Review the migration rollback/forward-recovery plan and verify all database privileges with a restricted runtime role.
+- Keep all test data synthetic. Do not connect a real PMS, payment processor, hotel, or guest data as part of this reconciliation.
+
+## Explicitly out of scope
+
+No merge, force-update, production deployment, database reactivation, paid service creation, secret rotation, or live-provider test is authorised by this plan. Hosting/API billing, contracts, hotel data agreements, and any real pilot require the adult account owner/operator's approval.

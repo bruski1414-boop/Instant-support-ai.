@@ -97,8 +97,8 @@ const PAYMENT_SCHEMA = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (organization_id, booking_id)
       REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE
-  )`,,
-  `DO $
+  )`,
+  `DO $veyra$
     BEGIN
       IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
@@ -111,7 +111,7 @@ const PAYMENT_SCHEMA = [
           REFERENCES users(organization_id, id);
       END IF;
     END
-  $`,
+  $veyra$`,
   `CREATE INDEX IF NOT EXISTS booking_reconciliation_audit_org_time_idx
     ON booking_reconciliation_audit(organization_id, created_at DESC)`,
 ];

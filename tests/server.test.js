@@ -194,6 +194,13 @@ test("knowledge API cannot create a pre-approved document even when a client req
   assert.match(createRoute, /New knowledge must be saved pending review/);
 });
 
+test("knowledge cannot be approved without a traceable source and review due date", () => {
+  const server = fs.readFileSync("server.js", "utf8");
+  const updateRoute = server.slice(server.indexOf('app.patch("/api/admin/knowledge/:id"'), server.indexOf('app.get("/api/admin/knowledge/:id/versions"'));
+  assert.match(updateRoute, /body\.approved===true&&\(!String\(v\.source_reference\|\|""\)\.trim\(\)\|\|!v\.review_due_at\)/);
+  assert.match(updateRoute, /Add a traceable source reference and a review due date/);
+});
+
 test("editing approved hotel knowledge requires reapproval", () => {
   const server = fs.readFileSync("server.js", "utf8");
   assert.match(server, /contentChanged\?false:Boolean\(v\.approved\)/);

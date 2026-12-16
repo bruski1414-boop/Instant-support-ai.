@@ -11,6 +11,7 @@ const {
   claimBookingFulfilment,
   markStaleBookingFulfilmentForReconciliation,
   listBookingReconciliation,
+  listBookingReconciliationHistory,
   resolveBookingReconciliation,
   recordBookingFulfilmentOutcome,
 } = require("../payment-persistence");
@@ -432,6 +433,12 @@ async function run() {
   );
   assert.equal(preservedHistory.rowCount, 2);
   assert.ok(preservedHistory.rows.every(row => row.actor_user_id === null && row.staff_note.length >= 5));
+  const history = await listBookingReconciliationHistory(pool, organizationA, 20);
+  assert.equal(history.length, 2);
+  assert.ok(history.every(row => row.verified_by === "Former staff account"));
+  assert.ok(history.every(row => row.staff_note.length >= 5));
+  assert.ok(history.some(row => row.resolution === "confirmed" && row.pms_booking_id === "PMS-STAFF-VERIFIED-" + tag));
+  assert.ok(history.some(row => row.resolution === "not_found" && row.pms_booking_id === null));
 
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",

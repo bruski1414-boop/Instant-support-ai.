@@ -48,6 +48,11 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
+    PERFORM guest_name FROM public.booking_intents LIMIT 1;
+    RAISE EXCEPTION 'runner unexpectedly read guest booking names';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
     PERFORM organization_id FROM public.organization_settings LIMIT 1;
     RAISE EXCEPTION 'runner unexpectedly read retention settings directly';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -74,6 +79,11 @@ BEGIN
   BEGIN
     PERFORM content FROM public.messages LIMIT 1;
     RAISE EXCEPTION 'retention owner unexpectedly read guest message bodies';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM guest_phone FROM public.booking_intents LIMIT 1;
+    RAISE EXCEPTION 'retention owner unexpectedly read guest booking phone numbers';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN

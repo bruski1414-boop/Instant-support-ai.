@@ -73,18 +73,27 @@ test("stale PMS recovery requires a bounded interval and tenant context", async 
 });
 
 
-test("reconciliation queue is tenant-scoped and omits guest contact fields", async () => {
-  let query;
+test("reconciliation queue discovers stale attempts before listing tenant-scoped cases", async () => {
+  const queries = [];
   const db = { async query(sql, params) {
-    query = { sql, params };
+    queries.push({ sql, params });
+    if (sql.includes("UPDATE booking_fulfilment")) {
+      return { rowCount: 1, rows: [{ booking_id: "booking-stale" }] };
+    }
     return { rows: [{ booking_id: "booking-a", status: "reconciliation_required" }] };
   } };
   const rows = await listBookingReconciliation(db, "organization-a", 25);
   assert.equal(rows.length, 1);
-  assert.deepEqual(query.params, ["organization-a", 25]);
-  assert.match(query.sql, /f.organization_id=\$1/);
-  assert.match(query.sql, /f.status='reconciliation_required'/);
-  assert.doesNotMatch(query.sql, /guest_name|guest_phone/);
+  assert.equal(queries.length, 2);
+  assert.deepEqual(queries[0].params, ["organization-a", 900]);
+  assert.match(queries[0].sql, /WHERE organization_id=\$1/);
+  assert.match(queries[0].sql, /status='in_progress'/);
+  assert.match(queries[0].sql, /last_attempt_at <= now\(\)/);
+  assert.match(queries[0].sql, /status='reconciliation_required'/);
+  assert.deepEqual(queries[1].params, ["organization-a", 25]);
+  assert.match(queries[1].sql, /f.organization_id=\$1/);
+  assert.match(queries[1].sql, /f.status='reconciliation_required'/);
+  assert.doesNotMatch(queries[1].sql, /guest_name|guest_phone/);
 });
 
 test("reconciliation queue rejects invalid limits and tenant context", async () => {

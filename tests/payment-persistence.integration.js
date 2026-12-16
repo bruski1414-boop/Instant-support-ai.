@@ -408,12 +408,25 @@ async function run() {
   );
   const staffConfirmedSweep = await markStaleBookingFulfilmentForReconciliation(pool, organizationA, 900);
   assert.equal(staffConfirmedSweep.updated, 1);
-  const confirmedResolution = await resolveBookingReconciliation(
-    pool, organizationA, staffUserId, staffConfirmedBooking.id,
-    { resolution: "confirmed", pmsBookingId: "PMS-STAFF-VERIFIED-" + tag, staffNote: "Verified matching reservation in the PMS." },
-  );
-  assert.equal(confirmedResolution.status, "confirmed");
-  assert.equal(confirmedResolution.pmsBookingId, "PMS-STAFF-VERIFIED-" + tag);
+  // Two staff members may open the same queue item at once. The row locks
+  // must permit exactly one decision and reject the competing stale decision.
+  const concurrentResolutions = await Promise.allSettled([
+    resolveBookingReconciliation(
+      pool, organizationA, staffUserId, staffConfirmedBooking.id,
+      { resolution: "confirmed", pmsBookingId: "PMS-STAFF-VERIFIED-" + tag, staffNote: "Verified matching reservation in the PMS." },
+    ),
+    resolveBookingReconciliation(
+      pool, organizationA, staffUserId, staffConfirmedBooking.id,
+      { resolution: "confirmed", pmsBookingId: "PMS-STAFF-OTHER-" + tag, staffNote: "Second staff member checked the PMS." },
+    ),
+  ]);
+  const successfulResolutions = concurrentResolutions.filter(result => result.status === "fulfilled");
+  const rejectedResolutions = concurrentResolutions.filter(result => result.status === "rejected");
+  assert.equal(successfulResolutions.length, 1);
+  assert.equal(rejectedResolutions.length, 1);
+  assert.equal(successfulResolutions[0].value.status, "confirmed");
+  assert.match(successfulResolutions[0].value.pmsBookingId, /^PMS-STAFF-(?:VERIFIED|OTHER)-/);
+  assert.equal(rejectedResolutions[0].reason.code, "BOOKING_RECONCILIATION_CONFLICT");
   const reconciliationEvents = await pool.query(
     "SELECT resolution,staff_note,actor_user_id FROM booking_reconciliation_events WHERE organization_id=$1 AND booking_id IN ($2,$3) ORDER BY resolution",
     [organizationA, staffNotFoundBooking.id, staffConfirmedBooking.id],

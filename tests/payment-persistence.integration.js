@@ -520,7 +520,8 @@ async function run() {
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],
   );
-  assert.equal(savedEvents.rows[0].count, 9);
+  // Includes the additional deposit event for the late-confirmation rejection fixture.
+  assert.equal(savedEvents.rows[0].count, 10);
 }
 
 run()

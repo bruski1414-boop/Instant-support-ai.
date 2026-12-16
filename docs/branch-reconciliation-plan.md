@@ -1,6 +1,6 @@
 # Veyra AI branch reconciliation plan
 
-**Status: first recovery-safety change implemented on the isolated integration branch; awaiting pull-request CI. No production deployment or live-provider testing.**
+**Status: booking reconciliation and scheduled retention have been adapted to the main architecture on the isolated integration branch. CI and human review are required; no production deployment or live-provider testing.**
 
 ## Why a separate integration branch exists
 
@@ -44,11 +44,26 @@ The staff API workflow is now implemented on the main architecture:
 
 The dashboard now has a staff-only Reservation checks panel for the authenticated roles above. It shows booking reference, stay dates, room type, guest count, deposit, failure reason and attempt metadata, but does not display guest names or phone numbers. Staff must choose an explicit PMS result, provide a PMS reference for confirmed reservations, and enter a short verification note. The UI requires confirmation before submission and warns staff not to put guest contact or payment details in the note. The same panel displays the latest 20 audited decisions, including the staff attribution and note, without exposing guest contact details. No live PMS or hotel staff workflow has been tested. CI and review are required before any merge.
 
+## Implemented: scheduled conversation retention
+
+The scheduled-retention design from the diverged branch has been adapted to the main `organization_id` schema rather than copying its `tenant_id` SQL.
+
+- `migrations/001_scheduled_conversation_retention.sql` creates a NOLOGIN SECURITY DEFINER owner and a NOLOGIN execution role, neither SUPERUSER nor BYPASSRLS.
+- The definer reads only `organization_settings.conversation_retention_days`, conversation metadata and escalation metadata. It can delete eligible conversations and insert count-only audit records; it has no permission to read message bodies or guest session tokens.
+- The runner role has EXECUTE on one fixed function and no direct tenant-table privileges.
+- The function applies each hotel's retention period independently, skips disabled policies, deletes only resolved conversations older than `last_message_at` retention threshold, and preserves conversations with any unresolved escalation.
+- The existing foreign-key cascade removes messages. The function logs only per-hotel deletion counts and uses an advisory lock to prevent overlapping runs.
+- `scripts/retention-cleanup.js` uses a separate `RETENTION_DATABASE_URL`, one connection, bounded timeouts and TLS certificate verification. It does not print connection strings or database error details.
+- `render.yaml` describes a daily Cron Job, but the paid Starter service is not deployed. A database administrator must apply the one-time migration and provision the restricted login; the account owner must approve recurring hosting costs first.
+- `docs/scheduled-conversation-retention.md` records the operational setup and limitations. CI applies the migration to disposable PostgreSQL and tests the permission boundary and retention rules.
+
+The main schema currently relies on application-level `organization_id` scoping rather than RLS on these tables. This function is therefore a narrowly privileged cross-tenant maintenance operation, not a claim that the main schema has gained RLS. If RLS is introduced later, the function and policies must be reviewed before enabling the job.
+
 ## Candidate capabilities to evaluate and port selectively
 
 1. **Reservation recovery leases.** The PR branch has an atomic lease table, hashed owner tokens, expiry/reclaim handling, renewal, stale-owner protection, and PostgreSQL concurrency tests. Main already has a persisted fulfilment claim and idempotency handling. First determine whether its existing claim is sufficient; if not, adapt lease semantics to `organization_id` and the main `booking_fulfilment` lifecycle, with concurrency tests against the main schema.
 2. **Booking state guards.** Main already has a booking state machine and evidence checks. Compare the two state graphs and port only missing invariants, not a second parallel booking state model.
-3. **Scheduled retention.** The PR branch contains a restricted SQL function, a dedicated runner script, permission tests, and a Render Cron Job Blueprint. The Blueprint does not prove the Cron Job or its credentials are deployed. Before porting, inspect main's conversation schema and RLS policies, then adapt the least-privilege runner and verify it against disposable PostgreSQL.
+3. **Scheduled retention.** Adapted on the integration branch using `organization_id`, `organization_settings`, `last_message_at`, `escalations`, and `audit_logs`. The one-time database-owner migration and Cron Job remain unprovisioned; do not deploy the paid service before adult account-owner approval.
 4. **Tenant privacy approval ledger.** The PR branch has versioned approval/revocation records. Map its tenant/user foreign keys and RLS rules to main's organization/membership model. Do not treat hotel-operator approval as a replacement for guest notice, consent, or legal review.
 
 ## Required workflow for any port

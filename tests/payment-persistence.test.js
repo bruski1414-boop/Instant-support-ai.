@@ -2,7 +2,16 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeBookingIntent, createBookingIntent } = require("../payment-persistence");
+const { normalizeBookingIntent, createBookingIntent, ensurePaymentSchema } = require("../payment-persistence");
+
+
+test("payment schema enforces the rounded-up 50 percent deposit at database level", async () => {
+  const statements = [];
+  await ensurePaymentSchema({ async query(sql) { statements.push(sql); return { rowCount: 0, rows: [] }; } });
+  assert.ok(statements.some(sql => sql.includes("booking_intents_deposit_half_check") &&
+    sql.includes("NOT VALID") &&
+    sql.includes("(total_amount_minor / 2) + (total_amount_minor % 2)")));
+});
 
 const valid = () => ({
   guestName:"Alex Guest",guestPhone:"+66812345678",checkIn:"2027-01-10",checkOut:"2027-01-12",

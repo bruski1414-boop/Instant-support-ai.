@@ -75,16 +75,23 @@ async function fulfilBooking(options = {}) {
     };
     const providerResult = await registry.createBooking(provider, request, context);
 
-    if (providerResult.status === "confirmed") {
+    if (providerResult?.status === "confirmed" &&
+        typeof providerResult.bookingId === "string" &&
+        providerResult.bookingId.trim().length > 0 &&
+        providerResult.bookingId.trim().length <= 200 &&
+        !/[\\u0000-\\u001f]/.test(providerResult.bookingId)) {
       outcome = {
         status: "confirmed",
-        pmsBookingId: providerResult.bookingId,
+        pmsBookingId: providerResult.bookingId.trim(),
       };
     } else {
-      // Pending/other non-final responses are not proof of failure or success.
+      // A malformed "confirmed" response is not proof of a durable PMS
+      // reservation reference. Keep it uncertain for manual reconciliation.
       outcome = {
         status: "reconciliation_required",
-        failureCode: "PMS_NON_FINAL_RESPONSE",
+        failureCode: providerResult?.status === "confirmed"
+          ? "PMS_INVALID_CONFIRMATION"
+          : "PMS_NON_FINAL_RESPONSE",
       };
     }
   } catch (error) {

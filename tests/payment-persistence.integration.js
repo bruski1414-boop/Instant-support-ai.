@@ -327,6 +327,10 @@ async function run() {
     "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','staff') RETURNING id",
     [organizationA, "staff-" + tag + "@example.test"],
   );
+  const otherTenantOwner = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
+    [organizationB, "owner-b-" + tag + "@example.test"],
+  );
   const reconciliationBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_manual_reconcile_" + tag),
   );
@@ -350,6 +354,13 @@ async function run() {
     () => resolveBookingReconciliation(
       pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
       resolution, staff.rows[0].id,
+    ),
+    error => error.code === "RECONCILIATION_FORBIDDEN" && error.status === 403,
+  );
+  await assert.rejects(
+    () => resolveBookingReconciliation(
+      pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+      resolution, otherTenantOwner.rows[0].id,
     ),
     error => error.code === "RECONCILIATION_FORBIDDEN" && error.status === 403,
   );

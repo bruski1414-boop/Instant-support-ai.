@@ -33,7 +33,7 @@ The current build is a website guest-chat and staff-review queue prototype. It c
 - Live PMS/CRS availability, reservation creation, modification, cancellation, room-inventory, payment, refund, CRM, or billing actions;
 - outbound guest replies from staff; staff messages in the dashboard are internal notes, not messages delivered to the guest;
 - email, SMS, WhatsApp, push notifications, or a guaranteed staff alert channel (Slack incoming webhooks are optional and must be tested);
-- scheduled retention deletion, a guest-data export workflow, or a complete privacy-request workflow;
+- a verified deployed retention schedule or retention-runner credential; the restricted cleanup function, script, and Render Cron Job Blueprint are present in the development branch, but deployment has not been verified. A guest-data export workflow and complete privacy-request workflow are not implemented;
 - an enterprise SLA, 24/7 staffed support, or independently audited security certification.
 
 Never market or configure it as if these functions exist. For a first pilot, restrict it to approved FAQ information and clearly explain that bookings, rates, availability, payments, cancellations, refunds, allergies, complaints, safety issues, and other sensitive requests go to hotel staff.
@@ -59,6 +59,7 @@ Use a new isolated staging environment; do not repoint or overwrite the existing
 - [ ] Require verified TLS for database connections.
 - [ ] Apply migrations 001 through 015 in order using the authorised migration role. The current CI workflow applies and tests these fifteen migrations against disposable PostgreSQL; staging still requires an authorised operator to apply them to the approved staging database. Recheck the migration list against `.github/workflows/test.yml` before applying future schema changes.
 - [ ] Configure `DATABASE_URL`, `DATABASE_SSL=true`, `APP_ORIGIN` (exact HTTPS origin), `NODE_ENV=production`, `OPENAI_API_KEY`, `OPENAI_MODEL`, and a randomly generated 32-byte base64 `TENANT_INTEGRATION_ENCRYPTION_KEY` as hosting-provider secrets. Never commit or paste secret values.
+- [ ] If enabling scheduled retention, create a separate restricted database login for `veyra_retention_runner` and set `RETENTION_DATABASE_URL` only on the isolated Cron Job. Do not reuse the web application's `DATABASE_URL`; follow `docs/scheduled-conversation-retention.md` and verify the job, schedule, logs, and deletion behavior with synthetic data before any pilot.
 - [ ] Keep `HANDOFF_INCLUDE_MESSAGE=false`; do not forward guest message contents to Slack during the first pilot.
 - [ ] Use an adult-controlled, approved AI-provider account with a strict spend limit.
 - [ ] Deploy only the reviewed development commit to staging, not the current public prototype.

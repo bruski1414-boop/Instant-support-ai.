@@ -1,6 +1,6 @@
 /**
- * Veyra AI — single-business hotel support prototype.
- * Node.js 20+. Secrets stay server-side. This is not a multi-tenant production SaaS.
+ * Veyra AI — tenant-aware hotel support prototype.
+ * Node.js 20+. Secrets stay server-side. This is not approved for production or real guest traffic.
  */
 require("dotenv").config();
 

@@ -533,7 +533,7 @@ async function resolveBookingReconciliation(db, organizationId, actorUserId, boo
   try {
     await client.query("BEGIN");
     const actor = await client.query(
-      "SELECT id FROM users WHERE id=$1 AND organization_id=$2 AND active=true",
+      "SELECT id FROM users WHERE id=$1 AND organization_id=$2 AND active=true FOR SHARE",
       [actorUserId, organizationId],
     );
     if (!actor.rowCount) {

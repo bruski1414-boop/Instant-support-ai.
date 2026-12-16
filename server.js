@@ -15,7 +15,7 @@ const {selectRelevantOffers,buildOfferContext}=require("./hotel-offers");
 const {buildPilotReadiness}=require("./pilot-readiness");
 const {PmsIntegrationError,createPmsRegistry,createSandboxAdapter}=require("./pms-integration");
 const {createPmsCredentialVault}=require("./pms-credential-vault");
-const {ensurePaymentSchema,recordVerifiedDeposit,listBookingReconciliation,resolveBookingReconciliation}=require("./payment-persistence");
+const {ensurePaymentSchema,recordVerifiedDeposit,listBookingReconciliation,listBookingReconciliationHistory,resolveBookingReconciliation}=require("./payment-persistence");
 const {createPaymentWebhookSecretVault,resolvePaymentWebhookConnection}=require("./payment-connection-vault");
 const {createPaymentWebhookRequestHandler}=require("./payment-webhook");
 const {deliverStaffEscalation}=require("./staff-notifications");
@@ -335,6 +335,14 @@ app.get("/api/admin/booking-reconciliation",requireDb,auth,role("owner","admin",
    if(!/^(?:[1-9][0-9]?|100)$/.test(String(raw)))return r.status(400).json({error:"Limit must be between 1 and 100."});
    const bookings=await listBookingReconciliation(db,q.actor.organization_id,Number(raw));
    r.json({bookings,count:bookings.length});
+  }catch(e){if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}
+ });
+ app.get("/api/admin/booking-reconciliation/history",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{
+  try{
+   const raw=q.query.limit===undefined?"20":q.query.limit;
+   if(!/^(?:[1-9][0-9]?|100)$/.test(String(raw)))return r.status(400).json({error:"Limit must be between 1 and 100."});
+   const events=await listBookingReconciliationHistory(db,q.actor.organization_id,Number(raw));
+   r.json({events,count:events.length});
   }catch(e){if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}
  });
  app.post("/api/admin/booking-reconciliation/:id/resolve",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{

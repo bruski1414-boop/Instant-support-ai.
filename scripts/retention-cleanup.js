@@ -10,6 +10,9 @@ async function runRetentionCleanup({
   if (!env.RETENTION_DATABASE_URL) {
     throw new Error("RETENTION_DATABASE_URL is required; use a dedicated restricted retention-runner credential.");
   }
+  if (env.DATABASE_URL && env.RETENTION_DATABASE_URL === env.DATABASE_URL) {
+    throw new Error("Retention cleanup must use a separate restricted database login, not the web application's DATABASE_URL.");
+  }
 
   const pool = poolFactory({
     connectionString: env.RETENTION_DATABASE_URL,

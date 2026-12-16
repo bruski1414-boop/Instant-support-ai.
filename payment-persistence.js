@@ -442,6 +442,35 @@ async function listBookingReconciliation(db, organizationId, limit = 50) {
 }
 
 /**
+ * Returns recent staff reconciliation decisions for one hotel. Deleted staff
+ * accounts remain represented as "Former staff account"; guest contact data is
+ * never selected.
+ */
+async function listBookingReconciliationHistory(db, organizationId, limit = 20) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new PmsIntegrationError(
+      "INVALID_BOOKING_RECOVERY_CONTEXT",
+      "A hotel and a result limit between 1 and 100 are required.",
+      400,
+    );
+  }
+  const result = await db.query(
+    `SELECT e.booking_id, e.resolution, e.pms_booking_id, e.staff_note,
+            e.verified_at, COALESCE(u.email, 'Former staff account') AS verified_by
+       FROM booking_reconciliation_events e
+       LEFT JOIN users u
+         ON u.id=e.actor_user_id AND u.organization_id=e.organization_id
+      WHERE e.organization_id=$1
+      ORDER BY e.verified_at DESC, e.id DESC
+      LIMIT $2`,
+    [organizationId, limit],
+  );
+  return result.rows;
+}
+
+/**
  * Records a staff-verified PMS lookup and its resolution atomically with the
  * booking state and audit log. No provider call or automatic retry occurs here.
  */
@@ -539,6 +568,7 @@ module.exports = {
   claimBookingFulfilment,
   markStaleBookingFulfilmentForReconciliation,
   listBookingReconciliation,
+  listBookingReconciliationHistory,
   resolveBookingReconciliation,
   recordBookingFulfilmentOutcome,
 };

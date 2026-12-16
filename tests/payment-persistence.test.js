@@ -19,12 +19,25 @@ test("payment schema does not add a duplicate constraint and still validates an 
   await ensurePaymentSchema({
     async query(sql) {
       statements.push(sql);
-      if (sql.includes("FROM pg_constraint")) return { rowCount: 1, rows: [{ "?column?": 1 }] };
+      if (sql.includes("FROM pg_constraint")) return { rowCount: 1, rows: [{ convalidated: false }] };
       return { rowCount: 0, rows: [] };
     },
   });
   assert.equal(statements.some(sql => sql.startsWith("ALTER TABLE booking_intents ADD CONSTRAINT")), false);
   assert.ok(statements.includes("ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check"));
+});
+
+test("payment schema skips a redundant scan when the constraint is already validated", async () => {
+  const statements = [];
+  await ensurePaymentSchema({
+    async query(sql) {
+      statements.push(sql);
+      if (sql.includes("FROM pg_constraint")) return { rowCount: 1, rows: [{ convalidated: true }] };
+      return { rowCount: 0, rows: [] };
+    },
+  });
+  assert.equal(statements.some(sql => sql.startsWith("ALTER TABLE booking_intents ADD CONSTRAINT")), false);
+  assert.equal(statements.includes("ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check"), false);
 });
 
 const valid = () => ({

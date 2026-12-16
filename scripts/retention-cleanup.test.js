@@ -45,6 +45,17 @@ test("retention runner requires a dedicated database URL before creating a pool"
     /RETENTION_DATABASE_URL is required/,
   );
   assert.equal(created, false);
+  await assert.rejects(
+    () => runRetentionCleanup({
+      env: {
+        RETENTION_DATABASE_URL: "postgres://same.invalid/db",
+        DATABASE_URL: "postgres://same.invalid/db",
+      },
+      poolFactory() { created = true; throw new Error("should not be called"); },
+    }),
+    /separate restricted database login/,
+  );
+  assert.equal(created, false);
 });
 
 test("retention runner closes its pool when the summary is invalid", async () => {

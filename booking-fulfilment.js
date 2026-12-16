@@ -79,7 +79,7 @@ async function fulfilBooking(options = {}) {
         typeof providerResult.bookingId === "string" &&
         providerResult.bookingId.trim().length > 0 &&
         providerResult.bookingId.trim().length <= 200 &&
-        !/[\\u0000-\\u001f]/.test(providerResult.bookingId)) {
+        !/[\u0000-\u001f]/.test(providerResult.bookingId)) {
       outcome = {
         status: "confirmed",
         pmsBookingId: providerResult.bookingId.trim(),

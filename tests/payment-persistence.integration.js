@@ -130,6 +130,31 @@ async function run() {
     error => error.code === "WEBHOOK_EVENT_ID_COLLISION",
   );
 
+  const reusedPaymentReferenceBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_reused_payment_ref_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, reusedPaymentReferenceBooking.id);
+  await assert.rejects(
+    () => recordVerifiedDeposit(
+      pool, organizationA, "testpay",
+      evidence(reusedPaymentReferenceBooking.id, {
+        eventId: "evt_reused_payment_ref_" + tag,
+        paymentId: "pay_" + tag,
+      }),
+    ),
+    error => error.code === "PAYMENT_REFERENCE_ALREADY_USED" && error.status === 409,
+  );
+  const reusedReferenceBookingState = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [reusedPaymentReferenceBooking.id, organizationA],
+  );
+  assert.equal(reusedReferenceBookingState.rows[0].state, "payment_pending");
+  const reusedReferenceEvent = await pool.query(
+    "SELECT 1 FROM payment_events WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
+    [organizationA, "testpay", "evt_reused_payment_ref_" + tag],
+  );
+  assert.equal(reusedReferenceEvent.rowCount, 0);
+
   const mismatchBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_mismatch_" + tag),
   );

@@ -113,6 +113,9 @@ test("staff reconciliation validates all required verification fields before con
     {},
     { ...valid, pmsBookingId: "" },
     { ...valid, staffNote: "no" },
+    { ...valid, staffNote: "Checked guest contact +66812345678." },
+    { ...valid, staffNote: "Guest email is guest@example.com." },
+    { ...valid, staffNote: "Card number 4242 4242 4242 4242 was supplied." },
     { resolution: "not_found", pmsBookingId: "PMS-12345", staffNote: "Checked the PMS record." },
     { resolution: "unknown", staffNote: "Checked the PMS record." },
   ]) {

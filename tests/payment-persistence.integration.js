@@ -367,6 +367,15 @@ async function run() {
   assert.equal(audit.rowCount, 1);
   assert.equal(audit.rows[0].action, "booking.reconciliation_confirmed");
   assert.equal(audit.rows[0].actor_user_id, owner.rows[0].id);
+  const evidenceAudit = await pool.query(
+    "SELECT outcome,evidence_reference,note,pms_booking_id FROM booking_reconciliation_audit WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, reconciliationBooking.id],
+  );
+  assert.equal(evidenceAudit.rowCount, 1);
+  assert.equal(evidenceAudit.rows[0].outcome, "confirmed");
+  assert.equal(evidenceAudit.rows[0].evidence_reference, resolution.evidenceReference);
+  assert.equal(evidenceAudit.rows[0].note, resolution.note);
+  assert.equal(evidenceAudit.rows[0].pms_booking_id, resolution.pmsBookingId);
 }
 
 run()

@@ -335,13 +335,13 @@ app.get("/api/admin/booking-reconciliation",requireDb,auth,role("owner","admin",
    if(!/^(?:[1-9][0-9]?|100)$/.test(String(raw)))return r.status(400).json({error:"Limit must be between 1 and 100."});
    const bookings=await listBookingReconciliation(db,q.actor.organization_id,Number(raw));
    r.json({bookings,count:bookings.length});
-  }catch(e){n(e);}
+  }catch(e){if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}
  });
  app.post("/api/admin/booking-reconciliation/:id/resolve",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{
   try{
    const result=await resolveBookingReconciliation(db,q.actor.organization_id,q.actor.user_id,q.params.id,q.body||{});
    r.json({resolved:true,...result});
-  }catch(e){n(e);}
+  }catch(e){if(e instanceof PmsIntegrationError)return r.status(e.status).json({code:e.code,error:e.message});n(e);}
  });
  app.get("/api/admin/escalations",requireDb,auth,async(q,r,n)=>{try{const x=await db.query("SELECT e.id,e.reason,e.status,e.created_at,e.resolved_at,e.conversation_id,e.notification_status,e.notification_attempts,e.notification_last_attempt_at,e.first_staff_response_at,e.assigned_to,COALESCE(msg.recent_messages,'[]'::json) AS recent_messages FROM escalations e LEFT JOIN LATERAL (SELECT json_agg(recent ORDER BY recent.created_at ASC) AS recent_messages FROM (SELECT role,content,created_at FROM messages WHERE conversation_id=e.conversation_id ORDER BY created_at DESC LIMIT 8) recent) msg ON true WHERE e.organization_id=$1 ORDER BY e.created_at DESC LIMIT 100",[q.actor.organization_id]);r.json({escalations:x.rows});}catch(e){n(e);}});
 app.post("/api/admin/escalations/:id/notify",requireDb,auth,role("owner","admin","staff"),async(q,r,n)=>{try{const x=await db.query("SELECT e.id,e.reason,e.notification_status,e.notification_attempts,e.conversation_id,o.id AS organization_id,o.name,o.slug FROM escalations e JOIN organizations o ON o.id=e.organization_id WHERE e.id=$1 AND e.organization_id=$2",[q.params.id,q.actor.organization_id]);if(!x.rowCount)return r.status(404).json({error:"Handoff not found."});const item=x.rows[0];if(item.notification_status==="delivered")return r.status(409).json({error:"The hotel notification was already delivered."});if(item.notification_attempts>=5)return r.status(429).json({error:"Notification retry limit reached. Use the hotel manual staff contact process."});const result=await notify({id:item.organization_id,name:item.name,slug:item.slug},item.conversation_id,item.reason);await db.query("UPDATE escalations SET notification_status=$1,notification_attempts=notification_attempts+CASE WHEN $2 THEN 1 ELSE 0 END,notification_last_attempt_at=CASE WHEN $2 THEN now() ELSE notification_last_attempt_at END WHERE id=$3 AND organization_id=$4",[result.status,result.configured,item.id,q.actor.organization_id]);await audit(q.actor,"escalation.notification_retry","escalation",item.id);r.json({notificationStatus:result.status,delivered:result.delivered,configured:result.configured});}catch(e){n(e);}});

@@ -1,10 +1,10 @@
 # Veyra AI branch reconciliation plan
 
-**Status: review only — no schema or runtime changes made.**
+**Status: first recovery-safety change implemented on the isolated integration branch; awaiting pull-request CI. No production deployment or live-provider testing.**
 
 ## Why a separate integration branch exists
 
-- `build/veyra-reconcile-main` was created directly from `main` at commit `eb8895bee860856b40cb85c17f41831cec488e37`. It was verified identical to `main` at creation.
+- `build/veyra-reconcile-main` was created directly from `main` at commit `eb8895bee860856b40cb85c17f41831cec488e37`. It was verified identical to `main` at creation. Subsequent commits on this branch are additive changes based on that main architecture.
 - The existing PR branch, `build/veyra-real-demo`, was at `6473d8f83b7b7877dc2789752899959567b1401d` when this plan was written.
 - GitHub's comparison reported the two histories as diverged: the PR branch was 597 commits ahead and 491 behind. PR #1 remains draft and not mergeable.
 - The existing Render web service is configured to deploy `main`. This makes `main` the practical integration baseline; it does not make the deployed service production-ready.
@@ -21,6 +21,19 @@
 | Database evolution | payment schema setup in the main application modules and the main test workflow | ordered migrations `001`–`015` and tenant-scoped RLS helpers |
 
 These are different persistence contracts, not two sets of migrations that can safely be concatenated. Do not copy migrations 001–015 directly into `main`, rename `tenant_id` mechanically, or merge either server implementation wholesale.
+
+## Implemented first: abandoned PMS fulfilment recovery
+
+The main-architecture implementation now exports `markStaleBookingFulfilmentForReconciliation(db, organizationId, staleAfterSeconds)` from `payment-persistence.js`.
+
+- It updates only rows belonging to the supplied `organization_id` that remain `in_progress` and whose `last_attempt_at` is older than the configured interval.
+- The interval is bounded to 300–86,400 seconds; the default is 900 seconds.
+- The status becomes `reconciliation_required` with the fixed internal reason `PMS_WORKER_INTERRUPTED`.
+- It returns the affected booking IDs for an authenticated staff workflow to display.
+- It never invokes the PMS, marks the booking failed, or retries a reservation. A late authoritative PMS confirmation can still be recorded through the existing reconciliation outcome path.
+- Unit coverage checks tenant scoping, status/age filters and interval validation. PostgreSQL integration coverage checks stale-vs-fresh records, blocked retry and late confirmation.
+
+This is a recovery primitive, not a scheduled worker or complete staff UI. It is not yet wired into a production scheduler or operator dashboard. The next step is CI verification and then a reviewed staff-facing reconciliation queue with audit logging.
 
 ## Candidate capabilities to evaluate and port selectively
 

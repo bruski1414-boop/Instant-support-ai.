@@ -30,6 +30,7 @@ test("health endpoint reports demo mode when no API key is configured", async ()
   const response = await fetch(`${baseUrl}/api/health`);
   const body = await response.json();
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(body.status, "degraded");
   assert.equal(body.readyForPilot, false);
   assert.equal(body.checks.databaseConnected, false);
@@ -514,4 +515,10 @@ test("staff handoff replies are tenant-scoped, audited and record first response
  assert.match(dashboardHtml,/api\("\/api\/admin\/escalations\/".*\/reply/);
 
  assert.match(server,/percentile_cont\(0\.95\) WITHIN GROUP\(ORDER BY EXTRACT\(EPOCH FROM \(first_staff_response_at-created_at\)\)\*1000\)/);
+});
+
+test("API error responses are never cacheable", async () => {
+  const response = await fetch(`${baseUrl}/api/route-that-does-not-exist`);
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("cache-control"), "no-store");
 });

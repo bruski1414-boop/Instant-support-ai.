@@ -15,7 +15,7 @@ const {selectRelevantOffers,buildOfferContext}=require("./hotel-offers");
 const {buildPilotReadiness}=require("./pilot-readiness");
 const {PmsIntegrationError,createPmsRegistry,createSandboxAdapter}=require("./pms-integration");
 const {createPmsCredentialVault}=require("./pms-credential-vault");
-const {ensurePaymentSchema,recordVerifiedDeposit}=require("./payment-persistence");
+const {ensurePaymentSchema,recordVerifiedDeposit,resolveBookingReconciliation}=require("./payment-persistence");
 const {createPaymentWebhookSecretVault,resolvePaymentWebhookConnection}=require("./payment-connection-vault");
 const {createPaymentWebhookRequestHandler}=require("./payment-webhook");
 const {deliverStaffEscalation}=require("./staff-notifications");
@@ -32,7 +32,7 @@ const scrypt=promisify(crypto.scrypt);
 const prod=process.env.NODE_ENV==="production";
 const cookie=prod?"__Host-veyra_session":"veyra_session";
 app.disable("x-powered-by");
-app.use((_q,r,n)=>{r.setHeader("X-Content-Type-Options","nosniff");r.setHeader("X-Frame-Options","DENY");r.setHeader("Referrer-Policy","strict-origin-when-cross-origin");r.setHeader("Permissions-Policy","camera=(),microphone=(),geolocation=()");n();});
+app.use((q,r,n)=>{r.setHeader("X-Content-Type-Options","nosniff");r.setHeader("X-Frame-Options","DENY");r.setHeader("Referrer-Policy","strict-origin-when-cross-origin");r.setHeader("Permissions-Policy","camera=(),microphone=(),geolocation=()");if(q.path.startsWith("/api/"))r.setHeader("Cache-Control","no-store");n();});
 app.use(cors((req,cb)=>{const o=req.get("Origin");const common={credentials:true,allowedHeaders:["Content-Type","X-CSRF-Token","X-Bootstrap-Token","X-Platform-Provisioning-Token"],methods:["GET","POST","PATCH","DELETE","OPTIONS"]};if(!o||origins.includes(o))return cb(null,{...common,origin:true});const segments=req.path.split("/");if(segments.length!==5||segments[1]!=="api"||segments[2]!=="public"||segments[4]!=="chat"||!db)return cb(null,{...common,origin:false});let hotelSlug;try{hotelSlug=decodeURIComponent(segments[3]);}catch{return cb(null,{...common,origin:false});}db.query("SELECT 1 FROM organizations o JOIN organization_settings s ON s.organization_id=o.id WHERE o.slug=$1 AND s.website_url=$2 LIMIT 1",[hotelSlug,o]).then(x=>cb(null,{...common,origin:x.rowCount>0})).catch(()=>cb(null,{...common,origin:false}));}));
 app.use(express.json({limit:"20kb",verify:(req,res,buf)=>{req.rawBody=Buffer.from(buf);}}));
 app.use("/api/",rateLimit({windowMs:60000,limit:60,standardHeaders:"draft-7",legacyHeaders:false}));
@@ -276,6 +276,27 @@ app.delete("/api/admin/invitations/:id",requireDb,auth,role("owner","admin"),asy
 app.get("/api/admin/storage",requireDb,auth,async(q,r,n)=>{try{const x=await db.query("SELECT provider,workspace_reference,root_folder_reference,status,scopes,connected_at,last_sync_at,last_sync_status,last_sync_error,created_at,updated_at FROM organization_storage_connections WHERE organization_id=$1",[q.actor.organization_id]);r.json({connection:x.rows[0]||null,availableProviders:["google_drive","microsoft_sharepoint"],notice:"A saved storage target is not an authenticated connection. OAuth authorization and scoped sync are required before files can be accessed."});}catch(e){n(e);}});
 app.put("/api/admin/storage",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const b=q.body||{},provider=b.provider,workspace=typeof b.workspace_reference==="string"?b.workspace_reference.trim():"",folder=typeof b.root_folder_reference==="string"?b.root_folder_reference.trim():"";if(!["google_drive","microsoft_sharepoint"].includes(provider))return r.status(400).json({error:"Choose Google Drive or Microsoft SharePoint."});if(workspace.length>300||folder.length>500)return r.status(400).json({error:"Storage references are too long."});const x=await db.query("INSERT INTO organization_storage_connections(organization_id,provider,workspace_reference,root_folder_reference,status,scopes,connected_by,connected_at,last_sync_at,last_sync_status,last_sync_error,updated_at) VALUES($1,$2,$3,$4,'pending_authorization',ARRAY[]::TEXT[],$5,NULL,NULL,'never','',now()) ON CONFLICT(organization_id,provider) DO UPDATE SET workspace_reference=EXCLUDED.workspace_reference,root_folder_reference=EXCLUDED.root_folder_reference,status='pending_authorization',scopes=ARRAY[]::TEXT[],connected_by=EXCLUDED.connected_by,connected_at=NULL,last_sync_at=NULL,last_sync_status='never',last_sync_error='',updated_at=now() RETURNING provider,workspace_reference,root_folder_reference,status,last_sync_status,updated_at",[q.actor.organization_id,provider,workspace,folder,q.actor.user_id]);await audit(q.actor,"storage.target_configured","storage_connection",q.actor.organization_id);r.status(202).json({connection:x.rows[0],nextStep:"Complete provider OAuth authorization before enabling file access.",notice:"No access token has been stored and no external files have been read."});}catch(e){n(e);}});
 app.delete("/api/admin/storage",requireDb,auth,role("owner"),async(q,r,n)=>{try{await db.query("DELETE FROM organization_storage_connections WHERE organization_id=$1",[q.actor.organization_id]);await audit(q.actor,"storage.target_removed","storage_connection",q.actor.organization_id);r.json({ok:true,status:"disconnected"});}catch(e){n(e);}});
+app.post("/api/admin/bookings/:id/reconciliation",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const b=q.body||{};
+  const result=await resolveBookingReconciliation(
+   db,q.actor.organization_id,q.params.id,b.idempotencyKey,
+   {status:b.status,pmsBookingId:b.pmsBookingId,failureCode:b.failureCode,evidenceReference:b.evidenceReference,note:b.note},
+   q.actor.user_id,
+  );
+  r.json({resolved:true,reconciliation:result});
+ }catch(e){n(e);}
+});
+app.get("/api/admin/bookings/:id/reconciliation",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(q.params.id))return r.status(400).json({error:"Invalid booking reference."});
+  const result=await db.query(
+   "SELECT a.outcome,a.evidence_reference,a.note,a.pms_booking_id,a.created_at,u.email AS resolved_by FROM booking_reconciliation_audit a JOIN users u ON u.id=a.actor_user_id WHERE a.organization_id=$1 AND a.booking_id=$2 ORDER BY a.created_at DESC LIMIT 20",
+   [q.actor.organization_id,q.params.id],
+  );
+  r.json({events:result.rows});
+ }catch(e){n(e);}
+});
 app.get("/api/admin/audit",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const x=await db.query("SELECT a.id,a.action,a.target_type,a.target_id,a.created_at,COALESCE(u.email,'system') AS actor_email FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id WHERE a.organization_id=$1 ORDER BY a.created_at DESC LIMIT 100",[q.actor.organization_id]);r.json({events:x.rows});}catch(e){n(e);}});
 app.get("/api/admin/users",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const x=await db.query("SELECT id,email,role,active,created_at FROM users WHERE organization_id=$1 ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'staff' THEN 2 ELSE 3 END,created_at",[q.actor.organization_id]);r.json({users:x.rows,currentUserId:q.actor.user_id});}catch(e){n(e);}});
 app.patch("/api/admin/users/:id",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(q.params.id))return r.status(400).json({error:"Invalid user reference."});if(typeof q.body?.active!=="boolean")return r.status(400).json({error:"Choose whether this account should be active."});if(q.params.id===q.actor.user_id)return r.status(400).json({error:"You cannot deactivate your own account."});const target=await db.query("SELECT id,role,active FROM users WHERE id=$1 AND organization_id=$2",[q.params.id,q.actor.organization_id]);if(!target.rowCount)return r.status(404).json({error:"Team member not found."});if(target.rows[0].role==="owner")return r.status(403).json({error:"The workspace owner account cannot be changed here."});if(q.actor.role!=="owner"&&target.rows[0].role!=="staff"&&target.rows[0].role!=="viewer")return r.status(403).json({error:"Only the workspace owner can change administrator access."});const c=await db.connect();try{await c.query("BEGIN");const x=await c.query("UPDATE users SET active=$1 WHERE id=$2 AND organization_id=$3 RETURNING id,email,role,active",[q.body.active,q.params.id,q.actor.organization_id]);if(!q.body.active)await c.query("DELETE FROM sessions WHERE user_id=$1",[q.params.id]);await c.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'user',$4)",[q.actor.organization_id,q.actor.user_id,q.body.active?"user.activated":"user.deactivated",q.params.id]);await c.query("COMMIT");r.json({user:x.rows[0]});}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){n(e);}});

@@ -5,6 +5,9 @@ const { PmsIntegrationError } = require("./pms-integration");
 function safeFailureCode(error) {
   // Preserve only typed, application-owned errors. Raw network/provider codes
   // can disclose infrastructure details and are not reliable retry signals.
+  if (error instanceof PmsIntegrationError && error.code === "INVALID_PROVIDER_RESPONSE") {
+    return "PMS_INVALID_CONFIRMATION";
+  }
   if (error instanceof PmsIntegrationError &&
       /^(?:PMS|BOOKING)_[A-Z0-9_]{2,59}$/.test(error.code || "")) {
     return error.code;
@@ -75,16 +78,23 @@ async function fulfilBooking(options = {}) {
     };
     const providerResult = await registry.createBooking(provider, request, context);
 
-    if (providerResult.status === "confirmed") {
+    if (providerResult?.status === "confirmed" &&
+        typeof providerResult.bookingId === "string" &&
+        providerResult.bookingId.trim().length > 0 &&
+        providerResult.bookingId.trim().length <= 200 &&
+        !/[\u0000-\u001f]/.test(providerResult.bookingId)) {
       outcome = {
         status: "confirmed",
-        pmsBookingId: providerResult.bookingId,
+        pmsBookingId: providerResult.bookingId.trim(),
       };
     } else {
-      // Pending/other non-final responses are not proof of failure or success.
+      // A malformed "confirmed" response is not proof of a durable PMS
+      // reservation reference. Keep it uncertain for manual reconciliation.
       outcome = {
         status: "reconciliation_required",
-        failureCode: "PMS_NON_FINAL_RESPONSE",
+        failureCode: providerResult?.status === "confirmed"
+          ? "PMS_INVALID_CONFIRMATION"
+          : "PMS_NON_FINAL_RESPONSE",
       };
     }
   } catch (error) {

@@ -14,7 +14,11 @@ const PAYMENT_SCHEMA = [
     room_type_id TEXT NOT NULL CHECK (char_length(room_type_id) BETWEEN 1 AND 120),
     guest_count INTEGER NOT NULL CHECK (guest_count BETWEEN 1 AND 20),
     total_amount_minor BIGINT NOT NULL CHECK (total_amount_minor > 0),
-    deposit_amount_minor BIGINT NOT NULL CHECK (deposit_amount_minor > 0 AND deposit_amount_minor <= total_amount_minor),
+    deposit_amount_minor BIGINT NOT NULL CONSTRAINT booking_intents_deposit_half_check CHECK (
+      deposit_amount_minor > 0 AND
+      deposit_amount_minor <= total_amount_minor AND
+      deposit_amount_minor = (total_amount_minor / 2) + (total_amount_minor % 2)
+    ),
     currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     idempotency_key TEXT NOT NULL CHECK (char_length(idempotency_key) BETWEEN 12 AND 100),
     request_sha256 CHAR(64) NOT NULL,
@@ -79,6 +83,37 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS booking_fulfilment_status_idx
     ON booking_fulfilment(organization_id, status, updated_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS users_organization_id_id_unique
+    ON users(organization_id, id)`,
+  `CREATE TABLE IF NOT EXISTS booking_reconciliation_audit (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    booking_id UUID NOT NULL,
+    actor_user_id UUID NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('confirmed','failed')),
+    evidence_reference TEXT NOT NULL CHECK (char_length(evidence_reference) BETWEEN 8 AND 300),
+    note TEXT NOT NULL CHECK (char_length(note) BETWEEN 10 AND 1000),
+    pms_booking_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (organization_id, booking_id)
+      REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE
+  )`,
+  `DO $veyra$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'booking_reconciliation_audit_actor_tenant_fk'
+          AND conrelid = 'booking_reconciliation_audit'::regclass
+      ) THEN
+        ALTER TABLE booking_reconciliation_audit
+          ADD CONSTRAINT booking_reconciliation_audit_actor_tenant_fk
+          FOREIGN KEY (organization_id, actor_user_id)
+          REFERENCES users(organization_id, id);
+      END IF;
+    END
+  $veyra$`,
+  `CREATE INDEX IF NOT EXISTS booking_reconciliation_audit_org_time_idx
+    ON booking_reconciliation_audit(organization_id, created_at DESC)`,
 ];
 
 function requiredText(value, min, max) {
@@ -91,6 +126,22 @@ async function ensurePaymentSchema(db) {
     throw new TypeError("A PostgreSQL query client is required.");
   }
   for (const statement of PAYMENT_SCHEMA) await db.query(statement);
+  const constraint = await db.query(
+    "SELECT convalidated FROM pg_constraint WHERE conname = $1 AND conrelid = 'booking_intents'::regclass",
+    ["booking_intents_deposit_half_check"],
+  );
+  let needsValidation = !constraint.rowCount;
+  if (needsValidation) {
+    await db.query(
+      "ALTER TABLE booking_intents ADD CONSTRAINT booking_intents_deposit_half_check CHECK (deposit_amount_minor = (total_amount_minor / 2) + (total_amount_minor % 2)) NOT VALID",
+    );
+  } else {
+    needsValidation = constraint.rows[0].convalidated !== true;
+  }
+  // Validate legacy rows once; NOT VALID alone only protects future writes.
+  if (needsValidation) {
+    await db.query("ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check");
+  }
 }
 
 function normalizeBookingIntent(input = {}) {
@@ -197,7 +248,7 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
         throw new PmsIntegrationError("WEBHOOK_EVENT_ID_COLLISION", "The provider reused an event ID with different payment data.", 409);
       }
       await client.query("COMMIT");
-      return { accepted:false,duplicate:true,state:"payment_verified" };
+      return { accepted:false,duplicate:true,state:row.state };
     }
     if (Number(row.deposit_amount_minor) !== evidence.amountMinor || row.currency.trim() !== evidence.currency) {
       throw new PmsIntegrationError("PAYMENT_AMOUNT_MISMATCH", "The verified payment does not match the booking deposit.", 409);
@@ -331,7 +382,14 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
       }
       throw new PmsIntegrationError("BOOKING_ALREADY_CONFIRMED", "A confirmed reservation cannot be overwritten.", 409);
     }
-    if (!["in_progress","reconciliation_required"].includes(row.status)) {
+    if (bookingResult.rows[0].state !== "booking_pending") {
+      throw new PmsIntegrationError(
+        "BOOKING_STATE_MISMATCH",
+        "The booking is no longer awaiting a reservation outcome.",
+        409,
+      );
+    }
+    if (row.status !== "in_progress") {
       throw new PmsIntegrationError("BOOKING_ATTEMPT_NOT_ACTIVE", "This reservation attempt is not awaiting an outcome.", 409);
     }
     if (outcome.status === "confirmed") {
@@ -368,6 +426,97 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
   }
 }
 
+
+/**
+ * Resolve an uncertain PMS result only after an active hotel owner/admin
+ * records the external evidence they checked. The update and audit event
+ * commit together; staff/viewer accounts cannot resolve reservations.
+ */
+async function resolveBookingReconciliation(db, organizationId, bookingId, idempotencyKey, resolution, actorUserId) {
+  const validResolution = resolution && ["confirmed", "failed"].includes(resolution.status);
+  if (!db || typeof db.connect !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "") ||
+      !requiredText(idempotencyKey, 12, 160) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(actorUserId || "") ||
+      !validResolution ||
+      !requiredText(resolution.evidenceReference, 8, 300) ||
+      !requiredText(resolution.note, 10, 1000) ||
+      (resolution.status === "confirmed" && !requiredText(resolution.pmsBookingId, 1, 200)) ||
+      (resolution.status === "failed" && !/^[A-Z0-9_]{2,64}$/.test(resolution.failureCode || ""))) {
+    throw new PmsIntegrationError("INVALID_RECONCILIATION_RESOLUTION", "A valid resolution, evidence reference and explanation are required.", 400);
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const actor = await client.query(
+      "SELECT role FROM users WHERE id=$1 AND organization_id=$2 AND active=true FOR SHARE",
+      [actorUserId, organizationId],
+    );
+    if (!actor.rowCount || !["owner", "admin"].includes(actor.rows[0].role)) {
+      throw new PmsIntegrationError("RECONCILIATION_FORBIDDEN", "Only an active hotel owner or administrator can resolve an uncertain reservation.", 403);
+    }
+    const booking = await client.query(
+      "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+      [bookingId, organizationId],
+    );
+    if (!booking.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+    if (booking.rows[0].state !== "booking_pending") {
+      throw new PmsIntegrationError("BOOKING_STATE_MISMATCH", "The booking is no longer awaiting reconciliation.", 409);
+    }
+    const fulfilment = await client.query(
+      "SELECT status,idempotency_key FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
+      [organizationId, bookingId],
+    );
+    if (!fulfilment.rowCount || fulfilment.rows[0].status !== "reconciliation_required") {
+      throw new PmsIntegrationError("BOOKING_NOT_AWAITING_RECONCILIATION", "This reservation is not awaiting manual reconciliation.", 409);
+    }
+    if (fulfilment.rows[0].idempotency_key !== idempotencyKey) {
+      throw new PmsIntegrationError("BOOKING_ATTEMPT_KEY_MISMATCH", "The reservation attempt key does not match.", 409);
+    }
+
+    if (resolution.status === "confirmed") {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='confirmed',pms_booking_id=$3,failure_code=NULL,confirmed_at=now(),updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, resolution.pmsBookingId.trim()],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='confirmed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    } else {
+      await client.query(
+        "UPDATE booking_fulfilment SET status='failed',failure_code=$3,updated_at=now() WHERE organization_id=$1 AND booking_id=$2",
+        [organizationId, bookingId, resolution.failureCode],
+      );
+      await client.query(
+        "UPDATE booking_intents SET state='booking_failed',updated_at=now() WHERE organization_id=$1 AND id=$2 AND state='booking_pending'",
+        [organizationId, bookingId],
+      );
+    }
+    await client.query(
+      `INSERT INTO booking_reconciliation_audit
+        (organization_id,booking_id,actor_user_id,outcome,evidence_reference,note,pms_booking_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      [organizationId, bookingId, actorUserId, resolution.status,
+        resolution.evidenceReference.trim(), resolution.note.trim(),
+        resolution.status === "confirmed" ? resolution.pmsBookingId.trim() : null],
+    );
+    await client.query(
+      "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'booking',$4)",
+      [organizationId, actorUserId, "booking.reconciliation_" + resolution.status, bookingId],
+    );
+    await client.query("COMMIT");
+    return { updated:true, status:resolution.status, pmsBookingId:resolution.status === "confirmed" ? resolution.pmsBookingId.trim() : null };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   ensurePaymentSchema,
   normalizeBookingIntent,
@@ -376,4 +525,5 @@ module.exports = {
   recordVerifiedDeposit,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
+  resolveBookingReconciliation,
 };

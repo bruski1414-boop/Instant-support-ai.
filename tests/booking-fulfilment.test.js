@@ -117,3 +117,27 @@ test("invalid tenant-scoped booking data is recorded as uncertain without PMS su
   assert.equal(state.calls.length, 0);
   assert.equal(state.outcomes[0][4].failureCode, "BOOKING_NOT_READY");
 });
+
+test("a malformed PMS confirmation is held for reconciliation instead of persisted as confirmed", async () => {
+  const state = setup({ status: "confirmed" });
+  const result = await fulfilBooking(state.dependencies);
+  assert.equal(result.status, "reconciliation_required");
+  assert.deepEqual(state.outcomes[0][4], {
+    status: "reconciliation_required",
+    failureCode: "PMS_INVALID_CONFIRMATION",
+  });
+  assert.equal(result.pmsBookingId, null);
+});
+
+test("malformed PMS booking references are never persisted as confirmed", async () => {
+  for (const bookingId of ["   ", "PMS-\u0000-123", "P".repeat(201)]) {
+    const state = setup({ bookingId, status: "confirmed" });
+    const result = await fulfilBooking(state.dependencies);
+    assert.equal(result.status, "reconciliation_required");
+    assert.equal(result.pmsBookingId, null);
+    assert.deepEqual(state.outcomes[0][4], {
+      status: "reconciliation_required",
+      failureCode: "PMS_INVALID_CONFIRMATION",
+    });
+  }
+});

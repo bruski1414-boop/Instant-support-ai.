@@ -186,3 +186,55 @@ test("handler remains disabled without an explicit tenant resolver or persistenc
   assert.equal((await noResolver({ endpointToken: "D".repeat(43) })).status, 503);
   assert.equal((await noPersistence({ endpointToken: "E".repeat(43) })).status, 503);
 });
+
+test("reports payment event ID collisions as safe client conflicts", async () => {
+  const handler = createPaymentWebhookRequestHandler({
+    async resolveConnection() {
+      return {
+        organizationId: "tenant-a",
+        provider: "testpay",
+        secret: "secret-long-enough-for-tests",
+      };
+    },
+    providerVerifiers: { testpay: () => evidence() },
+    async recordDeposit() {
+      const error = new Error("internal collision detail");
+      error.code = "WEBHOOK_EVENT_ID_COLLISION";
+      error.status = 409;
+      throw error;
+    },
+  });
+  const result = await handler({
+    endpointToken: "F".repeat(43),
+    rawBody: Buffer.from("{}"),
+  });
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, "WEBHOOK_EVENT_ID_COLLISION");
+  assert.equal(JSON.stringify(result).includes("internal collision detail"), false);
+});
+
+test("reports reused payment references as safe client conflicts", async () => {
+  const handler = createPaymentWebhookRequestHandler({
+    async resolveConnection() {
+      return {
+        organizationId: "tenant-a",
+        provider: "testpay",
+        secret: "secret-long-enough-for-tests",
+      };
+    },
+    providerVerifiers: { testpay: () => evidence() },
+    async recordDeposit() {
+      const error = new Error("database unique constraint detail");
+      error.code = "PAYMENT_REFERENCE_ALREADY_USED";
+      error.status = 409;
+      throw error;
+    },
+  });
+  const result = await handler({
+    endpointToken: "G".repeat(43),
+    rawBody: Buffer.from("{}"),
+  });
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, "PAYMENT_REFERENCE_ALREADY_USED");
+  assert.equal(JSON.stringify(result).includes("database unique constraint"), false);
+});

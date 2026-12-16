@@ -10,6 +10,7 @@ const {
   recordVerifiedDeposit,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
+  resolveBookingReconciliation,
 } = require("../payment-persistence");
 const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
 const {
@@ -73,6 +74,20 @@ async function run() {
   organizationA = a.rows[0].id;
   organizationB = b.rows[0].id;
 
+  const owner = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
+    [organizationA, "owner-" + tag + "@example.test"],
+  );
+  const staff = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','staff') RETURNING id",
+    [organizationA, "staff-" + tag + "@example.test"],
+  );
+  const otherTenantOwner = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'test-hash','owner') RETURNING id",
+    [organizationB, "owner-b-" + tag + "@example.test"],
+  );
+
+
   const created = await createBookingIntent(pool, organizationA, bookingInput());
   assert.equal(created.duplicate, false);
   assert.equal(created.state, "awaiting_payment");
@@ -80,6 +95,14 @@ async function run() {
   const replay = await createBookingIntent(pool, organizationA, bookingInput());
   assert.equal(replay.duplicate, true);
   assert.equal(replay.id, created.id);
+
+  await assert.rejects(
+    () => pool.query(
+      "UPDATE booking_intents SET deposit_amount_minor=$1 WHERE id=$2 AND organization_id=$3",
+      [150000, created.id, organizationA],
+    ),
+    error => error.code === "23514",
+  );
 
   await assert.rejects(
     () => createBookingIntent(pool, organizationA, { ...bookingInput(), guestName: "Different Guest" }),
@@ -95,7 +118,7 @@ async function run() {
     [created.id,organizationA],
   );
   const duplicate = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
-  assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "payment_verified" });
+  assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "booking_pending" });
 
   await assert.rejects(
     () => recordVerifiedDeposit(pool, organizationB, "testpay", evidence(created.id)),
@@ -106,6 +129,31 @@ async function run() {
     () => recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id, { paymentId: "different-payment" })),
     error => error.code === "WEBHOOK_EVENT_ID_COLLISION",
   );
+
+  const reusedPaymentReferenceBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_reused_payment_ref_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, reusedPaymentReferenceBooking.id);
+  await assert.rejects(
+    () => recordVerifiedDeposit(
+      pool, organizationA, "testpay",
+      evidence(reusedPaymentReferenceBooking.id, {
+        eventId: "evt_reused_payment_ref_" + tag,
+        paymentId: "pay_" + tag,
+      }),
+    ),
+    error => error.code === "PAYMENT_REFERENCE_ALREADY_USED" && error.status === 409,
+  );
+  const reusedReferenceBookingState = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [reusedPaymentReferenceBooking.id, organizationA],
+  );
+  assert.equal(reusedReferenceBookingState.rows[0].state, "payment_pending");
+  const reusedReferenceEvent = await pool.query(
+    "SELECT 1 FROM payment_events WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
+    [organizationA, "testpay", "evt_reused_payment_ref_" + tag],
+  );
+  assert.equal(reusedReferenceEvent.rowCount, 0);
 
   const mismatchBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_mismatch_" + tag),
@@ -238,9 +286,22 @@ async function run() {
   const blockedRetry = await claimBookingFulfilment(pool, organizationA, recoveryBooking.id);
   assert.equal(blockedRetry.claimed, false);
   assert.equal(blockedRetry.status, "reconciliation_required");
-  const reconciled = await recordBookingFulfilmentOutcome(
+  await assert.rejects(
+    () => recordBookingFulfilmentOutcome(
+      pool, organizationA, recoveryBooking.id, firstClaim.idempotencyKey,
+      { status: "confirmed", pmsBookingId: "PMS-RECOVERED-" + tag },
+    ),
+    error => error.code === "BOOKING_ATTEMPT_NOT_ACTIVE" && error.status === 409,
+  );
+  const reconciled = await resolveBookingReconciliation(
     pool, organizationA, recoveryBooking.id, firstClaim.idempotencyKey,
-    { status: "confirmed", pmsBookingId: "PMS-RECOVERED-" + tag },
+    {
+      status: "confirmed",
+      pmsBookingId: "PMS-RECOVERED-" + tag,
+      evidenceReference: "recovery-audit-" + tag,
+      note: "Owner verified the booking directly in the hotel PMS.",
+    },
+    owner.rows[0].id,
   );
   assert.equal(reconciled.status, "confirmed");
   const duplicateConfirmation = await recordBookingFulfilmentOutcome(
@@ -278,13 +339,148 @@ async function run() {
   );
   assert.equal(retriedConfirmation.status, "confirmed");
 
+  const cancelledBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_cancelled_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, cancelledBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(cancelledBooking.id, {
+    eventId: "evt_cancelled_" + tag,
+    paymentId: "pay_cancelled_" + tag,
+  }));
+  const cancelledClaim = await claimBookingFulfilment(pool, organizationA, cancelledBooking.id);
+  await pool.query(
+    "UPDATE booking_intents SET state='cancelled' WHERE id=$1 AND organization_id=$2",
+    [cancelledBooking.id, organizationA],
+  );
+  await assert.rejects(
+    () => recordBookingFulfilmentOutcome(
+      pool, organizationA, cancelledBooking.id, cancelledClaim.idempotencyKey,
+      { status: "confirmed", pmsBookingId: "PMS-STALE-" + tag },
+    ),
+    error => error.code === "BOOKING_STATE_MISMATCH" && error.status === 409,
+  );
+  const staleOutcome = await pool.query(
+    "SELECT status FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, cancelledBooking.id],
+  );
+  assert.equal(staleOutcome.rows[0].status, "in_progress");
+
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],
   );
-  assert.equal(savedEvents.rows[0].count, 5);
-}
+  assert.equal(savedEvents.rows[0].count, 6);
+  const reconciliationBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_manual_reconcile_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, reconciliationBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(reconciliationBooking.id, {
+    eventId: "evt_manual_reconcile_" + tag,
+    paymentId: "pay_manual_reconcile_" + tag,
+  }));
+  const reconciliationClaim = await claimBookingFulfilment(pool, organizationA, reconciliationBooking.id);
+  await recordBookingFulfilmentOutcome(
+    pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+    { status: "reconciliation_required", failureCode: "PMS_TIMEOUT" },
+  );
+  const resolution = {
+    status: "confirmed",
+    pmsBookingId: "PMS-MANUAL-" + tag,
+    evidenceReference: "hotel-pms-audit-" + tag,
+    note: "Owner checked the reservation directly in the hotel PMS.",
+  };
 
+  await assert.rejects(
+    () => pool.query(
+      "INSERT INTO booking_reconciliation_audit(organization_id,booking_id,actor_user_id,outcome,evidence_reference,note) VALUES($1,$2,$3,'confirmed',$4,$5)",
+      [organizationA, reconciliationBooking.id, otherTenantOwner.rows[0].id,
+        "foreign-tenant-evidence-" + tag, "This actor belongs to another hotel."],
+    ),
+    error => error.code === "23503",
+  );
+  await assert.rejects(
+    () => resolveBookingReconciliation(
+      pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+      resolution, staff.rows[0].id,
+    ),
+    error => error.code === "RECONCILIATION_FORBIDDEN" && error.status === 403,
+  );
+  await assert.rejects(
+    () => resolveBookingReconciliation(
+      pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+      resolution, otherTenantOwner.rows[0].id,
+    ),
+    error => error.code === "RECONCILIATION_FORBIDDEN" && error.status === 403,
+  );
+  const resolved = await resolveBookingReconciliation(
+    pool, organizationA, reconciliationBooking.id, reconciliationClaim.idempotencyKey,
+    resolution, owner.rows[0].id,
+  );
+  assert.deepEqual(resolved, {
+    updated: true, status: "confirmed", pmsBookingId: resolution.pmsBookingId,
+  });
+  const audit = await pool.query(
+    "SELECT action,actor_user_id,target_id FROM audit_logs WHERE organization_id=$1 AND target_id=$2",
+    [organizationA, reconciliationBooking.id],
+  );
+  assert.equal(audit.rowCount, 1);
+  assert.equal(audit.rows[0].action, "booking.reconciliation_confirmed");
+  assert.equal(audit.rows[0].actor_user_id, owner.rows[0].id);
+  const evidenceAudit = await pool.query(
+    "SELECT outcome,evidence_reference,note,pms_booking_id FROM booking_reconciliation_audit WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, reconciliationBooking.id],
+  );
+  assert.equal(evidenceAudit.rowCount, 1);
+  assert.equal(evidenceAudit.rows[0].outcome, "confirmed");
+  assert.equal(evidenceAudit.rows[0].evidence_reference, resolution.evidenceReference);
+  assert.equal(evidenceAudit.rows[0].note, resolution.note);
+  assert.equal(evidenceAudit.rows[0].pms_booking_id, resolution.pmsBookingId);
+
+  const failedReconciliationBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_manual_failure_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, failedReconciliationBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(failedReconciliationBooking.id, {
+    eventId: "evt_manual_failure_" + tag,
+    paymentId: "pay_manual_failure_" + tag,
+  }));
+  const failedReconciliationClaim = await claimBookingFulfilment(pool, organizationA, failedReconciliationBooking.id);
+  await recordBookingFulfilmentOutcome(
+    pool, organizationA, failedReconciliationBooking.id, failedReconciliationClaim.idempotencyKey,
+    { status: "reconciliation_required", failureCode: "PMS_TIMEOUT" },
+  );
+  const failedResolution = await resolveBookingReconciliation(
+    pool, organizationA, failedReconciliationBooking.id, failedReconciliationClaim.idempotencyKey,
+    {
+      status: "failed",
+      failureCode: "PMS_RESERVATION_ABSENT",
+      evidenceReference: "hotel-pms-absence-" + tag,
+      note: "Owner checked the hotel PMS and confirmed no reservation exists.",
+    },
+    owner.rows[0].id,
+  );
+  assert.deepEqual(failedResolution, {
+    updated: true, status: "failed", pmsBookingId: null,
+  });
+  const failedBookingState = await pool.query(
+    "SELECT b.state,f.status,f.failure_code FROM booking_intents b JOIN booking_fulfilment f ON f.booking_id=b.id AND f.organization_id=b.organization_id WHERE b.id=$1 AND b.organization_id=$2",
+    [failedReconciliationBooking.id, organizationA],
+  );
+  assert.deepEqual(failedBookingState.rows[0], {
+    state: "booking_failed",
+    status: "failed",
+    failure_code: "PMS_RESERVATION_ABSENT",
+  });
+  const failedAudit = await pool.query(
+    "SELECT outcome,evidence_reference,note,pms_booking_id FROM booking_reconciliation_audit WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, failedReconciliationBooking.id],
+  );
+  assert.equal(failedAudit.rowCount, 1);
+  assert.equal(failedAudit.rows[0].outcome, "failed");
+  assert.equal(failedAudit.rows[0].evidence_reference, "hotel-pms-absence-" + tag);
+  assert.equal(failedAudit.rows[0].pms_booking_id, null);
+}
+ 
 run()
   .then(() => process.stdout.write("Payment persistence PostgreSQL integration tests passed.\n"))
   .catch(error => {

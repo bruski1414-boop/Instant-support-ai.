@@ -83,6 +83,21 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS booking_fulfilment_status_idx
     ON booking_fulfilment(organization_id, status, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS booking_reconciliation_audit (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    booking_id UUID NOT NULL,
+    actor_user_id UUID NOT NULL REFERENCES users(id),
+    outcome TEXT NOT NULL CHECK (outcome IN ('confirmed','failed')),
+    evidence_reference TEXT NOT NULL CHECK (char_length(evidence_reference) BETWEEN 8 AND 300),
+    note TEXT NOT NULL CHECK (char_length(note) BETWEEN 10 AND 1000),
+    pms_booking_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (organization_id, booking_id)
+      REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS booking_reconciliation_audit_org_time_idx
+    ON booking_reconciliation_audit(organization_id, created_at DESC)`,
 ];
 
 function requiredText(value, min, max) {
@@ -464,6 +479,14 @@ async function resolveBookingReconciliation(db, organizationId, bookingId, idemp
         [organizationId, bookingId],
       );
     }
+    await client.query(
+      `INSERT INTO booking_reconciliation_audit
+        (organization_id,booking_id,actor_user_id,outcome,evidence_reference,note,pms_booking_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      [organizationId, bookingId, actorUserId, resolution.status,
+        resolution.evidenceReference.trim(), resolution.note.trim(),
+        resolution.status === "confirmed" ? resolution.pmsBookingId.trim() : null],
+    );
     await client.query(
       "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'booking',$4)",
       [organizationId, actorUserId, "booking.reconciliation_" + resolution.status, bookingId],

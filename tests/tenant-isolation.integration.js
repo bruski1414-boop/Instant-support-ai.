@@ -453,7 +453,7 @@ try {
     ["Concurrent editor session one saved this policy.", "Concurrent editor session two saved this policy."].includes(concurrentDocumentAfter.rows[0].content),
     "the committed document must contain exactly one winning editor's content",
   );
-  assert.equal(concurrentDocumentAfter.rows[0].approved, false, "editing approved knowledge must return it to pending review");
+  assert.equal(concurrentDocumentAfter.rows[0].approved, false, "concurrent edits must not restore approval before manager review");
   const concurrentVersionCount = await pool.query(
     "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=$2",
     [tenants[0].organizationId, tenants[0].approvedKnowledgeId],

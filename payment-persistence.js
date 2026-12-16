@@ -373,7 +373,7 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
         409,
       );
     }
-    if (!["in_progress","reconciliation_required"].includes(row.status)) {
+    if (row.status !== "in_progress") {
       throw new PmsIntegrationError("BOOKING_ATTEMPT_NOT_ACTIVE", "This reservation attempt is not awaiting an outcome.", 409);
     }
     if (outcome.status === "confirmed") {

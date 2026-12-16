@@ -501,6 +501,68 @@ async function run() {
   );
   assert.equal(auditEvents.rowCount, 3);
 
+  // A staff account deactivated while a reconciliation decision is waiting
+  // for its row lock must not be allowed to commit that decision.
+  const deactivationStaff = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'integration-test-hash','staff') RETURNING id",
+    [organizationA, "deactivation-staff-" + tag + "@example.test"],
+  );
+  const deactivationBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_deactivation_race_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, deactivationBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(deactivationBooking.id, {
+    eventId: "evt_deactivation_race_" + tag,
+    paymentId: "pay_deactivation_race_" + tag,
+  }));
+  await claimBookingFulfilment(pool, organizationA, deactivationBooking.id);
+  await pool.query(
+    "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, deactivationBooking.id],
+  );
+  await markStaleBookingFulfilmentForReconciliation(pool, organizationA, 900);
+  const deactivationLock = await pool.connect();
+  let blockedResolution;
+  try {
+    await deactivationLock.query("BEGIN");
+    await deactivationLock.query("UPDATE users SET active=false WHERE id=$1", [deactivationStaff.rows[0].id]);
+    blockedResolution = resolveBookingReconciliation(
+      pool, organizationA, deactivationStaff.rows[0].id, deactivationBooking.id,
+      { resolution: "not_found", staffNote: "Checked the PMS after access was revoked." },
+    );
+    let waiting = false;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const activity = await pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'SELECT id FROM users WHERE id=$1 AND organization_id=$2 AND active=true FOR SHARE%'",
+      );
+      if (activity.rowCount) { waiting = true; break; }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(waiting, true, "reconciliation should wait for the concurrent staff deactivation");
+    await deactivationLock.query("COMMIT");
+    await assert.rejects(
+      blockedResolution,
+      error => error.code === "BOOKING_RECONCILIATION_FORBIDDEN",
+    );
+  } catch (error) {
+    await deactivationLock.query("ROLLBACK").catch(() => {});
+    if (blockedResolution) await blockedResolution.catch(() => {});
+    throw error;
+  } finally {
+    deactivationLock.release();
+  }
+  const deactivationState = await pool.query(
+    "SELECT b.state,f.status FROM booking_intents b JOIN booking_fulfilment f ON f.organization_id=b.organization_id AND f.booking_id=b.id WHERE b.organization_id=$1 AND b.id=$2",
+    [organizationA, deactivationBooking.id],
+  );
+  assert.equal(deactivationState.rows[0].state, "booking_pending");
+  assert.equal(deactivationState.rows[0].status, "reconciliation_required");
+  const deactivationHistory = await pool.query(
+    "SELECT count(*)::int AS count FROM booking_reconciliation_events WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, deactivationBooking.id],
+  );
+  assert.equal(deactivationHistory.rows[0].count, 0);
+
   await pool.query("DELETE FROM users WHERE id=$1", [staffUserId]);
   const preservedHistory = await pool.query(
     "SELECT actor_user_id,staff_note FROM booking_reconciliation_events WHERE organization_id=$1 AND booking_id IN ($2,$3)",
@@ -521,7 +583,7 @@ async function run() {
     [organizationA],
   );
   // Includes the additional deposit event for the late-confirmation rejection fixture.
-  assert.equal(savedEvents.rows[0].count, 10);
+  assert.equal(savedEvents.rows[0].count, 11);
 }
 
 run()

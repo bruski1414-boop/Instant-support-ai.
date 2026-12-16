@@ -339,7 +339,7 @@ app.post("/api/admin/knowledge",requireDb,auth,role("owner","admin"),async(q,r,n
   const approved=contentChanged?false:Boolean(v.approved);
   const reviewedAt=approved?(body.approved===true?null:current.reviewed_at):null;
   const updated=await c.query("UPDATE knowledge_documents SET title=$1,category=$2,content=$3,approved=$4,source_reference=$5,review_due_at=$6,reviewed_at=CASE WHEN $4 THEN COALESCE($7,now()) ELSE NULL END,updated_by=$8,updated_at=now() WHERE id=$9 AND organization_id=$10 RETURNING id,title,category,content,approved,source_reference,review_due_at,reviewed_at,updated_at",[v.title,v.category,v.content,approved,String(v.source_reference||"").trim(),v.review_due_at||null,reviewedAt,q.actor.user_id,q.params.id,q.actor.organization_id]);
-  await c.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'knowledge_document',$4)",[q.actor.organization_id,q.actor.user_id,contentChanged&&current.approved?"knowledge.edited_unapproved":"knowledge.updated",q.params.id]);
+  await c.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'knowledge_document',$4)",[q.actor.organization_id,q.actor.user_id,contentChanged?"knowledge.edited_unapproved":"knowledge.updated",q.params.id]);
   await c.query("COMMIT");inTransaction=false;
   r.json({document:updated.rows[0]});
  }catch(e){if(inTransaction){try{await c.query("ROLLBACK");}catch{}}n(e);}

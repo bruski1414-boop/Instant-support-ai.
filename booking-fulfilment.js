@@ -5,6 +5,9 @@ const { PmsIntegrationError } = require("./pms-integration");
 function safeFailureCode(error) {
   // Preserve only typed, application-owned errors. Raw network/provider codes
   // can disclose infrastructure details and are not reliable retry signals.
+  if (error instanceof PmsIntegrationError && error.code === "INVALID_PROVIDER_RESPONSE") {
+    return "PMS_INVALID_CONFIRMATION";
+  }
   if (error instanceof PmsIntegrationError &&
       /^(?:PMS|BOOKING)_[A-Z0-9_]{2,59}$/.test(error.code || "")) {
     return error.code;

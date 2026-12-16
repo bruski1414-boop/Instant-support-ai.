@@ -37,11 +37,12 @@ The staff API workflow is now implemented on the main architecture:
 
 - `GET /api/admin/booking-reconciliation` is available only to authenticated owner, admin and staff roles. It is scoped to the actor's organization, bounds results to 1–100, and deliberately omits guest names and phone numbers.
 - `POST /api/admin/booking-reconciliation/:id/resolve` requires an authenticated owner/admin/staff session and the existing CSRF protection. The actor is revalidated as active in the same organization inside the transaction.
+- `GET /api/admin/booking-reconciliation/history` returns recent staff decisions, PMS references, verification notes and staff attribution, scoped to the same organization. Deleted staff accounts remain labelled as former staff without deleting the audit history.
 - Staff must submit either `confirmed` with a PMS booking reference, or `not_found` without one, plus a 5–500 character verification note.
 - The booking, fulfilment status, staff verification event and audit log are committed atomically. Repeated or conflicting resolutions return a conflict instead of overwriting an outcome.
 - The workflow does not call a PMS or retry a reservation. Staff must independently verify the reservation in the hotel's PMS before resolving it.
 
-The dashboard now has a staff-only Reservation checks panel for the authenticated roles above. It shows booking reference, stay dates, room type, guest count, deposit, failure reason and attempt metadata, but does not display guest names or phone numbers. Staff must choose an explicit PMS result, provide a PMS reference for confirmed reservations, and enter a short verification note. The UI requires confirmation before submission and warns staff not to put guest contact or payment details in the note. No live PMS or hotel staff workflow has been tested. CI and review are required before any merge.
+The dashboard now has a staff-only Reservation checks panel for the authenticated roles above. It shows booking reference, stay dates, room type, guest count, deposit, failure reason and attempt metadata, but does not display guest names or phone numbers. Staff must choose an explicit PMS result, provide a PMS reference for confirmed reservations, and enter a short verification note. The UI requires confirmation before submission and warns staff not to put guest contact or payment details in the note. The same panel displays the latest 20 audited decisions, including the staff attribution and note, without exposing guest contact details. No live PMS or hotel staff workflow has been tested. CI and review are required before any merge.
 
 ## Candidate capabilities to evaluate and port selectively
 

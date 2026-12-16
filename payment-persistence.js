@@ -14,7 +14,7 @@ const PAYMENT_SCHEMA = [
     room_type_id TEXT NOT NULL CHECK (char_length(room_type_id) BETWEEN 1 AND 120),
     guest_count INTEGER NOT NULL CHECK (guest_count BETWEEN 1 AND 20),
     total_amount_minor BIGINT NOT NULL CHECK (total_amount_minor > 0),
-    deposit_amount_minor BIGINT NOT NULL CHECK (
+    deposit_amount_minor BIGINT NOT NULL CONSTRAINT booking_intents_deposit_half_check CHECK (
       deposit_amount_minor > 0 AND
       deposit_amount_minor <= total_amount_minor AND
       deposit_amount_minor = (total_amount_minor / 2) + (total_amount_minor % 2)

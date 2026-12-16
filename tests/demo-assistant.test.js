@@ -50,6 +50,9 @@ test("unknown questions are not answered with invented hotel facts", () => {
 test("public landing-page demo does not send visitor questions to backend endpoints", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
   assert.match(html, /VeyraDemoAssistant/);
-  assert.doesNotMatch(html, /fetch\(['"]\/api\/(?:health|chat)/);
+  assert.doesNotMatch(html, /\bfetch\s*\(|\bXMLHttpRequest\b|sendBeacon/);
   assert.match(html, /No demo question is sent to the Veyra server/);
+
+  const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  assert.match(server, /app\.get\("\/demo-assistant\.js",publicFile\("demo-assistant\.js","javascript"\)\);/);
 });

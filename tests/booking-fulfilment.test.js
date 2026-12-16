@@ -128,3 +128,16 @@ test("a malformed PMS confirmation is held for reconciliation instead of persist
   });
   assert.equal(result.pmsBookingId, null);
 });
+
+test("malformed PMS booking references are never persisted as confirmed", async () => {
+  for (const bookingId of ["   ", "PMS-\u0000-123", "P".repeat(201)]) {
+    const state = setup({ bookingId, status: "confirmed" });
+    const result = await fulfilBooking(state.dependencies);
+    assert.equal(result.status, "reconciliation_required");
+    assert.equal(result.pmsBookingId, null);
+    assert.deepEqual(state.outcomes[0][4], {
+      status: "reconciliation_required",
+      failureCode: "PMS_INVALID_CONFIRMATION",
+    });
+  }
+});

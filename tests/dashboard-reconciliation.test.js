@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const dashboard = fs.readFileSync(path.join(__dirname, "..", "dashboard.html"), "utf8");
-const scripts = [...dashboard.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)].map(match => match[1]);
+const scripts = [...dashboard.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
 
 test("dashboard inline scripts parse successfully", () => {
   assert.ok(scripts.length > 0, "expected an inline dashboard script");

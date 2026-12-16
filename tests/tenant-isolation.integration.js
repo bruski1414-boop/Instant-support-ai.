@@ -430,6 +430,7 @@ try {
   const concurrentCsrfA = tenants[0].csrfToken;
   const concurrentCookieB = await login(tenants[0]);
   const concurrentCsrfB = tenants[0].csrfToken;
+  tenants[0].csrfToken = concurrentCsrfA; // Preserve the original session for later tenant-isolation checks.
   const concurrentSaves = await Promise.all([
     fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
       method: "PATCH",

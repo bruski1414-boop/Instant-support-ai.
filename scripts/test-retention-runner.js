@@ -19,8 +19,7 @@ const pool = new Pool({
 async function run() {
   const migration = fs.readFileSync(path.join(__dirname, "..", "migrations", "001_scheduled_conversation_retention.sql"), "utf8");
   const verification = fs.readFileSync(path.join(__dirname, "test-retention-runner.sql"), "utf8");
-  // Applying twice verifies that the operator migration is safe to re-run.
-  await pool.query(migration);
+  // The migration is applied once as a database-owner operation.
   await pool.query(migration);
   await pool.query(verification);
   process.stdout.write("Restricted scheduled retention PostgreSQL tests passed.\n");

@@ -96,16 +96,21 @@ async function ensurePaymentSchema(db) {
   }
   for (const statement of PAYMENT_SCHEMA) await db.query(statement);
   const constraint = await db.query(
-    "SELECT 1 FROM pg_constraint WHERE conname = $1 AND conrelid = 'booking_intents'::regclass",
+    "SELECT convalidated FROM pg_constraint WHERE conname = $1 AND conrelid = 'booking_intents'::regclass",
     ["booking_intents_deposit_half_check"],
   );
-  if (!constraint.rowCount) {
+  let needsValidation = !constraint.rowCount;
+  if (needsValidation) {
     await db.query(
       "ALTER TABLE booking_intents ADD CONSTRAINT booking_intents_deposit_half_check CHECK (deposit_amount_minor = (total_amount_minor / 2) + (total_amount_minor % 2)) NOT VALID",
     );
+  } else {
+    needsValidation = constraint.rows[0].convalidated !== true;
   }
-  // Validate legacy rows too; NOT VALID alone only protects future writes.
-  await db.query("ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check");
+  // Validate legacy rows once; NOT VALID alone only protects future writes.
+  if (needsValidation) {
+    await db.query("ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check");
+  }
 }
 
 function normalizeBookingIntent(input = {}) {

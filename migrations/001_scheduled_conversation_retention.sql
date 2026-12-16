@@ -26,8 +26,9 @@ REVOKE ALL ON public.organization_settings, public.conversations,
 -- metadata required to enforce the same conditions as the manual cleanup API.
 GRANT SELECT (organization_id, conversation_retention_days)
   ON public.organization_settings TO veyra_retention_owner;
-GRANT SELECT (id, organization_id, status, last_message_at),
-      DELETE ON public.conversations TO veyra_retention_owner;
+GRANT SELECT (id, organization_id, status, last_message_at)
+  ON public.conversations TO veyra_retention_owner;
+GRANT DELETE ON public.conversations TO veyra_retention_owner;
 GRANT SELECT (organization_id, conversation_id, status)
   ON public.escalations TO veyra_retention_owner;
 GRANT INSERT (organization_id, action, target_type, target_id)

@@ -324,7 +324,7 @@ app.post("/api/admin/knowledge",requireDb,auth,role("owner","admin"),async(q,r,n
  if(body.content!==undefined&&(typeof body.content!=="string"||body.content.trim().length<5||body.content.length>12000))return r.status(400).json({error:"Content must be 5–12,000 characters."});
  if(body.approved!==undefined&&typeof body.approved!=="boolean")return r.status(400).json({error:"Approval must be true or false."});
  if(body.source_reference!==undefined&&(typeof body.source_reference!=="string"||body.source_reference.trim().length>500))return r.status(400).json({error:"Source reference must be 500 characters or fewer."});
- if(body.review_due_at!==undefined&&body.review_due_at!==null&&body.review_due_at!==""&&(typeof body.review_due_at!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(body.review_due_at)||Number.isNaN(Date.parse(body.review_due_at))))return r.status(400).json({error:"Review date must be a valid YYYY-MM-DD date."});
+ if(body.review_due_at!==undefined&&body.review_due_at!==null&&body.review_due_at!==""&&(typeof body.review_due_at!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.review_due_at)||Number.isNaN(Date.parse(body.review_due_at))))return r.status(400).json({error:"Review date must be a valid YYYY-MM-DD date."});
  const c=await db.connect();let inTransaction=false;
  try{
   await c.query("BEGIN");inTransaction=true;

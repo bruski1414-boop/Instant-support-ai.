@@ -393,6 +393,24 @@ async function run() {
   assert.equal(notFoundState.rows[0].status, "failed");
   assert.equal(notFoundState.rows[0].failure_code, "STAFF_VERIFIED_NOT_FOUND");
 
+  // A staff-verified not-found result permits a fresh attempt. If that attempt
+  // also becomes uncertain, a second audited decision for the same booking
+  // must be appendable rather than blocked by a one-event-per-booking key.
+  const secondAttempt = await claimBookingFulfilment(pool, organizationA, staffNotFoundBooking.id);
+  assert.equal(secondAttempt.claimed, true);
+  assert.equal(secondAttempt.attempts, 2);
+  await pool.query(
+    "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, staffNotFoundBooking.id],
+  );
+  const secondAttemptSweep = await markStaleBookingFulfilmentForReconciliation(pool, organizationA, 900);
+  assert.equal(secondAttemptSweep.updated, 1);
+  const secondNotFoundResolution = await resolveBookingReconciliation(
+    pool, organizationA, staffUserId, staffNotFoundBooking.id,
+    { resolution: "not_found", staffNote: "Second attempt checked directly; no reservation was present." },
+  );
+  assert.equal(secondNotFoundResolution.status, "failed");
+
   const staffConfirmedBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_staff_confirmed_" + tag),
   );
@@ -431,23 +449,24 @@ async function run() {
     "SELECT resolution,staff_note,actor_user_id FROM booking_reconciliation_events WHERE organization_id=$1 AND booking_id IN ($2,$3) ORDER BY resolution",
     [organizationA, staffNotFoundBooking.id, staffConfirmedBooking.id],
   );
-  assert.equal(reconciliationEvents.rowCount, 2);
+  assert.equal(reconciliationEvents.rowCount, 3);
   assert.ok(reconciliationEvents.rows.every(row => row.actor_user_id === staffUserId && row.staff_note.length >= 5));
   const auditEvents = await pool.query(
     "SELECT action FROM audit_logs WHERE organization_id=$1 AND target_type='booking_fulfilment' AND target_id IN ($2,$3)",
     [organizationA, staffNotFoundBooking.id, staffConfirmedBooking.id],
   );
-  assert.equal(auditEvents.rowCount, 2);
+  assert.equal(auditEvents.rowCount, 3);
 
   await pool.query("DELETE FROM users WHERE id=$1", [staffUserId]);
   const preservedHistory = await pool.query(
     "SELECT actor_user_id,staff_note FROM booking_reconciliation_events WHERE organization_id=$1 AND booking_id IN ($2,$3)",
     [organizationA, staffNotFoundBooking.id, staffConfirmedBooking.id],
   );
-  assert.equal(preservedHistory.rowCount, 2);
+  assert.equal(preservedHistory.rowCount, 3);
   assert.ok(preservedHistory.rows.every(row => row.actor_user_id === null && row.staff_note.length >= 5));
   const history = await listBookingReconciliationHistory(pool, organizationA, 20);
-  assert.equal(history.length, 2);
+  assert.equal(history.length, 3);
+  assert.equal(history.filter(row => row.booking_id === staffNotFoundBooking.id && row.resolution === "not_found").length, 2);
   assert.ok(history.every(row => row.verified_by === "Former staff account"));
   assert.ok(history.every(row => row.staff_note.length >= 5));
   assert.ok(history.some(row => row.resolution === "confirmed" && row.pms_booking_id === "PMS-STAFF-VERIFIED-" + tag));

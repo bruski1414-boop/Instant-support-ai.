@@ -29,6 +29,23 @@ services:
       - key: GUEST_DATA_STORAGE_ENABLED
         value: "false"
 
+
+  # Paid scheduled worker. Do not enable until the account owner approves
+  # the Render plan and a database administrator provisions the restricted login.
+  - type: cron
+    name: veyra-conversation-retention
+    runtime: node
+    plan: starter
+    region: singapore
+    schedule: "17 18 * * *"
+    buildCommand: npm install
+    startCommand: npm run retention:cleanup
+    envVars:
+      - key: RETENTION_DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+
 databases:
   - name: veyra-core-db
     plan: free

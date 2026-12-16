@@ -59,7 +59,7 @@ CI runs `npm run test:retention-integration` against disposable PostgreSQL after
 - message rows cascade-delete with eligible conversations;
 - content-free audit counts are recorded;
 - the runner cannot directly read or delete tenant tables;
-- the function owner cannot read guest message bodies or guest session tokens and cannot create schema objects;
+- the function owner cannot read guest message bodies, guest session tokens, or guest booking names/phone numbers and cannot create schema objects;
 - the owner and runner roles have no SUPERUSER or BYPASSRLS attributes.
 
 The unit tests also verify the runner's restricted connection settings, timeouts, SSL behavior, safe logging, and connection cleanup.

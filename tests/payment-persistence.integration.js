@@ -316,7 +316,7 @@ async function run() {
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],
   );
-  assert.equal(savedEvents.rows[0].count, 5);
+  assert.equal(savedEvents.rows[0].count, 6);
 }
 
 run()

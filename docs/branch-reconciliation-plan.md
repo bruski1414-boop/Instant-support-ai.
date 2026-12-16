@@ -41,7 +41,7 @@ The staff API workflow is now implemented on the main architecture:
 - The booking, fulfilment status, staff verification event and audit log are committed atomically. Repeated or conflicting resolutions return a conflict instead of overwriting an outcome.
 - The workflow does not call a PMS or retry a reservation. Staff must independently verify the reservation in the hotel's PMS before resolving it.
 
-The API is not yet surfaced in the dashboard UI, and no live PMS or hotel staff workflow has been tested. CI and review are required before any merge.
+The dashboard now has a staff-only Reservation checks panel for the authenticated roles above. It shows booking reference, stay dates, room type, guest count, deposit, failure reason and attempt metadata, but does not display guest names or phone numbers. Staff must choose an explicit PMS result, provide a PMS reference for confirmed reservations, and enter a short verification note. The UI requires confirmation before submission and warns staff not to put guest contact or payment details in the note. No live PMS or hotel staff workflow has been tested. CI and review are required before any merge.
 
 ## Candidate capabilities to evaluate and port selectively
 

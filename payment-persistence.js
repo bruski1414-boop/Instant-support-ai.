@@ -99,6 +99,11 @@ const PAYMENT_SCHEMA = [
     CHECK ((resolution = 'confirmed') = (pms_booking_id IS NOT NULL)),
     UNIQUE (organization_id, booking_id)
   )`,
+  // A booking may need more than one staff check when a verified-not-found result
+  // is followed by a fresh attempt that later becomes uncertain. Keep every
+  // decision in the append-only history rather than limiting a booking to one.
+  `ALTER TABLE booking_reconciliation_events
+    DROP CONSTRAINT IF EXISTS booking_reconciliation_events_organization_id_booking_id_key`,
   `CREATE INDEX IF NOT EXISTS booking_reconciliation_events_org_time_idx
     ON booking_reconciliation_events(organization_id, verified_at DESC)`,
 ];

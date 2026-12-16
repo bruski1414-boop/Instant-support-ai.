@@ -29,7 +29,7 @@ const PAYMENT_SCHEMA = [
     UNIQUE (organization_id, id),
     UNIQUE (organization_id, idempotency_key)
   )`,
-  `DO $ BEGIN
+  `DO $veyra$ BEGIN
     IF NOT EXISTS (
       SELECT 1 FROM pg_constraint
       WHERE conname = 'booking_intents_deposit_half_check'
@@ -39,7 +39,38 @@ const PAYMENT_SCHEMA = [
         ADD CONSTRAINT booking_intents_deposit_half_check
         CHECK (deposit_amount_minor = (total_amount_minor / 2) + (total_amount_minor % 2)) NOT VALID;
     END IF;
-  END $`,
+  END $veyra"use strict";
+
+const crypto = require("node:crypto");
+const { PmsIntegrationError } = require("./pms-integration");
+
+const PAYMENT_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS booking_intents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    guest_name TEXT NOT NULL CHECK (char_length(guest_name) BETWEEN 2 AND 120),
+    guest_phone TEXT NOT NULL CHECK (guest_phone ~ '^\\+[1-9][0-9]{7,14}$'),
+    check_in DATE NOT NULL,
+    check_out DATE NOT NULL CHECK (check_out > check_in),
+    room_type_id TEXT NOT NULL CHECK (char_length(room_type_id) BETWEEN 1 AND 120),
+    guest_count INTEGER NOT NULL CHECK (guest_count BETWEEN 1 AND 20),
+    total_amount_minor BIGINT NOT NULL CHECK (total_amount_minor > 0),
+    deposit_amount_minor BIGINT NOT NULL CONSTRAINT booking_intents_deposit_half_check CHECK (
+      deposit_amount_minor > 0 AND
+      deposit_amount_minor <= total_amount_minor AND
+      deposit_amount_minor = (total_amount_minor / 2) + (total_amount_minor % 2)
+    ),
+    currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    idempotency_key TEXT NOT NULL CHECK (char_length(idempotency_key) BETWEEN 12 AND 100),
+    request_sha256 CHAR(64) NOT NULL,
+    state TEXT NOT NULL DEFAULT 'awaiting_payment'
+      CHECK (state IN ('awaiting_payment','payment_pending','payment_verified','booking_pending','confirmed','payment_failed','booking_failed','cancelled')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (organization_id, id),
+    UNIQUE (organization_id, idempotency_key)
+  )`,
+,
   `CREATE INDEX IF NOT EXISTS booking_intents_org_state_idx
     ON booking_intents(organization_id, state, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS payment_events (

@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeBookingIntent, markStaleBookingFulfilmentForReconciliation, listBookingReconciliation, resolveBookingReconciliation } = require("../payment-persistence");
+const { normalizeBookingIntent, markStaleBookingFulfilmentForReconciliation, listBookingReconciliation, listBookingReconciliationHistory, resolveBookingReconciliation } = require("../payment-persistence");
 
 const valid = () => ({
   guestName:"Alex Guest",guestPhone:"+66812345678",checkIn:"2027-01-10",checkOut:"2027-01-12",
@@ -112,4 +112,28 @@ test("staff reconciliation validates all required verification fields before con
       error => error.code === "INVALID_BOOKING_RECONCILIATION" && error.status === 400,
     );
   }
+});
+
+
+test("reconciliation history is tenant-scoped and retains deleted-staff attribution", async () => {
+  let query;
+  const db = { async query(sql, params) {
+    query = { sql, params };
+    return { rows: [{ booking_id: "booking-a", verified_by: "Former staff account" }] };
+  } };
+  const rows = await listBookingReconciliationHistory(db, "organization-a", 20);
+  assert.equal(rows[0].verified_by, "Former staff account");
+  assert.deepEqual(query.params, ["organization-a", 20]);
+  assert.match(query.sql, /e.organization_id=\$1/);
+  assert.match(query.sql, /LEFT JOIN users/);
+  assert.match(query.sql, /Former staff account/);
+  assert.doesNotMatch(query.sql, /guest_name|guest_phone/);
+});
+
+test("reconciliation history rejects invalid limits", async () => {
+  const db = { async query() { throw new Error("Database must not be queried for invalid input."); } };
+  await assert.rejects(
+    () => listBookingReconciliationHistory(db, "organization-a", 101),
+    error => error.code === "INVALID_BOOKING_RECOVERY_CONTEXT" && error.status === 400,
+  );
 });

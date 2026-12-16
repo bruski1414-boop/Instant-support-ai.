@@ -5,6 +5,8 @@ import pg from "pg";
 import knowledgeLoader from "../hotel-knowledge.js";
 const { loadApprovedKnowledge } = knowledgeLoader;
 import pmsIntegration from "../pms-integration.js";
+import paymentPersistence from "../payment-persistence.js";
+const { createBookingIntent } = paymentPersistence;
 const { recordWebhookEvent } = pmsIntegration;
 const { Pool } = pg;
 
@@ -176,6 +178,48 @@ try {
 
   for (const tenant of tenants) await provision(tenant);
   const [cookieA, cookieB] = await Promise.all(tenants.map(login));
+
+  const tenantAOrgForReconciliation = await pool.query(
+    "SELECT id FROM organizations WHERE slug=$1", [tenants[0].slug],
+  );
+  const tenantAOwnerForReconciliation = await pool.query(
+    "SELECT id FROM users WHERE organization_id=$1 AND email=$2",
+    [tenantAOrgForReconciliation.rows[0].id, tenants[0].email],
+  );
+  const reconciliationBooking = await createBookingIntent(pool, tenantAOrgForReconciliation.rows[0].id, {
+    guestName: "Audit Test Guest",
+    guestPhone: "+66812345678",
+    checkIn: "2027-03-10",
+    checkOut: "2027-03-12",
+    roomTypeId: "audit-test-room",
+    guestCount: 2,
+    totalAmountMinor: 100000,
+    depositAmountMinor: 50000,
+    currency: "THB",
+    idempotencyKey: "reconciliation_audit_" + tag,
+  });
+  await pool.query(
+    `INSERT INTO booking_reconciliation_audit
+      (organization_id,booking_id,actor_user_id,outcome,evidence_reference,note,pms_booking_id)
+     VALUES($1,$2,$3,'confirmed',$4,$5,$6)`,
+    [tenantAOrgForReconciliation.rows[0].id,reconciliationBooking.id,
+      tenantAOwnerForReconciliation.rows[0].id,"pms-audit-ref-" + tag,
+      "Owner verified the reservation in the hotel PMS.","PMS-AUDIT-" + tag],
+  );
+  const ownReconciliationHistory = await fetch(
+    baseUrl + "/api/admin/bookings/" + reconciliationBooking.id + "/reconciliation",
+    { headers: { cookie: cookieA } },
+  );
+  assert.equal(ownReconciliationHistory.status, 200);
+  const ownReconciliationHistoryBody = await ownReconciliationHistory.json();
+  assert.equal(ownReconciliationHistoryBody.events.length, 1);
+  assert.equal(ownReconciliationHistoryBody.events[0].evidence_reference, "pms-audit-ref-" + tag);
+  const crossTenantReconciliationHistory = await fetch(
+    baseUrl + "/api/admin/bookings/" + reconciliationBooking.id + "/reconciliation",
+    { headers: { cookie: cookieB } },
+  );
+  assert.equal(crossTenantReconciliationHistory.status, 200);
+  assert.deepEqual((await crossTenantReconciliationHistory.json()).events, []);
   const pmsTestResponse = await fetch(baseUrl + "/api/admin/integrations/pms/sandbox/test", {
     method: "POST",
     headers: { cookie: cookieA, "content-type": "application/json", "X-CSRF-Token": tenants[0].csrfToken },

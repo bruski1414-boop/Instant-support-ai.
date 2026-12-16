@@ -11,6 +11,7 @@ test("payment schema enforces the rounded-up 50 percent deposit at database leve
   assert.ok(statements.some(sql => sql.includes("booking_intents_deposit_half_check") &&
     sql.includes("NOT VALID") &&
     sql.includes("(total_amount_minor / 2) + (total_amount_minor % 2)")));
+  assert.ok(statements.some(sql => sql === "ALTER TABLE booking_intents VALIDATE CONSTRAINT booking_intents_deposit_half_check"));
 });
 
 const valid = () => ({

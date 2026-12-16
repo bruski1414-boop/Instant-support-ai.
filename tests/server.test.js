@@ -30,6 +30,7 @@ test("health endpoint reports demo mode when no API key is configured", async ()
   const response = await fetch(`${baseUrl}/api/health`);
   const body = await response.json();
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(body.status, "degraded");
   assert.equal(body.readyForPilot, false);
   assert.equal(body.checks.databaseConnected, false);

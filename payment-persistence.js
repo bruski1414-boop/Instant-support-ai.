@@ -79,6 +79,9 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS booking_fulfilment_status_idx
     ON booking_fulfilment(organization_id, status, updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS booking_fulfilment_stale_idx
+    ON booking_fulfilment(organization_id, last_attempt_at)
+    WHERE status = 'in_progress'`,
   `CREATE TABLE IF NOT EXISTS booking_reconciliation_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL,

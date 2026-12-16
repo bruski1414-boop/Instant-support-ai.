@@ -33,7 +33,15 @@ The main-architecture implementation now exports `markStaleBookingFulfilmentForR
 - It never invokes the PMS, marks the booking failed, or retries a reservation. A late authoritative PMS confirmation can still be recorded through the existing reconciliation outcome path.
 - Unit coverage checks tenant scoping, status/age filters and interval validation. PostgreSQL integration coverage checks stale-vs-fresh records, blocked retry and late confirmation.
 
-This is a recovery primitive, not a scheduled worker or complete staff UI. It is not yet wired into a production scheduler or operator dashboard. The next step is CI verification and then a reviewed staff-facing reconciliation queue with audit logging.
+The staff API workflow is now implemented on the main architecture:
+
+- `GET /api/admin/booking-reconciliation` is available only to authenticated owner, admin and staff roles. It is scoped to the actor's organization, bounds results to 1–100, and deliberately omits guest names and phone numbers.
+- `POST /api/admin/booking-reconciliation/:id/resolve` requires an authenticated owner/admin/staff session and the existing CSRF protection. The actor is revalidated as active in the same organization inside the transaction.
+- Staff must submit either `confirmed` with a PMS booking reference, or `not_found` without one, plus a 5–500 character verification note.
+- The booking, fulfilment status, staff verification event and audit log are committed atomically. Repeated or conflicting resolutions return a conflict instead of overwriting an outcome.
+- The workflow does not call a PMS or retry a reservation. Staff must independently verify the reservation in the hotel's PMS before resolving it.
+
+The API is not yet surfaced in the dashboard UI, and no live PMS or hotel staff workflow has been tested. CI and review are required before any merge.
 
 ## Candidate capabilities to evaluate and port selectively
 

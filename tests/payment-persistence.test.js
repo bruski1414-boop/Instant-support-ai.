@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeBookingIntent } = require("../payment-persistence");
+const { normalizeBookingIntent, createBookingIntent } = require("../payment-persistence");
 
 const valid = () => ({
   guestName:"Alex Guest",guestPhone:"+66812345678",checkIn:"2027-01-10",checkOut:"2027-01-12",
@@ -32,3 +32,70 @@ test("rejects malformed dates, invalid phone numbers and mismatched deposits", (
 test("rejects invalid or missing booking input", () => {
   assert.throws(() => normalizeBookingIntent(null), error => error.code === "INVALID_BOOKING_INTENT");
 });
+
+test("booking intent creation scopes idempotency to the hotel and returns the original record for an identical retry", async () => {
+  const organizationId = "11111111-1111-4111-8111-111111111111";
+  let storedHash;
+  const db = {
+    async query(sql, params) {
+      assert.equal(params[0], organizationId, "every booking lookup must include the tenant ID");
+      if (sql.includes("INSERT INTO booking_intents")) {
+        storedHash = params[11];
+        return { rowCount: 1, rows: [{ id: "22222222-2222-4222-8222-222222222222", state: "awaiting_payment", deposit_amount_minor: "50001", currency: "THB" }] };
+      }
+      throw new Error("Unexpected query on first insert");
+    },
+  };
+  const created = await createBookingIntent(db, organizationId, valid());
+  assert.equal(created.duplicate, false);
+  assert.equal(created.id, "22222222-2222-4222-8222-222222222222");
+  assert.equal(typeof storedHash, "string");
+  assert.equal(storedHash.length, 64);
+
+  const retryDb = {
+    async query(sql, params) {
+      assert.equal(params[0], organizationId, "idempotency lookup must remain tenant-scoped");
+      if (sql.includes("INSERT INTO booking_intents")) return { rowCount: 0, rows: [] };
+      if (sql.includes("SELECT id,state,deposit_amount_minor,currency,request_sha256")) {
+        assert.equal(params[1], valid().idempotencyKey);
+        return { rowCount: 1, rows: [{
+          id: "22222222-2222-4222-8222-222222222222",
+          state: "awaiting_payment",
+          deposit_amount_minor: "50001",
+          currency: "THB",
+          request_sha256: storedHash,
+        }] };
+      }
+      throw new Error("Unexpected query during retry");
+    },
+  };
+  const retried = await createBookingIntent(retryDb, organizationId, valid());
+  assert.equal(retried.duplicate, true);
+  assert.equal(retried.id, created.id);
+  assert.equal(Object.hasOwn(retried, "request_sha256"), false);
+});
+
+test("booking intent idempotency rejects reuse of a key with different guest or stay details", async () => {
+  const organizationId = "33333333-3333-4333-8333-333333333333";
+  const db = {
+    async query(sql, params) {
+      assert.equal(params[0], organizationId);
+      if (sql.includes("INSERT INTO booking_intents")) return { rowCount: 0, rows: [] };
+      if (sql.includes("SELECT id,state,deposit_amount_minor,currency,request_sha256")) {
+        return { rowCount: 1, rows: [{
+          id: "44444444-4444-4444-8444-444444444444",
+          state: "awaiting_payment",
+          deposit_amount_minor: "50001",
+          currency: "THB",
+          request_sha256: "a".repeat(64),
+        }] };
+      }
+      throw new Error("Unexpected query");
+    },
+  };
+  await assert.rejects(
+    createBookingIntent(db, organizationId, { ...valid(), guestName: "Different Guest" }),
+    error => error.code === "BOOKING_IDEMPOTENCY_CONFLICT" && error.status === 409,
+  );
+});
+\n

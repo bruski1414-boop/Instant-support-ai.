@@ -337,6 +337,13 @@ async function recordBookingFulfilmentOutcome(db, organizationId, bookingId, ide
       [organizationId, bookingId],
     );
     if (!bookingResult.rowCount) throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+    if (bookingResult.rows[0].state !== "booking_pending") {
+      throw new PmsIntegrationError(
+        "BOOKING_STATE_MISMATCH",
+        "The booking is no longer awaiting a reservation outcome.",
+        409,
+      );
+    }
     const rowResult = await client.query(
       "SELECT status,idempotency_key,pms_booking_id FROM booking_fulfilment WHERE organization_id=$1 AND booking_id=$2 FOR UPDATE",
       [organizationId, bookingId],

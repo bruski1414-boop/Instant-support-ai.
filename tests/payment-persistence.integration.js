@@ -10,6 +10,8 @@ const {
   recordVerifiedDeposit,
   claimBookingFulfilment,
   markStaleBookingFulfilmentForReconciliation,
+  listBookingReconciliation,
+  resolveBookingReconciliation,
   recordBookingFulfilmentOutcome,
 } = require("../payment-persistence");
 const { createPaymentWebhookRequestHandler } = require("../payment-webhook");
@@ -73,6 +75,11 @@ async function run() {
   );
   organizationA = a.rows[0].id;
   organizationB = b.rows[0].id;
+  const staffUser = await pool.query(
+    "INSERT INTO users(organization_id,email,password_hash,role) VALUES($1,$2,'integration-test-hash','staff') RETURNING id",
+    [organizationA, "reconciliation-staff-" + tag + "@example.test"],
+  );
+  const staffUserId = staffUser.rows[0].id;
 
   const created = await createBookingIntent(pool, organizationA, bookingInput());
   assert.equal(created.duplicate, false);
@@ -348,11 +355,81 @@ async function run() {
   );
   assert.equal(staleBookingState.rows[0].state, "confirmed");
 
+  const staffNotFoundBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_staff_not_found_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, staffNotFoundBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(staffNotFoundBooking.id, {
+    eventId: "evt_staff_not_found_" + tag,
+    paymentId: "pay_staff_not_found_" + tag,
+  }));
+  await claimBookingFulfilment(pool, organizationA, staffNotFoundBooking.id);
+  await pool.query(
+    "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, staffNotFoundBooking.id],
+  );
+  const staffNotFoundSweep = await markStaleBookingFulfilmentForReconciliation(pool, organizationA, 900);
+  assert.equal(staffNotFoundSweep.updated, 1);
+  const queue = await listBookingReconciliation(pool, organizationA, 25);
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].booking_id, staffNotFoundBooking.id);
+  assert.equal(Object.hasOwn(queue[0], "guest_name"), false);
+  assert.equal(Object.hasOwn(queue[0], "guest_phone"), false);
+  const notFoundResolution = await resolveBookingReconciliation(
+    pool, organizationA, staffUserId, staffNotFoundBooking.id,
+    { resolution: "not_found", staffNote: "Checked the PMS directly; no matching reservation exists." },
+  );
+  assert.deepEqual(notFoundResolution, {
+    updated: true,
+    status: "failed",
+    pmsBookingId: null,
+  });
+  const notFoundState = await pool.query(
+    "SELECT b.state,f.status,f.failure_code FROM booking_intents b JOIN booking_fulfilment f ON f.organization_id=b.organization_id AND f.booking_id=b.id WHERE b.organization_id=$1 AND b.id=$2",
+    [organizationA, staffNotFoundBooking.id],
+  );
+  assert.equal(notFoundState.rows[0].state, "booking_failed");
+  assert.equal(notFoundState.rows[0].status, "failed");
+  assert.equal(notFoundState.rows[0].failure_code, "STAFF_VERIFIED_NOT_FOUND");
+
+  const staffConfirmedBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_staff_confirmed_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, staffConfirmedBooking.id);
+  await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(staffConfirmedBooking.id, {
+    eventId: "evt_staff_confirmed_" + tag,
+    paymentId: "pay_staff_confirmed_" + tag,
+  }));
+  await claimBookingFulfilment(pool, organizationA, staffConfirmedBooking.id);
+  await pool.query(
+    "UPDATE booking_fulfilment SET last_attempt_at=now()-interval '20 minutes' WHERE organization_id=$1 AND booking_id=$2",
+    [organizationA, staffConfirmedBooking.id],
+  );
+  const staffConfirmedSweep = await markStaleBookingFulfilmentForReconciliation(pool, organizationA, 900);
+  assert.equal(staffConfirmedSweep.updated, 1);
+  const confirmedResolution = await resolveBookingReconciliation(
+    pool, organizationA, staffUserId, staffConfirmedBooking.id,
+    { resolution: "confirmed", pmsBookingId: "PMS-STAFF-VERIFIED-" + tag, staffNote: "Verified matching reservation in the PMS." },
+  );
+  assert.equal(confirmedResolution.status, "confirmed");
+  assert.equal(confirmedResolution.pmsBookingId, "PMS-STAFF-VERIFIED-" + tag);
+  const reconciliationEvents = await pool.query(
+    "SELECT resolution,staff_note,actor_user_id FROM booking_reconciliation_events WHERE organization_id=$1 AND booking_id IN ($2,$3) ORDER BY resolution",
+    [organizationA, staffNotFoundBooking.id, staffConfirmedBooking.id],
+  );
+  assert.equal(reconciliationEvents.rowCount, 2);
+  assert.ok(reconciliationEvents.rows.every(row => row.actor_user_id === staffUserId && row.staff_note.length >= 5));
+  const auditEvents = await pool.query(
+    "SELECT action FROM audit_logs WHERE organization_id=$1 AND target_type='booking_fulfilment' AND target_id IN ($2,$3)",
+    [organizationA, staffNotFoundBooking.id, staffConfirmedBooking.id],
+  );
+  assert.equal(auditEvents.rowCount, 2);
+
   const savedEvents = await pool.query(
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],
   );
-  assert.equal(savedEvents.rows[0].count, 7);
+  assert.equal(savedEvents.rows[0].count, 9);
 }
 
 run()

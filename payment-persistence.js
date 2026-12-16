@@ -425,6 +425,9 @@ async function listBookingReconciliation(db, organizationId, limit = 50) {
       400,
     );
   }
+  // Refreshing the staff queue also discovers abandoned attempts. This is
+  // tenant-scoped and idempotent; it never submits or retries a PMS booking.
+  await markStaleBookingFulfilmentForReconciliation(db, organizationId, 900);
   const result = await db.query(
     `SELECT f.booking_id, f.status, f.failure_code, f.attempts,
             f.last_attempt_at, f.updated_at, b.check_in, b.check_out,

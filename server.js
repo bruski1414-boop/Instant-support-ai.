@@ -287,6 +287,16 @@ app.post("/api/admin/bookings/:id/reconciliation",requireDb,auth,role("owner","a
   r.json({resolved:true,reconciliation:result});
  }catch(e){n(e);}
 });
+app.get("/api/admin/bookings/:id/reconciliation",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(q.params.id))return r.status(400).json({error:"Invalid booking reference."});
+  const result=await db.query(
+   "SELECT a.outcome,a.evidence_reference,a.note,a.pms_booking_id,a.created_at,u.email AS resolved_by FROM booking_reconciliation_audit a JOIN users u ON u.id=a.actor_user_id WHERE a.organization_id=$1 AND a.booking_id=$2 ORDER BY a.created_at DESC LIMIT 20",
+   [q.actor.organization_id,q.params.id],
+  );
+  r.json({events:result.rows});
+ }catch(e){n(e);}
+});
 app.get("/api/admin/audit",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const x=await db.query("SELECT a.id,a.action,a.target_type,a.target_id,a.created_at,COALESCE(u.email,'system') AS actor_email FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id WHERE a.organization_id=$1 ORDER BY a.created_at DESC LIMIT 100",[q.actor.organization_id]);r.json({events:x.rows});}catch(e){n(e);}});
 app.get("/api/admin/users",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const x=await db.query("SELECT id,email,role,active,created_at FROM users WHERE organization_id=$1 ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'staff' THEN 2 ELSE 3 END,created_at",[q.actor.organization_id]);r.json({users:x.rows,currentUserId:q.actor.user_id});}catch(e){n(e);}});
 app.patch("/api/admin/users/:id",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(q.params.id))return r.status(400).json({error:"Invalid user reference."});if(typeof q.body?.active!=="boolean")return r.status(400).json({error:"Choose whether this account should be active."});if(q.params.id===q.actor.user_id)return r.status(400).json({error:"You cannot deactivate your own account."});const target=await db.query("SELECT id,role,active FROM users WHERE id=$1 AND organization_id=$2",[q.params.id,q.actor.organization_id]);if(!target.rowCount)return r.status(404).json({error:"Team member not found."});if(target.rows[0].role==="owner")return r.status(403).json({error:"The workspace owner account cannot be changed here."});if(q.actor.role!=="owner"&&target.rows[0].role!=="staff"&&target.rows[0].role!=="viewer")return r.status(403).json({error:"Only the workspace owner can change administrator access."});const c=await db.connect();try{await c.query("BEGIN");const x=await c.query("UPDATE users SET active=$1 WHERE id=$2 AND organization_id=$3 RETURNING id,email,role,active",[q.body.active,q.params.id,q.actor.organization_id]);if(!q.body.active)await c.query("DELETE FROM sessions WHERE user_id=$1",[q.params.id]);await c.query("INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'user',$4)",[q.actor.organization_id,q.actor.user_id,q.body.active?"user.activated":"user.deactivated",q.params.id]);await c.query("COMMIT");r.json({user:x.rows[0]});}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){n(e);}});

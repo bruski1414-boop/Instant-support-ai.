@@ -451,8 +451,8 @@ async function resolveBookingReconciliation(db, organizationId, actorUserId, boo
   const staffNote = typeof input?.staffNote === "string" ? input.staffNote.trim() : "";
   if (!db || typeof db.connect !== "function" ||
       typeof organizationId !== "string" || !organizationId.trim() ||
-      typeof actorUserId !== "string" || !/^[0-9a-f-]{36}$/i.test(actorUserId) ||
-      !/^[0-9a-f-]{36}$/i.test(bookingId || "") ||
+      typeof actorUserId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(actorUserId) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "") ||
       !["confirmed", "not_found"].includes(resolution) ||
       !requiredText(staffNote, 5, 500) ||
       (resolution === "confirmed" && !requiredText(pmsBookingId, 1, 200)) ||

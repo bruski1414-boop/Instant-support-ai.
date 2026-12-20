@@ -43,6 +43,7 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
 
   const totals = new Map();
   const byReference = new Map();
+  const adjustmentReferences = new Set();
   const bucket = (currency) => {
     if (!totals.has(currency)) totals.set(currency, {
       currency, providerVerifiedBookingsMinor: 0, providerVerifiedAddonsMinor: 0,
@@ -56,11 +57,15 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
   for (const event of scoped) {
     const key = event.evidenceLevel + ":" + event.externalReference;
     if (event.type === "refund" || event.type === "chargeback") {
+      if (typeof event.externalReference !== "string" || !event.externalReference.trim()) { excluded += 1; continue; }
+      const adjustmentKey = event.evidenceLevel + ":" + event.type + ":" + event.externalReference;
+      if (adjustmentReferences.has(adjustmentKey)) { excluded += 1; continue; }
       const original = byReference.get(event.evidenceLevel + ":" + event.originalExternalReference);
       if (!original || original.currency !== event.currency || original.remainingMinor < event.amountMinor) {
         excluded += 1;
         continue;
       }
+      adjustmentReferences.add(adjustmentKey);
       original.remainingMinor -= event.amountMinor;
       const row = bucket(event.currency);
       const prefix = event.evidenceLevel === "provider_verified" ? "providerVerified" : "hotelAttested";

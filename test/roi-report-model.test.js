@@ -31,6 +31,15 @@ test("deduplicates repeated event IDs within the organization", () => {
   assert.equal(report.excludedEventCount, 1);
 });
 
+test("deduplicates adjustment references even when provider event IDs differ", () => {
+  const booking = syntheticRoiEvents[0];
+  const refund = syntheticRoiEvents[2];
+  const duplicateRefund = { ...refund, eventId: "different-delivery-id" };
+  const report = aggregateHotelRoi({ ...window, events: [booking, refund, duplicateRefund] });
+  assert.equal(report.currencies[0].providerVerifiedAdjustmentsMinor, 5000);
+  assert.equal(report.excludedEventCount, 1);
+});
+
 test("uses an inclusive start and exclusive end reporting window", () => {
   const events = [
     { ...syntheticRoiEvents[0], eventId: "start", occurredAt: window.windowStart },

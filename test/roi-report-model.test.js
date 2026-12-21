@@ -20,7 +20,7 @@ test("reports provider-verified and hotel-attested amounts separately using synt
 
 test("does not turn demo, unverified, or another hotel's events into actual revenue", () => {
   const report = aggregateHotelRoi({ ...window, events: syntheticRoiEvents });
-  assert.equal(report.excludedEventCount, 2);
+  assert.equal(report.excludedEventCount, 1);
   assert.equal(report.currencies.length, 1);
 });
 

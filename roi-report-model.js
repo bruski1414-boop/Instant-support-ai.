@@ -23,11 +23,10 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
   for (const event of events) {
     if (!event || event.organizationId !== organizationId) continue;
     if (typeof event.eventId !== "string" || !event.eventId.trim()) throw new Error("Every scoped event requires an event ID.");
-    const dedupeKey = event.eventId;
-    if (seen.has(dedupeKey)) { excluded += 1; continue; }
-    seen.add(dedupeKey);
     const at = validDate(event.occurredAt);
     if (at < start || at >= end) continue;
+    if (seen.has(event.eventId)) { excluded += 1; continue; }
+    seen.add(event.eventId);
     if (!TYPES.has(event.type) || !EVIDENCE.has(event.evidenceLevel) ||
         !Number.isSafeInteger(event.amountMinor) || event.amountMinor <= 0 ||
         typeof event.currency !== "string" || !CURRENCY.test(event.currency)) {
@@ -38,8 +37,17 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
       excluded += 1;
       continue;
     }
-    scoped.push(event);
+    scoped.push({ event, at });
   }
+
+  // Process financial lifecycle events chronologically, with original charges
+  // before adjustments at an identical timestamp. This makes input ordering
+  // irrelevant and prevents a refund from being rejected merely because a
+  // caller supplied it before its original booking/payment event.
+  scoped.sort((a, b) => a.at - b.at ||
+    ((a.event.type === "refund" || a.event.type === "chargeback") ? 1 : 0) -
+    ((b.event.type === "refund" || b.event.type === "chargeback") ? 1 : 0) ||
+    a.event.eventId.localeCompare(b.event.eventId));
 
   const totals = new Map();
   const byReference = new Map();
@@ -54,10 +62,15 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
     return totals.get(currency);
   };
 
-  for (const event of scoped) {
+  for (const item of scoped) {
+    const event = item.event;
     const key = event.evidenceLevel + ":" + event.externalReference;
     if (event.type === "refund" || event.type === "chargeback") {
-      if (typeof event.externalReference !== "string" || !event.externalReference.trim()) { excluded += 1; continue; }
+      if (typeof event.externalReference !== "string" || !event.externalReference.trim() ||
+          typeof event.originalExternalReference !== "string" || !event.originalExternalReference.trim()) {
+        excluded += 1;
+        continue;
+      }
       const adjustmentKey = event.evidenceLevel + ":" + event.type + ":" + event.externalReference;
       if (adjustmentReferences.has(adjustmentKey)) { excluded += 1; continue; }
       const original = byReference.get(event.evidenceLevel + ":" + event.originalExternalReference);
@@ -72,7 +85,8 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
       row[prefix + "AdjustmentsMinor"] += event.amountMinor;
       continue;
     }
-    if (!["booking_confirmed", "addon_paid"].includes(event.type) || typeof event.externalReference !== "string" || !event.externalReference.trim()) {
+    if (![ "booking_confirmed", "addon_paid" ].includes(event.type) ||
+        typeof event.externalReference !== "string" || !event.externalReference.trim()) {
       excluded += 1;
       continue;
     }

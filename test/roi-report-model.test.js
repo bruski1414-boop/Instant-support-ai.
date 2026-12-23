@@ -49,6 +49,26 @@ test("uses an inclusive start and exclusive end reporting window", () => {
   assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
 });
 
+test("does not let an out-of-window duplicate suppress an in-window event", () => {
+  const booking = syntheticRoiEvents[0];
+  const events = [
+    { ...booking, occurredAt: "2026-11-30T23:59:59Z" },
+    { ...booking, occurredAt: window.windowStart }
+  ];
+  const report = aggregateHotelRoi({ ...window, events });
+  assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
+  assert.equal(report.excludedEventCount, 0);
+});
+
+test("applies refunds after original charges regardless of input array order", () => {
+  const booking = syntheticRoiEvents[0];
+  const refund = syntheticRoiEvents[2];
+  const report = aggregateHotelRoi({ ...window, events: [refund, booking] });
+  assert.equal(report.currencies[0].providerVerifiedAdjustmentsMinor, 5000);
+  assert.equal(report.currencies[0].verifiedNetMinor, 245000);
+  assert.equal(report.excludedEventCount, 0);
+});
+
 test("never invents influenced-conversation or staff-time metrics", () => {
   const report = aggregateHotelRoi({ ...window, events: syntheticRoiEvents });
   assert.equal(report.influencedConversations, null);

@@ -25,8 +25,6 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
     if (typeof event.eventId !== "string" || !event.eventId.trim()) throw new Error("Every scoped event requires an event ID.");
     const at = validDate(event.occurredAt);
     if (at < start || at >= end) continue;
-    if (seen.has(event.eventId)) { excluded += 1; continue; }
-    seen.add(event.eventId);
     if (!TYPES.has(event.type) || !EVIDENCE.has(event.evidenceLevel) ||
         !Number.isSafeInteger(event.amountMinor) || event.amountMinor <= 0 ||
         typeof event.currency !== "string" || !CURRENCY.test(event.currency)) {
@@ -37,6 +35,8 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
       excluded += 1;
       continue;
     }
+    if (seen.has(event.eventId)) { excluded += 1; continue; }
+    seen.add(event.eventId);
     scoped.push({ event, at });
   }
 

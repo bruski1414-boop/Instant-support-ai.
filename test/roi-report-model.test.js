@@ -49,6 +49,14 @@ test("uses an inclusive start and exclusive end reporting window", () => {
   assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
 });
 
+test("demo or invalid evidence cannot suppress a verified event sharing an ID", () => {
+  const booking = syntheticRoiEvents[0];
+  const demo = { ...booking, evidenceLevel: "demo_fixture" };
+  const report = aggregateHotelRoi({ ...window, events: [demo, booking] });
+  assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
+  assert.equal(report.excludedEventCount, 1);
+});
+
 test("does not let an out-of-window duplicate suppress an in-window event", () => {
   const booking = syntheticRoiEvents[0];
   const events = [

@@ -1,6 +1,7 @@
 "use strict";
 
-const TYPES = new Set(["booking_confirmed", "addon_paid", "refund", "chargeback"]);
+const TYPES = new Set(["booking_confirmed", "payment_settled", "addon_paid", "refund", "chargeback"]);
+const COLLECTED_TYPES = new Set(["payment_settled", "addon_paid"]);
 const EVIDENCE = new Set(["provider_verified", "hotel_attested", "demo_fixture", "unverified"]);
 const CURRENCY = /^[A-Z]{3}$/;
 
@@ -41,9 +42,8 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
   }
 
   // Process financial lifecycle events chronologically, with original charges
-  // before adjustments at an identical timestamp. This makes input ordering
-  // irrelevant and prevents a refund from being rejected merely because a
-  // caller supplied it before its original booking/payment event.
+  // before adjustments at identical timestamps. Booking value is not cash
+  // collected: only settled payments and paid add-ons enter collected totals.
   scoped.sort((a, b) => a.at - b.at ||
     ((a.event.type === "refund" || a.event.type === "chargeback") ? 1 : 0) -
     ((b.event.type === "refund" || b.event.type === "chargeback") ? 1 : 0) ||
@@ -54,26 +54,35 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
   const adjustmentReferences = new Set();
   const bucket = (currency) => {
     if (!totals.has(currency)) totals.set(currency, {
-      currency, providerVerifiedBookingsMinor: 0, providerVerifiedAddonsMinor: 0,
-      providerVerifiedAdjustmentsMinor: 0, hotelAttestedBookingsMinor: 0,
-      hotelAttestedAddonsMinor: 0, hotelAttestedAdjustmentsMinor: 0,
-      veyraLinkedHotelAttestedMinor: 0, verifiedNetMinor: 0, hotelAttestedNetMinor: 0
+      currency,
+      providerVerifiedBookingValueMinor: 0,
+      providerVerifiedPaymentsMinor: 0,
+      providerVerifiedAddonsMinor: 0,
+      providerVerifiedAdjustmentsMinor: 0,
+      providerVerifiedCollectedNetMinor: 0,
+      hotelAttestedBookingValueMinor: 0,
+      hotelAttestedPaymentsMinor: 0,
+      hotelAttestedAddonsMinor: 0,
+      hotelAttestedAdjustmentsMinor: 0,
+      hotelAttestedCollectedNetMinor: 0,
+      veyraLinkedHotelAttestedBookingValueMinor: 0,
+      veyraLinkedHotelAttestedCollectedMinor: 0
     });
     return totals.get(currency);
   };
 
   for (const item of scoped) {
     const event = item.event;
-    const key = event.evidenceLevel + ":" + event.externalReference;
     if (event.type === "refund" || event.type === "chargeback") {
-      if (typeof event.externalReference !== "string" || !event.externalReference.trim() ||
+      if (!COLLECTED_TYPES.has(event.originalType) ||
+          typeof event.externalReference !== "string" || !event.externalReference.trim() ||
           typeof event.originalExternalReference !== "string" || !event.originalExternalReference.trim()) {
         excluded += 1;
         continue;
       }
       const adjustmentKey = event.evidenceLevel + ":" + event.type + ":" + event.externalReference;
       if (adjustmentReferences.has(adjustmentKey)) { excluded += 1; continue; }
-      const original = byReference.get(event.evidenceLevel + ":" + event.originalExternalReference);
+      const original = byReference.get(event.evidenceLevel + ":" + event.originalType + ":" + event.originalExternalReference);
       if (!original || original.currency !== event.currency || original.remainingMinor < event.amountMinor) {
         excluded += 1;
         continue;
@@ -85,24 +94,37 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
       row[prefix + "AdjustmentsMinor"] += event.amountMinor;
       continue;
     }
-    if (![ "booking_confirmed", "addon_paid" ].includes(event.type) ||
+
+    if (!["booking_confirmed", "payment_settled", "addon_paid"].includes(event.type) ||
         typeof event.externalReference !== "string" || !event.externalReference.trim()) {
       excluded += 1;
       continue;
     }
-    if (byReference.has(key)) { excluded += 1; continue; }
-    byReference.set(key, { currency: event.currency, remainingMinor: event.amountMinor });
+    const referenceKey = event.evidenceLevel + ":" + event.type + ":" + event.externalReference;
+    if (byReference.has(referenceKey)) { excluded += 1; continue; }
+    if (COLLECTED_TYPES.has(event.type)) {
+      byReference.set(referenceKey, { currency: event.currency, remainingMinor: event.amountMinor });
+    }
     const row = bucket(event.currency);
     const prefix = event.evidenceLevel === "provider_verified" ? "providerVerified" : "hotelAttested";
-    row[prefix + (event.type === "booking_confirmed" ? "BookingsMinor" : "AddonsMinor")] += event.amountMinor;
-    if (event.evidenceLevel === "hotel_attested" && typeof event.conversationId === "string" && event.conversationId) {
-      row.veyraLinkedHotelAttestedMinor += event.amountMinor;
+    if (event.type === "booking_confirmed") {
+      row[prefix + "BookingValueMinor"] += event.amountMinor;
+      if (event.evidenceLevel === "hotel_attested" && typeof event.conversationId === "string" && event.conversationId) {
+        row.veyraLinkedHotelAttestedBookingValueMinor += event.amountMinor;
+      }
+    } else {
+      row[prefix + (event.type === "payment_settled" ? "PaymentsMinor" : "AddonsMinor")] += event.amountMinor;
+      if (event.evidenceLevel === "hotel_attested" && typeof event.conversationId === "string" && event.conversationId) {
+        row.veyraLinkedHotelAttestedCollectedMinor += event.amountMinor;
+      }
     }
   }
 
   const reports = [...totals.values()].map(row => {
-    row.verifiedNetMinor = row.providerVerifiedBookingsMinor + row.providerVerifiedAddonsMinor - row.providerVerifiedAdjustmentsMinor;
-    row.hotelAttestedNetMinor = row.hotelAttestedBookingsMinor + row.hotelAttestedAddonsMinor - row.hotelAttestedAdjustmentsMinor;
+    row.providerVerifiedCollectedNetMinor =
+      row.providerVerifiedPaymentsMinor + row.providerVerifiedAddonsMinor - row.providerVerifiedAdjustmentsMinor;
+    row.hotelAttestedCollectedNetMinor =
+      row.hotelAttestedPaymentsMinor + row.hotelAttestedAddonsMinor - row.hotelAttestedAdjustmentsMinor;
     return Object.freeze(row);
   }).sort((a, b) => a.currency.localeCompare(b.currency));
 

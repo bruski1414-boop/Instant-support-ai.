@@ -102,6 +102,29 @@ test("does not allow a refund to treat confirmed booking value as collected paym
   assert.equal(report.excludedEventCount, 1);
 });
 
+test("excludes refunds that exceed the remaining settled amount", () => {
+  const payment = syntheticRoiEvents[1];
+  const oversizedRefund = {
+    ...syntheticRoiEvents[3],
+    eventId: "oversized-refund",
+    amountMinor: payment.amountMinor + 1
+  };
+  const report = aggregateHotelRoi({ ...window, events: [payment, oversizedRefund] });
+  assert.equal(report.currencies[0].providerVerifiedAdjustmentsMinor, 0);
+  assert.equal(report.currencies[0].providerVerifiedCollectedNetMinor, 50000);
+  assert.equal(report.excludedEventCount, 1);
+});
+
+test("keeps currencies separate instead of combining incomparable amounts", () => {
+  const eurPayment = syntheticRoiEvents[1];
+  const usdPayment = { ...eurPayment, eventId: "usd-payment", externalReference: "SYNTH-PAY-USD", currency: "USD" };
+  const report = aggregateHotelRoi({ ...window, events: [eurPayment, usdPayment] });
+  assert.equal(report.currencies.length, 2);
+  assert.deepEqual(report.currencies.map(row => row.currency), ["EUR", "USD"]);
+  assert.equal(report.currencies.find(row => row.currency === "EUR").providerVerifiedCollectedNetMinor, 50000);
+  assert.equal(report.currencies.find(row => row.currency === "USD").providerVerifiedCollectedNetMinor, 50000);
+});
+
 test("never invents influenced-conversation or staff-time metrics", () => {
   const report = aggregateHotelRoi({ ...window, events: syntheticRoiEvents });
   assert.equal(report.influencedConversations, null);

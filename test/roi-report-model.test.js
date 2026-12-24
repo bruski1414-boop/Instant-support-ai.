@@ -136,3 +136,25 @@ test("rejects invalid tenant scope and invalid reporting windows", () => {
   assert.throws(() => aggregateHotelRoi({ ...window, organizationId: "", events: [] }));
   assert.throws(() => aggregateHotelRoi({ ...window, windowStart: window.windowEnd, events: [] }));
 });
+
+test("does not apply hotel-attested adjustments to provider-verified payments", () => {
+  const payment = syntheticRoiEvents[1];
+  const hotelRefund = {
+    ...syntheticRoiEvents[3],
+    eventId: "hotel-attested-refund",
+    evidenceLevel: "hotel_attested"
+  };
+  const report = aggregateHotelRoi({ ...window, events: [payment, hotelRefund] });
+  assert.equal(report.currencies[0].providerVerifiedAdjustmentsMinor, 0);
+  assert.equal(report.currencies[0].providerVerifiedCollectedNetMinor, 50000);
+  assert.equal(report.excludedEventCount, 1);
+});
+
+test("does not apply an adjustment in a different currency", () => {
+  const payment = syntheticRoiEvents[1];
+  const usdRefund = { ...syntheticRoiEvents[3], eventId: "usd-refund", currency: "USD" };
+  const report = aggregateHotelRoi({ ...window, events: [payment, usdRefund] });
+  assert.equal(report.currencies.find(row => row.currency === "EUR").providerVerifiedAdjustmentsMinor, 0);
+  assert.equal(report.currencies.find(row => row.currency === "EUR").providerVerifiedCollectedNetMinor, 50000);
+  assert.equal(report.excludedEventCount, 1);
+});

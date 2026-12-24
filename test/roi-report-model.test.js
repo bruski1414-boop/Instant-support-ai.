@@ -7,15 +7,26 @@ const { syntheticRoiEvents } = require("../test/fixtures/roi-demo-fixtures");
 
 const window = { organizationId: "hotel-northstar-demo", windowStart: "2026-12-01T00:00:00Z", windowEnd: "2027-01-01T00:00:00Z" };
 
-test("reports provider-verified and hotel-attested amounts separately using synthetic fixtures", () => {
+test("reports confirmed booking value separately from settled payments and paid add-ons", () => {
   const report = aggregateHotelRoi({ ...window, events: syntheticRoiEvents });
   const eur = report.currencies.find(row => row.currency === "EUR");
-  assert.equal(eur.providerVerifiedBookingsMinor, 250000);
+  assert.equal(eur.providerVerifiedBookingValueMinor, 250000);
+  assert.equal(eur.providerVerifiedPaymentsMinor, 50000);
   assert.equal(eur.providerVerifiedAddonsMinor, 2500);
   assert.equal(eur.providerVerifiedAdjustmentsMinor, 5000);
-  assert.equal(eur.verifiedNetMinor, 247500);
-  assert.equal(eur.hotelAttestedBookingsMinor, 100000);
-  assert.equal(eur.veyraLinkedHotelAttestedMinor, 100000);
+  assert.equal(eur.providerVerifiedCollectedNetMinor, 47500);
+  assert.equal(eur.hotelAttestedBookingValueMinor, 100000);
+  assert.equal(eur.veyraLinkedHotelAttestedBookingValueMinor, 100000);
+  assert.equal(eur.veyraLinkedHotelAttestedCollectedMinor, 0);
+});
+
+test("a confirmed reservation is booking value, not proof that money was collected", () => {
+  const booking = syntheticRoiEvents[0];
+  const report = aggregateHotelRoi({ ...window, events: [booking] });
+  const eur = report.currencies[0];
+  assert.equal(eur.providerVerifiedBookingValueMinor, 250000);
+  assert.equal(eur.providerVerifiedPaymentsMinor, 0);
+  assert.equal(eur.providerVerifiedCollectedNetMinor, 0);
 });
 
 test("does not turn demo, unverified, or another hotel's events into actual revenue", () => {
@@ -27,15 +38,15 @@ test("does not turn demo, unverified, or another hotel's events into actual reve
 test("deduplicates repeated event IDs within the organization", () => {
   const events = [syntheticRoiEvents[0], { ...syntheticRoiEvents[0] }];
   const report = aggregateHotelRoi({ ...window, events });
-  assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
+  assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, 250000);
   assert.equal(report.excludedEventCount, 1);
 });
 
 test("deduplicates adjustment references even when provider event IDs differ", () => {
-  const booking = syntheticRoiEvents[0];
-  const refund = syntheticRoiEvents[2];
+  const payment = syntheticRoiEvents[1];
+  const refund = syntheticRoiEvents[3];
   const duplicateRefund = { ...refund, eventId: "different-delivery-id" };
-  const report = aggregateHotelRoi({ ...window, events: [booking, refund, duplicateRefund] });
+  const report = aggregateHotelRoi({ ...window, events: [payment, refund, duplicateRefund] });
   assert.equal(report.currencies[0].providerVerifiedAdjustmentsMinor, 5000);
   assert.equal(report.excludedEventCount, 1);
 });
@@ -46,14 +57,14 @@ test("uses an inclusive start and exclusive end reporting window", () => {
     { ...syntheticRoiEvents[0], eventId: "end", occurredAt: window.windowEnd }
   ];
   const report = aggregateHotelRoi({ ...window, events });
-  assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
+  assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, 250000);
 });
 
 test("demo or invalid evidence cannot suppress a verified event sharing an ID", () => {
   const booking = syntheticRoiEvents[0];
   const demo = { ...booking, evidenceLevel: "demo_fixture" };
   const report = aggregateHotelRoi({ ...window, events: [demo, booking] });
-  assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
+  assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, 250000);
   assert.equal(report.excludedEventCount, 1);
 });
 
@@ -64,17 +75,31 @@ test("does not let an out-of-window duplicate suppress an in-window event", () =
     { ...booking, occurredAt: window.windowStart }
   ];
   const report = aggregateHotelRoi({ ...window, events });
-  assert.equal(report.currencies[0].providerVerifiedBookingsMinor, 250000);
+  assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, 250000);
   assert.equal(report.excludedEventCount, 0);
 });
 
-test("applies refunds after original charges regardless of input array order", () => {
-  const booking = syntheticRoiEvents[0];
-  const refund = syntheticRoiEvents[2];
-  const report = aggregateHotelRoi({ ...window, events: [refund, booking] });
+test("applies refunds after settled payments regardless of input array order", () => {
+  const payment = syntheticRoiEvents[1];
+  const refund = syntheticRoiEvents[3];
+  const report = aggregateHotelRoi({ ...window, events: [refund, payment] });
   assert.equal(report.currencies[0].providerVerifiedAdjustmentsMinor, 5000);
-  assert.equal(report.currencies[0].verifiedNetMinor, 245000);
+  assert.equal(report.currencies[0].providerVerifiedCollectedNetMinor, 45000);
   assert.equal(report.excludedEventCount, 0);
+});
+
+test("does not allow a refund to treat confirmed booking value as collected payment", () => {
+  const booking = syntheticRoiEvents[0];
+  const invalidRefund = {
+    ...syntheticRoiEvents[3],
+    eventId: "refund-booking-value",
+    originalType: "booking_confirmed",
+    originalExternalReference: booking.externalReference
+  };
+  const report = aggregateHotelRoi({ ...window, events: [booking, invalidRefund] });
+  assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, 250000);
+  assert.equal(report.currencies[0].providerVerifiedAdjustmentsMinor, 0);
+  assert.equal(report.excludedEventCount, 1);
 });
 
 test("never invents influenced-conversation or staff-time metrics", () => {

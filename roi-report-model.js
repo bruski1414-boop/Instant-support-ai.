@@ -41,17 +41,62 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
     scoped.push({ event, at });
   }
 
-  // Process financial lifecycle events chronologically, with original charges
-  // before adjustments at identical timestamps. Booking value is not cash
-  // collected: only settled payments and paid add-ons enter collected totals.
-  scoped.sort((a, b) => a.at - b.at ||
+  // Rebuild the remaining balance of eligible collections from before this
+  // reporting window. This lets a refund in the current window refer to a
+  // payment settled in an earlier window without counting that old payment
+  // again in current-period cash totals.
+  const lifecycleOrder = (a, b) => a.at - b.at ||
     ((a.event.type === "refund" || a.event.type === "chargeback") ? 1 : 0) -
     ((b.event.type === "refund" || b.event.type === "chargeback") ? 1 : 0) ||
-    a.event.eventId.localeCompare(b.event.eventId));
+    a.event.eventId.localeCompare(b.event.eventId);
+  const historical = [];
+  for (const event of events) {
+    if (!event || event.organizationId !== organizationId) continue;
+    const at = validDate(event.occurredAt);
+    if (at >= start) continue;
+    if (!TYPES.has(event.type) ||
+        !["provider_verified", "hotel_attested"].includes(event.evidenceLevel) ||
+        !Number.isSafeInteger(event.amountMinor) || event.amountMinor <= 0 ||
+        typeof event.currency !== "string" || !CURRENCY.test(event.currency)) continue;
+    historical.push({ event, at });
+  }
+  historical.sort(lifecycleOrder);
 
-  const totals = new Map();
   const byReference = new Map();
   const adjustmentReferences = new Set();
+  const historicalEventIds = new Set();
+  for (const item of historical) {
+    const event = item.event;
+    if (typeof event.eventId !== "string" || !event.eventId.trim() ||
+        historicalEventIds.has(event.eventId)) continue;
+    historicalEventIds.add(event.eventId);
+
+    if (COLLECTED_TYPES.has(event.type)) {
+      if (typeof event.externalReference !== "string" || !event.externalReference.trim()) continue;
+      const key = event.evidenceLevel + ":" + event.type + ":" + event.externalReference;
+      if (byReference.has(key)) byReference.set(key, null);
+      else byReference.set(key, { currency: event.currency, remainingMinor: event.amountMinor });
+      continue;
+    }
+
+    if (event.type !== "refund" && event.type !== "chargeback") continue;
+    if (!COLLECTED_TYPES.has(event.originalType) ||
+        typeof event.externalReference !== "string" || !event.externalReference.trim() ||
+        typeof event.originalExternalReference !== "string" || !event.originalExternalReference.trim()) continue;
+    const adjustmentKey = event.evidenceLevel + ":" + event.type + ":" + event.externalReference;
+    if (adjustmentReferences.has(adjustmentKey)) continue;
+    const original = byReference.get(event.evidenceLevel + ":" + event.originalType + ":" + event.originalExternalReference);
+    if (!original || original.currency !== event.currency || original.remainingMinor < event.amountMinor) continue;
+    adjustmentReferences.add(adjustmentKey);
+    original.remainingMinor -= event.amountMinor;
+  }
+
+  // Process in-window lifecycle events chronologically, with original charges
+  // before adjustments at identical timestamps. Only in-window events affect
+  // this period's totals; historical events above are validation context only.
+  scoped.sort(lifecycleOrder);
+
+  const totals = new Map();
   const bucket = (currency) => {
     if (!totals.has(currency)) totals.set(currency, {
       currency,

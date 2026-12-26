@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, fix/pms-credential-size-validation, feat/evidence-backed-roi-report-model]
 
 jobs:
   test:

@@ -21,7 +21,6 @@ function validateCredentials(value) {
     }
     const field = descriptor.value;
     if (!(typeof field === "string" || typeof field === "number" || typeof field === "boolean") ||
-        (typeof field === "string" && field.length > 4096) ||
         (typeof field === "number" && !Number.isFinite(field))) {
       throw new Error("PMS credentials contain an unsupported field.");
     }
@@ -29,9 +28,15 @@ function validateCredentials(value) {
       value: field, enumerable: true, writable: true, configurable: true,
     });
   }
+
+  // Enforce the aggregate bound before the per-field bound so oversized
+  // payloads fail with the same deterministic limit error.
   const serialized = JSON.stringify(normalized);
   if (!serialized || Buffer.byteLength(serialized, "utf8") > 12 * 1024) {
     throw new Error("PMS credentials exceed the 12 KB limit.");
+  }
+  if (keys.some(key => typeof normalized[key] === "string" && normalized[key].length > 4096)) {
+    throw new Error("PMS credentials contain an unsupported field.");
   }
   return normalized;
 }

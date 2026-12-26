@@ -176,9 +176,9 @@ test("prior-window refunds reduce the remaining balance available to current-win
   const earlierRefund = { ...syntheticRoiEvents[3], externalReference: "SYNTH-REFUND-PRIOR", amountMinor: 30000, occurredAt: "2026-11-25T10:00:00Z" };
   const currentRefund = { ...syntheticRoiEvents[3], externalReference: "SYNTH-REFUND-CURRENT", amountMinor: 25000, occurredAt: "2026-12-05T10:00:00Z" };
   const report = aggregateHotelRoi({ ...window, events: [payment, earlierRefund, currentRefund] });
-  const eur = report.currencies[0];
-  assert.equal(eur.providerVerifiedPaymentsMinor, 0);
-  assert.equal(eur.providerVerifiedAdjustmentsMinor, 0);
-  assert.equal(eur.providerVerifiedCollectedNetMinor, 0);
+  // No eligible in-window financial event remains: the only current-window
+  // adjustment is rejected because an earlier refund exhausted the payment.
+  // The report therefore has no currency bucket rather than a fabricated zero row.
+  assert.equal(report.currencies.length, 0);
   assert.equal(report.excludedEventCount, 1);
 });

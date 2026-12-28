@@ -119,3 +119,25 @@ test("rejects invalid organization scopes and reporting windows", () => {
   assert.throws(() => attributeConfirmedBookings({ ...window, windowStart: window.windowEnd, enquiries, bookings }));
   assert.throws(() => attributeConfirmedBookings({ ...window, enquiries: {}, bookings }));
 });
+
+test("requires timezone-qualified ISO timestamps for reporting windows", () => {
+  assert.throws(() => attributeConfirmedBookings({
+    ...window, windowStart: "2026-12-01T00:00:00", enquiries, bookings
+  }), /timezone-qualified/);
+});
+
+test("rejects organization-scoped bookings with missing or timezone-naive confirmation timestamps", () => {
+  for (const confirmedAt of [undefined, "2026-12-05T10:00:00", 1796464800000]) {
+    const invalid = { ...bookings[0], bookingReference: "booking_invalid_time", confirmedAt };
+    assert.throws(() => attributeConfirmedBookings({ ...window, enquiries, bookings: [invalid] }), /timezone-qualified/);
+  }
+});
+
+test("does not accept numeric or timezone-naive hotel attestation timestamps", () => {
+  for (const attestedAt of [1796554800000, "2026-12-06T11:00:00"]) {
+    const invalid = { ...bookings[1], bookingReference: "booking_invalid_attestation", attestedAt };
+    const report = attributeConfirmedBookings({ ...window, enquiries, bookings: [invalid] });
+    assert.equal(report.attributedBookingCount, 0);
+    assert.equal(report.unattributedBookingCount, 1);
+  }
+});

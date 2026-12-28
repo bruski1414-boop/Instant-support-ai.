@@ -1,11 +1,22 @@
 "use strict";
 
+const ISO_TIMESTAMP_WITH_ZONE = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/;
+
 function timestamp(value, field) {
+  if (typeof value !== "string" || !ISO_TIMESTAMP_WITH_ZONE.test(value)) {
+    throw new Error(`A valid timezone-qualified ${field} timestamp is required.`);
+  }
   const parsed = Date.parse(value);
-  if (typeof value !== "string" || !Number.isFinite(parsed)) {
-    throw new Error(`A valid ${field} timestamp is required.`);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`A valid timezone-qualified ${field} timestamp is required.`);
   }
   return parsed;
+}
+
+function tryTimestamp(value) {
+  if (typeof value !== "string" || !ISO_TIMESTAMP_WITH_ZONE.test(value)) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function nonEmpty(value) {
@@ -34,16 +45,18 @@ function attributeConfirmedBookings({ organizationId, windowStart, windowEnd, en
     enquiryRefs.set(ref, (enquiryRefs.get(ref) || 0) + 1);
   }
 
-  const scoped = bookings.filter(booking =>
-    booking && booking.organizationId === organizationId &&
-    typeof booking.confirmedAt === "string" &&
-    Number.isFinite(Date.parse(booking.confirmedAt)) &&
-    Date.parse(booking.confirmedAt) >= start &&
-    Date.parse(booking.confirmedAt) < end
-  );
+  const scoped = [];
+  for (const booking of bookings) {
+    if (!booking || booking.organizationId !== organizationId) continue;
+    const confirmedAt = tryTimestamp(booking.confirmedAt);
+    if (confirmedAt === null) {
+      throw new Error("Every organization-scoped booking requires a timezone-qualified confirmation timestamp.");
+    }
+    if (confirmedAt >= start && confirmedAt < end) scoped.push({ booking, confirmedAt });
+  }
 
   const bookingRefCounts = new Map();
-  for (const booking of scoped) {
+  for (const { booking } of scoped) {
     if (nonEmpty(booking.bookingReference)) {
       const ref = booking.bookingReference.trim();
       bookingRefCounts.set(ref, (bookingRefCounts.get(ref) || 0) + 1);
@@ -54,7 +67,7 @@ function attributeConfirmedBookings({ organizationId, windowStart, windowEnd, en
   let unattributedBookingCount = 0;
   let excludedBookingCount = 0;
 
-  for (const booking of scoped) {
+  for (const { booking, confirmedAt } of scoped) {
     if (booking.status !== "confirmed" ||
         !nonEmpty(booking.bookingReference) ||
         !nonEmpty(booking.evidenceLevel) ||
@@ -76,7 +89,7 @@ function attributeConfirmedBookings({ organizationId, windowStart, windowEnd, en
       booking.evidenceLevel === "hotel_attested" &&
       booking.attributionMethod === "hotel_attested" &&
       nonEmpty(booking.attestedBy) &&
-      Number.isFinite(Date.parse(booking.attestedAt));
+      tryTimestamp(booking.attestedAt) !== null;
 
     if (!providerEvidence && !hotelEvidence) {
       unattributedBookingCount += 1;
@@ -98,7 +111,7 @@ function attributeConfirmedBookings({ organizationId, windowStart, windowEnd, en
       bookingReference,
       enquiryReference,
       attributionType: providerEvidence ? "provider_correlated" : "hotel_attested",
-      confirmedAt: new Date(Date.parse(booking.confirmedAt)).toISOString()
+      confirmedAt: new Date(confirmedAt).toISOString()
     }));
   }
 

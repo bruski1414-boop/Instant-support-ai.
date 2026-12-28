@@ -13,6 +13,10 @@ Two evidence paths are supported:
 
 A status other than `confirmed`, an unsupported evidence/method pairing, duplicate booking references, ambiguous enquiry references, or a cross-organization reference cannot create an attribution.
 
+## Timestamp and reporting rules
+
+All reporting-window and confirmation/attestation timestamps must be ISO 8601 date-times with an explicit timezone (`Z` or a numeric UTC offset). Date-only values, timezone-naive date-times, and numeric epoch values are rejected. Invalid organization-scoped booking confirmation timestamps fail closed rather than silently disappearing from the report.
+
 The reporting interval is UTC and half-open: `[windowStart, windowEnd)`, based on `confirmedAt`. Enquiry records may predate the reporting interval because the enquiry can precede the booking.
 
 ## Explicit non-rules

@@ -119,3 +119,50 @@ test("rejects invalid organization scopes and reporting windows", () => {
   assert.throws(() => attributeConfirmedBookings({ ...window, windowStart: window.windowEnd, enquiries, bookings }));
   assert.throws(() => attributeConfirmedBookings({ ...window, enquiries: {}, bookings }));
 });
+
+test("requires timezone-qualified ISO timestamps for reporting windows", () => {
+  assert.throws(() => attributeConfirmedBookings({
+    ...window, windowStart: "2026-12-01T00:00:00", enquiries, bookings
+  }), /timezone-qualified/);
+});
+
+test("rejects organization-scoped bookings with missing or timezone-naive confirmation timestamps", () => {
+  for (const confirmedAt of [undefined, "2026-12-05T10:00:00", 1796464800000]) {
+    const invalid = { ...bookings[0], bookingReference: "booking_invalid_time", confirmedAt };
+    assert.throws(() => attributeConfirmedBookings({ ...window, enquiries, bookings: [invalid] }), /timezone-qualified/);
+  }
+});
+
+test("does not accept numeric or timezone-naive hotel attestation timestamps", () => {
+  for (const attestedAt of [1796554800000, "2026-12-06T11:00:00"]) {
+    const invalid = { ...bookings[1], bookingReference: "booking_invalid_attestation", attestedAt };
+    const report = attributeConfirmedBookings({ ...window, enquiries, bookings: [invalid] });
+    assert.equal(report.attributedBookingCount, 0);
+    assert.equal(report.unattributedBookingCount, 1);
+  }
+});
+
+test("rejects syntactically shaped but impossible ISO timestamps", () => {
+  assert.throws(() => attributeConfirmedBookings({
+    ...window, windowStart: "2026-13-40T00:00:00Z", enquiries, bookings
+  }), /timezone-qualified/);
+});
+
+test("normalizes timezone-offset timestamps to UTC before applying the reporting window", () => {
+  const offsetWindow = {
+    ...window,
+    windowStart: "2026-12-01T01:00:00+01:00",
+    windowEnd: "2027-01-01T01:00:00+01:00"
+  };
+  const offsetBooking = {
+    ...bookings[0],
+    bookingReference: "booking_offset",
+    confirmedAt: "2026-12-05T11:00:00+01:00"
+  };
+  const report = attributeConfirmedBookings({
+    ...offsetWindow, enquiries, bookings: [offsetBooking]
+  });
+  assert.equal(report.attributedBookingCount, 1);
+  assert.equal(report.attributions[0].confirmedAt, "2026-12-05T10:00:00.000Z");
+  assert.equal(report.windowStart, "2026-12-01T00:00:00.000Z");
+});

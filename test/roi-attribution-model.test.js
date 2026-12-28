@@ -147,3 +147,22 @@ test("rejects syntactically shaped but impossible ISO timestamps", () => {
     ...window, windowStart: "2026-13-40T00:00:00Z", enquiries, bookings
   }), /timezone-qualified/);
 });
+
+test("normalizes timezone-offset timestamps to UTC before applying the reporting window", () => {
+  const offsetWindow = {
+    ...window,
+    windowStart: "2026-12-01T01:00:00+01:00",
+    windowEnd: "2027-01-01T01:00:00+01:00"
+  };
+  const offsetBooking = {
+    ...bookings[0],
+    bookingReference: "booking_offset",
+    confirmedAt: "2026-12-05T11:00:00+01:00"
+  };
+  const report = attributeConfirmedBookings({
+    ...offsetWindow, enquiries, bookings: [offsetBooking]
+  });
+  assert.equal(report.attributedBookingCount, 1);
+  assert.equal(report.attributions[0].confirmedAt, "2026-12-05T10:00:00.000Z");
+  assert.equal(report.windowStart, "2026-12-01T00:00:00.000Z");
+});

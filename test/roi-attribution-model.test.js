@@ -141,3 +141,9 @@ test("does not accept numeric or timezone-naive hotel attestation timestamps", (
     assert.equal(report.unattributedBookingCount, 1);
   }
 });
+
+test("rejects syntactically shaped but impossible ISO timestamps", () => {
+  assert.throws(() => attributeConfirmedBookings({
+    ...window, windowStart: "2026-13-40T00:00:00Z", enquiries, bookings
+  }), /timezone-qualified/);
+});

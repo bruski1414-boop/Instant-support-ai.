@@ -87,6 +87,12 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.ok(ready, "database-backed server should initialize its schema");
+  const valueReportIndex = await pool.query(
+    "SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='escalations_org_created_idx'"
+  );
+  assert.equal(valueReportIndex.rowCount, 1, "schema bootstrap should create the tenant/time index used by value reports");
+  assert.match(valueReportIndex.rows[0].indexdef, /organization_id, created_at DESC/i);
+
 
   const firstSetup = await request("/api/setup/organization", {
     method: "POST",

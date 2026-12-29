@@ -166,6 +166,17 @@ async function run() {
   assert.equal(legacyReconciliation.events[0].occurredAt, null);
   assert.equal(legacyReconciliation.events[0].evidenceStatus, "historical_unverified");
   assert.equal(legacyReconciliation.balanceDueMinor, 300001);
+  await assert.rejects(
+    () => pool.query(
+      `INSERT INTO payment_refund_events
+        (organization_id,booking_id,provider,external_event_id,refund_id,payment_id,
+         amount_minor,currency,payload_sha256,provider_occurred_at)
+       VALUES ($1,$2,'testpay',$3,$4,$5,1,'THB',$6,'2026-12-30T12:00:00Z')`,
+      [organizationA,legacyBooking.id,"evt_wrong_booking_"+tag,"re_wrong_booking_"+tag,
+       "pay_"+tag,"b".repeat(64)],
+    ),
+    error => error.code === "23503",
+  );
 
 
 

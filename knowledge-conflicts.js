@@ -2,7 +2,7 @@
 
 function validDate(value) {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new TypeError("Effective dates must use YYYY-MM-DD.");
   }
   const parsed = new Date(value + "T00:00:00.000Z");
@@ -29,7 +29,7 @@ function buildKnowledgeConflictReport(documents, asOf = new Date()) {
     if (effectiveFrom && effectiveUntil && effectiveUntil < effectiveFrom) {
       throw new TypeError("Effective-until date cannot be before effective-from date.");
     }
-    const key = category.toLocaleLowerCase() + "\\u0000" + title.toLocaleLowerCase().replace(/\\s+/g, " ");
+    const key = category.toLocaleLowerCase() + "\u0000" + title.toLocaleLowerCase().replace(/\s+/g, " ");
     const group = groups.get(key) || { title, category, documents: [] };
     const effectiveStatus = effectiveFrom && today < effectiveFrom
       ? "not_yet_effective"

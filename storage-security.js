@@ -3,8 +3,17 @@ const crypto = require("node:crypto");
 function createTokenCipher(keyText) {
   let key = null;
   try {
-    const decoded = Buffer.from(String(keyText || ""), "base64");
-    if (decoded.length === 32) key = decoded;
+    const encoded = String(keyText || "");
+    const decoded = Buffer.from(encoded, "base64");
+    // Buffer.from is deliberately permissive: it silently ignores invalid
+    // characters and accepts malformed padding. Require canonical base64 so
+    // configuration mistakes cannot be mistaken for a valid encryption key.
+    const canonical = decoded.toString("base64");
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) &&
+        encoded.replace(/=+$/, "") === canonical.replace(/=+$/, "") &&
+        decoded.length === 32) {
+      key = decoded;
+    }
   } catch {}
 
   function encrypt(value) {

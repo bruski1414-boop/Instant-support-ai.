@@ -195,6 +195,20 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     [alphaId, betaId]
   );
   await pool.query("UPDATE storage_connections SET last_sync_at=now()-interval '8 days' WHERE organization_id=$1 AND provider='google'", [alphaId]);
+  await pool.query(
+    "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference) VALUES($1,'Breakfast Hours','dining','Breakfast is served in the restaurant.',false,''),($1,' breakfast   hours ','Dining','Manager review required.',false,''),($2,'Breakfast Hours','dining','Private beta content.',false,'Beta handbook')",
+    [alphaId, betaId]
+  );
+  const alphaKnowledgeSummaryResponse = await request("/api/admin/knowledge/review-summary", {}, alphaSession);
+  assert.equal(alphaKnowledgeSummaryResponse.status, 200);
+  const alphaKnowledgeSummary = (await alphaKnowledgeSummaryResponse.json()).summary;
+  assert.equal(alphaKnowledgeSummary.possibleDuplicateGroups, 1);
+  assert.equal(alphaKnowledgeSummary.missingSource, 2);
+  const betaKnowledgeSummaryResponse = await request("/api/admin/knowledge/review-summary", {}, betaSession);
+  assert.equal(betaKnowledgeSummaryResponse.status, 200);
+  const betaKnowledgeSummary = (await betaKnowledgeSummaryResponse.json()).summary;
+  assert.equal(betaKnowledgeSummary.possibleDuplicateGroups, 0);
+  assert.equal(betaKnowledgeSummary.missingSource, 0);
   const anonymousHealth = await request("/api/admin/integration-health");
   assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
   const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);

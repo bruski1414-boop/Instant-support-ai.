@@ -123,3 +123,7 @@ The owner/admin Integration Health Centre reads only the authenticated organisat
 - Every query is scoped using the authenticated actor's organisation ID. The endpoint is owner/admin-only; the dashboard hides its navigation from other roles.
 
 Future work before production monitoring: durable provider event history, bounded background sync jobs, per-source freshness watermarks, alert delivery, retry/dead-letter visibility, and provider-specific reconciliation tests.
+
+### Integration event history
+
+The Integration Health Centre also retains a tenant-scoped event history for storage-provider file-list checks. Successful and failed checks are recorded with provider, event type, outcome, timestamp and a generic failure code; raw provider error messages and document content are not copied into this history. The API returns at most the latest 20 events from the preceding 30 days. Storage check outcomes update the matching provider and hotel storage-target status fields so the dashboard does not mistake an old connection timestamp for a successful recent check. Events older than 90 days are pruned opportunistically when another provider file-list check is recorded; this is retention hygiene, not a scheduled monitoring worker.

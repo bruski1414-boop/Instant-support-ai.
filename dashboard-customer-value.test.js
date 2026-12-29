@@ -128,3 +128,11 @@ test("knowledge policy impact review is manager-only and labels category matches
   assert.ok(dashboard.includes("Same-category review candidates"));
   assert.ok(dashboard.includes("No other documents share this category."));
 });
+
+
+test("conversation review displays exact knowledge evidence and source verification metadata", () => {
+  assert.ok(dashboard.includes("Knowledge evidence"));
+  assert.ok(dashboard.includes("sourceVerifiedAt"));
+  assert.ok(dashboard.includes("e.sourceReference"));
+  assert.ok(dashboard.includes("e.quote"));
+});

@@ -18,6 +18,8 @@ function attributeKnowledgeEvidence(evidence, documents) {
         documentId: document.id,
         title: String(document.title || "").slice(0, 160),
         category: String(document.category || "").slice(0, 60),
+        effectiveFrom: document.effective_from || null,
+        effectiveUntil: document.effective_until || null,
         sourceReference: String(document.source_reference || "").slice(0, 500),
         sourceVerifiedAt: document.source_verified_at || null,
         quote,

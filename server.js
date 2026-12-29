@@ -9,6 +9,7 @@ const {promisify}=require("node:util");
 const {Pool}=require("pg");
 const {listOrganizationModules}=require("./platform-modules");
 const {createAuditWriter}=require("./audit-events");
+const {createRoleGuard}=require("./authorization");
 const {createStorageRouter}=require("./storage-integrations");
 const {requiresStaffEscalation}=require("./guest-support-policy");
 const {generateGuestSupportAnswer,createAiUnavailableAnswer}=require("./guest-support-engine");
@@ -117,7 +118,7 @@ async function auth(q,r,n){
   n();
  }catch(e){n(e);}
 }
-function role(){const ok=Array.from(arguments);return(q,r,n)=>ok.includes(q.actor.role)?n():r.status(403).json({error:"Insufficient permissions."});}
+function role(){return createRoleGuard(...arguments);}
 const audit=createAuditWriter(db);
 
 // Payment endpoint routing is wired, but no real provider verifier is enabled yet.

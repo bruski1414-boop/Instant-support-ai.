@@ -178,9 +178,12 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
     }
     const referenceKey = event.evidenceLevel + ":" + event.type + ":" + event.externalReference;
     if (byReference.has(referenceKey)) { excluded += 1; continue; }
-    if (COLLECTED_TYPES.has(event.type)) {
-      byReference.set(referenceKey, { currency: event.currency, remainingMinor: event.amountMinor });
-    }
+    // Reserve every accepted external reference, including booking
+    // confirmations. Otherwise repeated booking events with distinct event IDs
+    // could inflate confirmed reservation value.
+    byReference.set(referenceKey, COLLECTED_TYPES.has(event.type)
+      ? { currency: event.currency, remainingMinor: event.amountMinor }
+      : { currency: event.currency, remainingMinor: 0 });
     const row = bucket(event.currency);
     const prefix = event.evidenceLevel === "provider_verified" ? "providerVerified" : "hotelAttested";
     if (event.type === "booking_confirmed") {

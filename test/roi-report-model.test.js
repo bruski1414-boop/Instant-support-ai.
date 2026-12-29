@@ -182,3 +182,37 @@ test("prior-window refunds reduce the remaining balance available to current-win
   assert.equal(report.currencies.length, 0);
   assert.equal(report.excludedEventCount, 1);
 });
+
+
+test("requires timezone-qualified ISO timestamps for windows and scoped events", () => {
+  for (const invalidTimestamp of [
+    "2026-12-01",
+    "2026-12-01T00:00:00",
+    "2026-02-30T00:00:00Z",
+    "2026-12-01T24:00:00Z",
+    "2026-12-01T00:00:00+15:00",
+    "2026-12-01T00:00:00+14:30"
+  ]) {
+    assert.throws(() => aggregateHotelRoi({
+      ...window, windowStart: invalidTimestamp, events: []
+    }), /timezone-qualified/);
+    assert.throws(() => aggregateHotelRoi({
+      ...window,
+      events: [{ ...syntheticRoiEvents[0], occurredAt: invalidTimestamp }]
+    }), /timezone-qualified/);
+  }
+});
+
+test("normalizes valid offset timestamps to UTC for reporting boundaries", () => {
+  const report = aggregateHotelRoi({
+    organizationId: window.organizationId,
+    windowStart: "2026-12-01T01:00:00+01:00",
+    windowEnd: "2027-01-01T01:00:00+01:00",
+    events: [{
+      ...syntheticRoiEvents[0],
+      occurredAt: "2026-12-01T01:00:00+01:00"
+    }]
+  });
+  assert.equal(report.windowStart, "2026-12-01T00:00:00.000Z");
+  assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, 250000);
+});

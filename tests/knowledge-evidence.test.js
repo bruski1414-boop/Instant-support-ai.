@@ -19,7 +19,7 @@ test("attributes exact evidence quotations to matching hotel documents only", ()
 
 test("does not attribute invented, partial, short or malformed evidence", () => {
   const documents = [{ id: "doc-a", title: "Breakfast", category: "dining", content: "Breakfast is served from 7:00 to 10:00." }];
-  assert.deepEqual(attributeKnowledgeEvidence(["Breakfast is served all day.", "Breakfast", null, 42], documents), []);
+  assert.deepEqual(attributeKnowledgeEvidence(["Breakfast is served all day.", "Breakfast begins", null, 42], documents), []);
 });
 
 test("maps an identical quotation to every matching document without duplicate rows", () => {

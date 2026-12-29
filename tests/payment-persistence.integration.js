@@ -8,6 +8,7 @@ const {
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  getPaymentReconciliation,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
 } = require("../payment-persistence");
@@ -90,6 +91,20 @@ async function run() {
   await markBookingPaymentPending(pool, organizationA, created.id);
   const recorded = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
   assert.deepEqual(recorded, { accepted: true, duplicate: false, state: "payment_verified" });
+  const reconciliation = await getPaymentReconciliation(pool, organizationA, created.id);
+  assert.equal(reconciliation.bookingState, "payment_verified");
+  assert.equal(reconciliation.totalAmountMinor, 300001);
+  assert.equal(reconciliation.depositAmountMinor, 150001);
+  assert.equal(reconciliation.verifiedDepositMinor, 150001);
+  assert.equal(reconciliation.balanceDueMinor, 150000);
+  assert.equal(reconciliation.depositStatus, "verified");
+  assert.equal(reconciliation.payoutStatus, "not_tracked");
+  assert.equal(reconciliation.refundsStatus, "not_tracked");
+  assert.equal(reconciliation.events.length, 1);
+  assert.equal(reconciliation.events[0].eventId, "evt_" + tag);
+  assert.equal(reconciliation.events[0].occurredAt, "2026-12-30T10:00:00.000Z");
+  assert.equal(await getPaymentReconciliation(pool, organizationB, created.id), null);
+
 
   await pool.query(
     "UPDATE booking_intents SET state='booking_pending' WHERE id=$1 AND organization_id=$2",

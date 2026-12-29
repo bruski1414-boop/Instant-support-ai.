@@ -102,3 +102,12 @@ test("Knowledge conflict comparison escapes document text and provenance before 
   assert.ok(dashboard.includes("safe(doc.title)"));
   assert.ok(dashboard.includes("safe(doc.id)"));
 });
+
+test("Knowledge conflict review shows effective dates and cautious review signals", () => {
+  assert.ok(dashboard.includes('id="kEffectiveFrom"'));
+  assert.ok(dashboard.includes('id="kEffectiveUntil"'));
+  assert.ok(dashboard.includes("effectivePeriodsOverlap"));
+  assert.ok(dashboard.includes("multipleApprovedDocuments"));
+  assert.ok(dashboard.includes("Expired"));
+  assert.ok(dashboard.includes("Not yet effective"));
+});

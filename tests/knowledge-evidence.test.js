@@ -6,7 +6,7 @@ const { attributeKnowledgeEvidence } = require("../knowledge-evidence");
 
 test("attributes exact evidence quotations to matching hotel documents only", () => {
   const documents = [
-    { id: "doc-a", title: "Breakfast", category: "dining", content: "Breakfast is served from 7:00 to 10:00.", source_reference: "Hotel handbook", source_verified_at: "2026-12-29T10:00:00.000Z" },
+    { id: "doc-a", title: "Breakfast", category: "dining", content: "Breakfast is served from 7:00 to 10:00.", source_reference: "Hotel handbook", source_verified_at: "2026-12-29T10:00:00.000Z", effective_from: "2026-12-01", effective_until: "2027-12-31" },
     { id: "doc-b", title: "Pool", category: "facilities", content: "The pool closes at 8:00 PM.", source_reference: "Facilities guide", source_verified_at: null },
   ];
   const result = attributeKnowledgeEvidence(["Breakfast is served from 7:00 to 10:00.", "The pool closes at 8:00 PM."], documents);
@@ -14,6 +14,8 @@ test("attributes exact evidence quotations to matching hotel documents only", ()
   assert.equal(result[0].documentId, "doc-a");
   assert.equal(result[0].sourceReference, "Hotel handbook");
   assert.equal(result[0].sourceVerifiedAt, "2026-12-29T10:00:00.000Z");
+  assert.equal(result[0].effectiveFrom, "2026-12-01");
+  assert.equal(result[0].effectiveUntil, "2027-12-31");
   assert.equal(result[1].documentId, "doc-b");
 });
 

@@ -180,8 +180,57 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     [alphaId, betaId]
   );
 
+
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
+
+  // Value reporting must enforce authentication, role policy and tenant isolation.
+  const anonymousValueReport = await request("/api/admin/value-report?days=7");
+  assert.equal(anonymousValueReport.status, 401);
+  const invalidValuePeriod = await request("/api/admin/value-report?days=6", {}, alphaSession);
+  assert.equal(invalidValuePeriod.status, 400);
+  const invalidValuePeriodUpper = await request("/api/admin/value-report?days=91", {}, alphaSession);
+  assert.equal(invalidValuePeriodUpper.status, 400);
+
+  const reportSeeds = [
+    [alphaId, alphaConversation.rows[0].id, -2, 12, 90],
+    [alphaId, alphaConversation.rows[0].id, -3, 18, 120],
+    [alphaId, alphaConversation.rows[0].id, -9, 24, 150],
+    [alphaId, alphaConversation.rows[0].id, -10, 30, 180]
+  ];
+  for (const [orgId, conversationId, daysAgo, responseMinutes, resolutionMinutes] of reportSeeds) {
+    await pool.query(
+      "INSERT INTO escalations(organization_id,conversation_id,reason,created_at,first_staff_response_at,resolved_at,status) VALUES($1,$2,'Value report test handoff',now()+($3::int*interval '1 day'),now()+($3::int*interval '1 day')+($4::int*interval '1 minute'),now()+($3::int*interval '1 day')+($5::int*interval '1 minute'),'resolved')",
+      [orgId, conversationId, daysAgo, responseMinutes, resolutionMinutes]
+    );
+  }
+  const alphaValueReportResponse = await request("/api/admin/value-report?days=7", {}, alphaSession);
+  assert.equal(alphaValueReportResponse.status, 200);
+  const alphaValueReport = await alphaValueReportResponse.json();
+  assert.equal(alphaValueReport.periodDays, 7);
+  assert.equal(alphaValueReport.status, undefined);
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.currentMeasuredResponses, 2);
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.currentResolvedHandoffs, 2);
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.baselineMeasuredResponses, 2);
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.baselineResolvedHandoffs, 2);
+  assert.ok(alphaValueReport.evidenceRefs.every(ref => ref.includes(alphaId)));
+  assert.equal(JSON.stringify(alphaValueReport).includes("Beta private escalation"), false);
+
+  const betaValueReportResponse = await request("/api/admin/value-report?days=7", {}, betaSession);
+  assert.equal(betaValueReportResponse.status, 200);
+  const betaValueReport = await betaValueReportResponse.json();
+  assert.equal(betaValueReport.status, "insufficient_data");
+  assert.equal(betaValueReport.sample.currentHandoffs, 1);
+  assert.equal(JSON.stringify(betaValueReport).includes("Alpha private escalation"), false);
+
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  try {
+    const staffValueReport = await request("/api/admin/value-report?days=7", {}, alphaSession);
+    assert.equal(staffValueReport.status, 403, "staff must not access owner/admin value reports");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  }
+
 
   const normalizedAlphaSettings = await request("/api/admin/settings", {
     method: "PUT",

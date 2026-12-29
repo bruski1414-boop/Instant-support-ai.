@@ -17,7 +17,7 @@ Financial estimates are deliberately opt-in. The module calculates a labour-valu
 
 ## Current boundary
 
-This module is a pure calculation and validation primitive. It is not yet wired to production event ingestion, a dashboard, invoices or a customer-facing value ledger. Evidence identifiers are supplied by the caller and are not independently verified here. Production integration must resolve them against tenant-scoped source records, enforce permissions, record freshness, and prevent cross-tenant references before displaying a report.
+The calculation module remains a deterministic validation primitive. The owner/admin dashboard is now connected to the tenant-scoped reporting and evidence endpoints. Its live figures come from recorded escalation timestamps; it does not ingest external PMS or messaging-platform events, calculate invoices, or provide a complete customer value ledger. Evidence identifiers are internal database references and should be reconciled against the hotel's own source systems before being used in formal commercial reporting.
 
 ## Tenant-scoped API
 
@@ -34,3 +34,10 @@ The owner/admin-only `GET /api/admin/value-report/evidence?days=30&period=curren
 The schema bootstrap creates a tenant-and-created-time index for the evidence queries, and the PostgreSQL integration suite checks that it exists after startup. This supports the date-window filter without relying on the status column in the existing operational index.\n\nBoth endpoints return an insufficient-data report rather than treating missing measurements as zero. The aggregate report's period references are still summary identifiers; row-level reconciliation uses the evidence endpoint. This remains operational evidence, not proof that Veyra caused an improvement or a full financial ROI ledger.
 
 This endpoint is a first operational baseline, not a full customer ROI ledger. It does not estimate money, staff hours saved, booking revenue or Veyra-attributable impact.
+
+
+## Dashboard experience
+
+The hotel workspace includes an owner/admin-only **Customer value** panel. Managers can choose a 7, 14, 30, 60 or 90-day comparison, review average first staff response and resolution times against the preceding equal-length period, and inspect paginated timestamp evidence for either period. The panel displays separate response and resolution sample counts and shows an explicit insufficient-data state instead of manufacturing averages. Missing timestamps display as unmeasured.
+
+The evidence table deliberately shows only shortened internal handoff references and timestamps/durations. It does not expose guest names, message bodies or handoff reasons. Access to the evidence endpoint is audit-logged. The panel does not currently offer a downloadable report or claim measured financial savings.

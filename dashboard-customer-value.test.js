@@ -79,3 +79,19 @@ test("Knowledge review indicators surface duplicate candidates and missing sourc
   assert.ok(dashboard.includes('/api/admin/knowledge/review-summary'));
   assert.ok(dashboard.includes("never merges them automatically"));
 });
+
+test("Knowledge conflict review presents side-by-side source and content comparisons for managers", () => {
+  assert.ok(dashboard.includes('id="knowledgeConflicts"'));
+  assert.ok(dashboard.includes('/api/admin/knowledge/conflicts'));
+  assert.ok(dashboard.includes("function renderKnowledgeConflicts(groups)"));
+  assert.ok(dashboard.includes("Source: "));
+  assert.ok(dashboard.includes("Candidate · not confirmed"));
+  assert.ok(dashboard.includes("Veyra does not merge, replace or approve content here."));
+  assert.ok(dashboard.includes('["owner","admin"].includes(currentRole)?api("/api/admin/knowledge/conflicts")'));
+});
+
+test("Knowledge conflict comparison handles missing groups without mutating knowledge", () => {
+  assert.ok(dashboard.includes("No possible duplicate-title groups need comparison."));
+  assert.ok(dashboard.includes("documents with matching titles in the same category") || dashboard.includes("matching titles in the same category"));
+  assert.ok(dashboard.includes("renderKnowledgeConflicts(conflicts.conflicts||[])"));
+});

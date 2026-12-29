@@ -264,6 +264,60 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   }
 }
 
+async function getPaymentReconciliation(db, organizationId, bookingId) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "")) {
+    throw new PmsIntegrationError("INVALID_BOOKING_CONTEXT", "A valid hotel and booking are required.", 400);
+  }
+  const result = await db.query(
+    `SELECT b.id,b.state,b.total_amount_minor,b.deposit_amount_minor,b.currency,
+            p.provider,p.external_event_id,p.payment_id,p.amount_minor,p.currency AS payment_currency,
+            p.provider_occurred_at,p.received_at
+       FROM booking_intents b
+       LEFT JOIN payment_events p
+         ON p.organization_id=b.organization_id AND p.booking_id=b.id
+      WHERE b.organization_id=$1 AND b.id=$2
+      ORDER BY p.provider_occurred_at ASC NULLS LAST,p.id ASC`,
+    [organizationId, bookingId],
+  );
+  if (!result.rowCount) return null;
+  const booking = result.rows[0];
+  const events = result.rows.filter(row => row.external_event_id !== null).map(row => ({
+    provider: row.provider,
+    eventId: row.external_event_id,
+    paymentId: row.payment_id,
+    amountMinor: Number(row.amount_minor),
+    currency: row.payment_currency.trim(),
+    occurredAt: row.provider_occurred_at ? new Date(row.provider_occurred_at).toISOString() : null,
+    receivedAt: new Date(row.received_at).toISOString(),
+  }));
+  const totalAmountMinor = Number(booking.total_amount_minor);
+  const depositAmountMinor = Number(booking.deposit_amount_minor);
+  const verifiedDepositMinor = events.reduce((sum, event) => {
+    if (!Number.isSafeInteger(event.amountMinor) || !Number.isSafeInteger(sum + event.amountMinor)) {
+      throw new PmsIntegrationError("PAYMENT_TOTAL_OUT_OF_RANGE", "The verified payment total exceeds the supported reporting range.", 500);
+    }
+    return sum + event.amountMinor;
+  }, 0);
+  if (!Number.isSafeInteger(totalAmountMinor) || !Number.isSafeInteger(depositAmountMinor)) {
+    throw new PmsIntegrationError("PAYMENT_TOTAL_OUT_OF_RANGE", "The booking amount exceeds the supported reporting range.", 500);
+  }
+  return {
+    bookingId: booking.id,
+    bookingState: booking.state,
+    currency: booking.currency.trim(),
+    totalAmountMinor,
+    depositAmountMinor,
+    verifiedDepositMinor,
+    depositStatus: events.length ? "verified" : "not_recorded",
+    events,
+    balanceDueMinor: Math.max(0, totalAmountMinor - verifiedDepositMinor),
+    payoutStatus: "not_tracked",
+    refundsStatus: "not_tracked",
+  };
+}
+
 async function claimBookingFulfilment(db, organizationId, bookingId) {
   if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" || !organizationId.trim() ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "")) {
@@ -397,6 +451,7 @@ module.exports = {
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  getPaymentReconciliation,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
   validProviderTimestamp,

@@ -31,12 +31,17 @@ function defineWorker(input) {
       new Set(approvalRequiredActions).size !== approvalRequiredActions.length) {
     throw new TypeError("approvalRequiredActions must be unique allowed actions.");
   }
+  const approvalMaxAgeMs = input.approvalMaxAgeMs === undefined ? 15 * 60 * 1000 : input.approvalMaxAgeMs;
+  if (!Number.isSafeInteger(approvalMaxAgeMs) || approvalMaxAgeMs < 1000 || approvalMaxAgeMs > 24 * 60 * 60 * 1000) {
+    throw new TypeError("approvalMaxAgeMs must be between 1000 and 86400000.");
+  }
   return Object.freeze({
     id: input.id,
     purpose: input.purpose.trim(),
     allowedRoles: Object.freeze(allowedRoles),
     allowedActions: Object.freeze(allowedActions),
     approvalRequiredActions: Object.freeze([...approvalRequiredActions]),
+    approvalMaxAgeMs,
   });
 }
 
@@ -61,7 +66,9 @@ function evaluateWorkerAction(worker, request) {
         approval.organizationId !== actor.organization_id ||
         typeof approval.approverUserId !== "string" || !approval.approverUserId ||
         approval.approverUserId === actor.user_id ||
-        !Number.isFinite(approval.approvedAt) || approval.approvedAt <= 0 ||
+        !["owner", "admin"].includes(approval.approverRole) ||
+        !Number.isFinite(approval.approvedAt) ||
+        approval.approvedAt < Date.now() - worker.approvalMaxAgeMs ||
         approval.approvedAt > Date.now()) {
       return { allowed: false, reason: "independent_approval_required", requiresApproval: true };
     }

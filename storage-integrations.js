@@ -258,6 +258,10 @@ function createStorageRouter({ db, auth, role, audit }) {
           document = inserted.rows[0];
         }
         await client.query("INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,source_reference,changed_by,change_type) VALUES($1,$2,$3,'imported_document',$4,false,$5,$6,'storage_imported')", [req.actor.organization_id, document.id, document.title, content.trim(), source, req.actor.user_id]);
+        await client.query(
+          "INSERT INTO audit_logs(organization_id,actor_user_id,action,target_type,target_id) VALUES($1,$2,$3,'knowledge_document',$4)",
+          [req.actor.organization_id, req.actor.user_id, "storage." + provider + ".file_imported", document.id]
+        );
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
@@ -265,7 +269,6 @@ function createStorageRouter({ db, auth, role, audit }) {
       } finally {
         client.release();
       }
-      await audit(req.actor, "storage." + provider + ".file_imported", "knowledge_document", document.id);
       res.status(201).json({ document, approvalRequired: true, message: "Imported as unapproved hotel knowledge. A hotel manager must verify it before Veyra can use it." });
     } catch (e) { res.status(502).json({ error: e.message || "Import failed." }); }
   });

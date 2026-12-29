@@ -3,6 +3,7 @@
 const VALID_ROLES = new Set(["owner", "admin", "staff", "viewer"]);
 const ID_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
 const ACTION_PATTERN = /^[a-z][a-z0-9_.:-]{2,99}$/;
+const TRUSTED_WORKERS = new WeakSet();
 
 function stringList(value, label, pattern) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError(label + " must be a non-empty array.");
@@ -35,7 +36,7 @@ function defineWorker(input) {
   if (!Number.isSafeInteger(approvalMaxAgeMs) || approvalMaxAgeMs < 1000 || approvalMaxAgeMs > 24 * 60 * 60 * 1000) {
     throw new TypeError("approvalMaxAgeMs must be between 1000 and 86400000.");
   }
-  return Object.freeze({
+  const worker = Object.freeze({
     id: input.id,
     purpose: input.purpose.trim(),
     allowedRoles: Object.freeze(allowedRoles),
@@ -43,11 +44,14 @@ function defineWorker(input) {
     approvalRequiredActions: Object.freeze([...approvalRequiredActions]),
     approvalMaxAgeMs,
   });
+  TRUSTED_WORKERS.add(worker);
+  return worker;
 }
 
 function evaluateWorkerAction(worker, request) {
-  if (!worker || typeof worker !== "object" || !request || typeof request !== "object") {
-    throw new TypeError("A worker and action request are required.");
+  if (!worker || typeof worker !== "object" || !TRUSTED_WORKERS.has(worker) ||
+      !request || typeof request !== "object") {
+    throw new TypeError("A trusted worker definition and action request are required.");
   }
   const actor = request.actor;
   if (!actor || typeof actor !== "object" ||

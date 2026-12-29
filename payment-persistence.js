@@ -291,10 +291,12 @@ async function getPaymentReconciliation(db, organizationId, bookingId) {
     currency: row.payment_currency.trim(),
     occurredAt: row.provider_occurred_at ? new Date(row.provider_occurred_at).toISOString() : null,
     receivedAt: new Date(row.received_at).toISOString(),
+    evidenceStatus: row.provider_occurred_at ? "provider_timestamped" : "historical_unverified",
   }));
   const totalAmountMinor = Number(booking.total_amount_minor);
   const depositAmountMinor = Number(booking.deposit_amount_minor);
   const verifiedDepositMinor = events.reduce((sum, event) => {
+    if (event.evidenceStatus !== "provider_timestamped") return sum;
     if (!Number.isSafeInteger(event.amountMinor) || !Number.isSafeInteger(sum + event.amountMinor)) {
       throw new PmsIntegrationError("PAYMENT_TOTAL_OUT_OF_RANGE", "The verified payment total exceeds the supported reporting range.", 500);
     }
@@ -310,7 +312,7 @@ async function getPaymentReconciliation(db, organizationId, bookingId) {
     totalAmountMinor,
     depositAmountMinor,
     verifiedDepositMinor,
-    depositStatus: events.length ? "verified" : "not_recorded",
+    depositStatus: verifiedDepositMinor > 0 ? "verified" : events.length ? "historical_unverified" : "not_recorded",
     events,
     balanceDueMinor: Math.max(0, totalAmountMinor - verifiedDepositMinor),
     payoutStatus: "not_tracked",

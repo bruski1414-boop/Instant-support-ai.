@@ -219,10 +219,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const alphaCurrentEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current", {}, alphaSession);
   assert.equal(alphaCurrentEvidenceResponse.status, 200);
   const alphaCurrentEvidence = await alphaCurrentEvidenceResponse.json();
-  assert.equal(alphaCurrentEvidence.records.length, 2);
+  assert.equal(alphaCurrentEvidence.records.length, 3, "evidence includes handoffs with incomplete measurements as well as measured records");
   assert.ok(alphaCurrentEvidence.records.every(record => typeof record.evidenceId === "string"));
-  assert.ok(alphaCurrentEvidence.records.every(record => Number.isFinite(record.firstResponseMinutes)));
-  assert.ok(alphaCurrentEvidence.records.every(record => Number.isFinite(record.resolutionMinutes)));
+  assert.equal(alphaCurrentEvidence.records.filter(record => Number.isFinite(record.firstResponseMinutes)).length, 2);
+  assert.equal(alphaCurrentEvidence.records.filter(record => Number.isFinite(record.resolutionMinutes)).length, 2);
   assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Private Alpha guest message"), false);
   assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Alpha private escalation"), false);
 

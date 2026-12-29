@@ -8,6 +8,7 @@ const path=require("node:path");
 const {promisify}=require("node:util");
 const {Pool}=require("pg");
 const {listOrganizationModules}=require("./platform-modules");
+const {buildCustomerValueReport}=require("./customer-value-report");
 const {createAuditWriter}=require("./audit-events");
 const {createRoleGuard}=require("./authorization");
 const {createStorageRouter}=require("./storage-integrations");
@@ -293,6 +294,29 @@ app.get("/api/admin/overview",requireDb,auth,async(q,r,n)=>{try{const org=q.acto
  db.query("SELECT c.id,c.status,c.channel,c.started_at,c.last_message_at,(SELECT left(content,180) FROM messages m WHERE m.conversation_id=c.id ORDER BY created_at DESC LIMIT 1) AS latest_message FROM conversations c WHERE c.organization_id=$1 ORDER BY c.last_message_at DESC LIMIT 20",[org])]);
  r.json({metrics:{...m.rows[0],...e.rows[0]},conversations:c.rows});}catch(e){n(e);}});
 
+app.get("/api/admin/value-report",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const periodDays=q.query.days===undefined?30:Number(q.query.days);
+  if(!Number.isInteger(periodDays)||periodDays<7||periodDays>90)return r.status(400).json({error:"Choose a comparison period between 7 and 90 days."});
+  const org=q.actor.organization_id;
+  const metrics=await db.query(
+   "WITH periods AS (SELECT 'current'::text AS period,now()-($2::int*interval '1 day') AS start_at,now() AS end_at UNION ALL SELECT 'baseline',now()-(2*$2::int*interval '1 day'),now()-($2::int*interval '1 day')) SELECT p.period,count(e.id)::int AS handoffs,count(e.id) FILTER(WHERE e.first_staff_response_at IS NOT NULL)::int AS measured_responses,count(e.id) FILTER(WHERE e.resolved_at IS NOT NULL)::int AS resolved_handoffs,round(avg(EXTRACT(EPOCH FROM (e.first_staff_response_at-e.created_at))/60.0) FILTER(WHERE e.first_staff_response_at IS NOT NULL)::numeric,2)::float8 AS average_first_response_minutes,round(avg(EXTRACT(EPOCH FROM (e.resolved_at-e.created_at))/60.0) FILTER(WHERE e.resolved_at IS NOT NULL)::numeric,2)::float8 AS average_resolution_minutes FROM periods p LEFT JOIN escalations e ON e.organization_id=$1 AND e.created_at>=p.start_at AND e.created_at<p.end_at GROUP BY p.period ORDER BY p.period",
+   [org,periodDays]
+  );
+  const byPeriod=Object.fromEntries(metrics.rows.map(row=>[row.period,row]));
+  const current=byPeriod.current,baseline=byPeriod.baseline;
+  if(!current||!baseline)return r.status(503).json({error:"The comparison data is not available."});
+  const sampleCount=Math.min(Number(current.handoffs),Number(baseline.handoffs));
+  if(sampleCount<1)return r.json({status:"insufficient_data",periodDays,sample:{currentHandoffs:Number(current.handoffs),baselineHandoffs:Number(baseline.handoffs)},notice:"There are not yet handoffs in both comparison periods. No improvement claim has been generated."});
+  const report=buildCustomerValueReport({
+   periodDays,
+   baseline:{conversations:Math.max(1,Number(baseline.measured_responses)),averageFirstResponseMinutes:Number(baseline.average_first_response_minutes||0),averageResolutionMinutes:Number(baseline.average_resolution_minutes||0)},
+   current:{conversations:Math.max(1,Number(current.measured_responses)),averageFirstResponseMinutes:Number(current.average_first_response_minutes||0),averageResolutionMinutes:Number(current.average_resolution_minutes||0)},
+   evidenceRefs:["tenant:"+org+":handoffs:"+periodDays+"d:current","tenant:"+org+":handoffs:"+periodDays+"d:baseline"]
+  });
+  r.json({...report,metricDefinitions:{averageFirstResponseMinutes:"Mean time from staff handoff creation to the first recorded staff reply, among handoffs with a recorded reply.",averageResolutionMinutes:"Mean time from staff handoff creation to resolution, among handoffs with a recorded resolution.",sampleCounts:{currentHandoffs:Number(current.handoffs),currentMeasuredResponses:Number(current.measured_responses),currentResolvedHandoffs:Number(current.resolved_handoffs),baselineHandoffs:Number(baseline.handoffs),baselineMeasuredResponses:Number(baseline.measured_responses),baselineResolvedHandoffs:Number(baseline.resolved_handoffs)}},generatedAt:new Date().toISOString(),source:"tenant-scoped PostgreSQL escalation records"});
+ }catch(e){n(e);}
+});
 app.get("/api/admin/insights",requireDb,auth,async(q,r,n)=>{try{const org=q.actor.organization_id;const [metrics,intents,handoffs,daily,knowledge,responseLatency,staffResponseLatency,staffWorkload]=await Promise.all([
  db.query("SELECT count(*)::int AS conversations_30d,count(*) FILTER(WHERE status='escalated')::int AS currently_escalated,count(*) FILTER(WHERE status='resolved')::int AS resolved_30d FROM conversations WHERE organization_id=$1 AND started_at>=now()-interval '30 days'",[org]),
  db.query("SELECT CASE WHEN m.content ~* '(book|booking|reservation|check.?in|check.?out)' THEN 'Bookings & stays' WHEN m.content ~* '(restaurant|breakfast|dinner|lunch|food|menu|bar)' THEN 'Dining' WHEN m.content ~* '(spa|massage|wellness|gym|pool)' THEN 'Spa & facilities' WHEN m.content ~* '(airport|taxi|transfer|transport|shuttle)' THEN 'Transport' WHEN m.content ~* '(room|suite|upgrade|bed|view)' THEN 'Rooms' WHEN m.content ~* '(policy|refund|cancel|cancellation|deposit|payment)' THEN 'Policies & payments' ELSE 'Other questions' END AS topic,count(DISTINCT m.conversation_id)::int AS conversations FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.organization_id=$1 AND c.started_at>=now()-interval '30 days' AND m.role='guest' GROUP BY topic ORDER BY conversations DESC,topic LIMIT 10",[org]),

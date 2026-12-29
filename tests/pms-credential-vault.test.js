@@ -24,7 +24,7 @@ test("PMS credential vault refuses missing keys and unsupported credential field
   assert.throws(() => validateCredentials({ nested: { token: "secret" } }), /unsupported field/);
   assert.throws(() => validateCredentials({ "bad-key": "secret" }), /unsupported field/);
   assert.throws(() => validateCredentials({ clientSecret: "x".repeat(5000) }), /unsupported field/);
-  assert.throws(() => validateCredentials({ clientSecret: "x".repeat(13000) }), /12 KB limit/);
+  assert.throws(() => validateCredentials({ fieldOne: "x".repeat(4096), fieldTwo: "x".repeat(4096), fieldThree: "x".repeat(4096), fieldFour: "x".repeat(4096) }), /12 KB limit/);
 });
 
 test("PMS credential validation rejects accessors, custom prototypes and unsafe keys", () => {

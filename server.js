@@ -7,6 +7,7 @@ const crypto=require("node:crypto");
 const path=require("node:path");
 const {promisify}=require("node:util");
 const {Pool}=require("pg");
+const {listOrganizationModules}=require("./platform-modules");
 const {createStorageRouter}=require("./storage-integrations");
 const {requiresStaffEscalation}=require("./guest-support-policy");
 const {generateGuestSupportAnswer,createAiUnavailableAnswer}=require("./guest-support-engine");
@@ -49,6 +50,7 @@ app.use("/api/public/",publicChatLimiter);
 const schema=[
 "CREATE EXTENSION IF NOT EXISTS pgcrypto",
 "CREATE TABLE IF NOT EXISTS organizations(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,status TEXT NOT NULL DEFAULT 'trial' CHECK(status IN ('trial','active','suspended')),created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+"ALTER TABLE organizations ADD COLUMN IF NOT EXISTS enabled_modules JSONB NOT NULL DEFAULT '[\"hospitality\"]'::jsonb CHECK (jsonb_typeof(enabled_modules)='array')",
 "CREATE TABLE IF NOT EXISTS users(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,email TEXT NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'owner' CHECK(role IN ('owner','admin','staff','viewer')),active BOOLEAN NOT NULL DEFAULT true,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,email))",
 "CREATE TABLE IF NOT EXISTS sessions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,token_hash TEXT NOT NULL UNIQUE,csrf_hash TEXT NOT NULL,expires_at TIMESTAMPTZ NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
 "CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at)",
@@ -194,6 +196,7 @@ app.post("/api/auth/login",requireDb,async(q,r,n)=>{
 });
 app.post("/api/auth/logout",requireDb,auth,async(q,r,n)=>{try{await db.query("DELETE FROM sessions WHERE id=$1",[q.actor.session_id]);r.clearCookie(cookie,{path:"/",secure:prod,sameSite:"strict"});r.json({ok:true});}catch(e){n(e);}});
 app.get("/api/auth/me",requireDb,auth,(q,r)=>r.json({user:{email:q.actor.email,role:q.actor.role},organization:{name:q.actor.organization_name,slug:q.actor.organization_slug}}));
+app.get("/api/admin/modules",requireDb,auth,async(q,r,n)=>{try{const organization=await db.query("SELECT enabled_modules FROM organizations WHERE id=$1",[q.actor.organization_id]);if(!organization.rowCount)return r.status(404).json({error:"Organization not found."});r.json({modules:listOrganizationModules({enabledModules:organization.rows[0].enabled_modules})});}catch(e){n(e);}});
 app.get("/api/auth/csrf",requireDb,auth,async(q,r,n)=>{try{const token=crypto.randomBytes(24).toString("base64url");await db.query("UPDATE sessions SET csrf_hash=$1 WHERE id=$2",[hash(token),q.actor.session_id]);r.json({csrfToken:token});}catch(e){n(e);}});
 
 

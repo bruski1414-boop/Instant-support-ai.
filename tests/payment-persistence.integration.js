@@ -8,6 +8,7 @@ const {
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  recordVerifiedRefund,
   getPaymentReconciliation,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
@@ -105,6 +106,47 @@ async function run() {
   assert.equal(reconciliation.events[0].occurredAt, "2026-12-30T10:00:00.000Z");
   assert.equal(reconciliation.events[0].evidenceStatus, "provider_timestamped");
   assert.equal(await getPaymentReconciliation(pool, organizationB, created.id), null);
+  const refundEvidence = {
+    signatureVerified:true,
+    eventId:"evt_refund_" + tag,
+    refundId:"re_" + tag,
+    paymentId:"pay_" + tag,
+    bookingId:created.id,
+    amountMinor:50000,
+    currency:"THB",
+    status:"succeeded",
+    occurredAt:"2026-12-30T11:00:00Z",
+  };
+  assert.deepEqual(
+    await recordVerifiedRefund(pool,organizationA,"testpay",refundEvidence),
+    { accepted:true,duplicate:false },
+  );
+  assert.deepEqual(
+    await recordVerifiedRefund(pool,organizationA,"testpay",refundEvidence),
+    { accepted:false,duplicate:true },
+  );
+  const afterRefund = await getPaymentReconciliation(pool,organizationA,created.id);
+  assert.equal(afterRefund.refunds.length,1);
+  assert.equal(afterRefund.refundedMinor,50000);
+  assert.equal(afterRefund.netPaidMinor,100001);
+  assert.equal(afterRefund.balanceDueMinor,200000);
+  assert.equal(afterRefund.refundsStatus,"recorded");
+  await assert.rejects(
+    () => recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_over_" + tag,refundId:"re_over_" + tag,amountMinor:100002,
+    }),
+    error => error.code === "REFUND_EXCEEDS_ORIGINAL_PAYMENT",
+  );
+  await assert.rejects(
+    () => recordVerifiedRefund(pool,organizationB,"testpay",refundEvidence),
+    error => error.code === "ORIGINAL_PAYMENT_NOT_FOUND",
+  );
+  await assert.rejects(
+    () => recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_currency_" + tag,refundId:"re_currency_" + tag,currency:"USD",
+    }),
+    error => error.code === "REFUND_CURRENCY_MISMATCH",
+  );
   const legacyBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_legacy_" + tag),
   );

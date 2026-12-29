@@ -177,6 +177,23 @@ async function run() {
   );
   assert.equal(untouched.rows[0].state, "payment_pending");
 
+  const reusedReferenceBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_reusedref_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, reusedReferenceBooking.id);
+  await assert.rejects(
+    () => recordVerifiedDeposit(pool, organizationA, "testpay", evidence(reusedReferenceBooking.id, {
+      eventId: "evt_reusedref_" + tag,
+      paymentId: "pay_" + tag,
+    })),
+    error => error.code === "PAYMENT_REFERENCE_ALREADY_USED",
+  );
+  const reusedReferenceState = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [reusedReferenceBooking.id, organizationA],
+  );
+  assert.equal(reusedReferenceState.rows[0].state, "payment_pending");
+
   const paymentVault = createPaymentWebhookSecretVault(randomBytes(32).toString("base64"));
   const firstConnection = await createPaymentWebhookConnection(pool, paymentVault, {
     organizationId: organizationA,

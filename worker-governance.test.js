@@ -53,7 +53,7 @@ test("requires a separate, tenant-matched approval for sensitive actions", () =>
     ...request,
     approval: {
       approved: true, organizationId: "hotel-a", approverUserId: "manager-b",
-      approvedAt: Date.now() - 1000,
+      approverRole: "admin", approvedAt: Date.now() - 1000,
     },
   });
   assert.equal(allowed.allowed, true);
@@ -62,7 +62,7 @@ test("requires a separate, tenant-matched approval for sensitive actions", () =>
 test("rejects invalid, cross-tenant, future and self approvals", () => {
   const base = {
     actor, organizationId: "hotel-a", action: "booking.confirm",
-    approval: { approved: true, organizationId: "hotel-a", approverUserId: "user-b", approvedAt: Date.now() - 1000 },
+    approval: { approved: true, organizationId: "hotel-a", approverUserId: "user-b", approverRole: "admin", approvedAt: Date.now() - 1000 },
   };
   const invalidApprovals = [
     { ...base.approval, approved: false },
@@ -70,6 +70,8 @@ test("rejects invalid, cross-tenant, future and self approvals", () => {
     { ...base.approval, approverUserId: actor.user_id },
     { ...base.approval, approvedAt: Date.now() + 60000 },
     { ...base.approval, approvedAt: 0 },
+    { ...base.approval, approvedAt: Date.now() - 16 * 60 * 1000 },
+    { ...base.approval, approverRole: "staff" },
   ];
   for (const approval of invalidApprovals) {
     assert.equal(evaluateWorkerAction(worker, { ...base, approval }).allowed, false);

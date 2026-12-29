@@ -175,7 +175,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     [alphaConversation.rows[0].id]
   );
   await pool.query(
-    "INSERT INTO message_knowledge_evidence(organization_id,message_id,knowledge_document_id,document_title,document_category,source_reference,evidence_quote) VALUES($1,$2,$3,'Alpha breakfast','food','Alpha handbook','Alpha serves breakfast at 7am.')",
+    "INSERT INTO message_knowledge_evidence(organization_id,message_id,knowledge_document_id,document_title,document_category,effective_from,effective_until,source_reference,evidence_quote) VALUES($1,$2,$3,'Alpha breakfast','food','2026-12-01','2027-12-31','Alpha handbook','Alpha serves breakfast at 7am.')",
     [alphaId, alphaAssistantMessage.rows[0].id, alphaDoc.rows[0].id]
   );
   const alphaEscalation = await pool.query(
@@ -209,6 +209,8 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(assistantTranscriptMessage.knowledge_evidence.length, 1);
   assert.equal(assistantTranscriptMessage.knowledge_evidence[0].title, "Alpha breakfast");
   assert.equal(assistantTranscriptMessage.knowledge_evidence[0].sourceReference, "Alpha handbook");
+  assert.equal(String(assistantTranscriptMessage.knowledge_evidence[0].effectiveFrom).slice(0, 10), "2026-12-01");
+  assert.equal(String(assistantTranscriptMessage.knowledge_evidence[0].effectiveUntil).slice(0, 10), "2027-12-31");
   const betaCannotReadAlphaTranscript = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, betaSession);
   assert.equal(betaCannotReadAlphaTranscript.status, 404, "conversation evidence must remain tenant-scoped");
 

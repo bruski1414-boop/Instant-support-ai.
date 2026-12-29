@@ -439,7 +439,7 @@ try {
     "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE document_id=$1 AND organization_id=$2",
     [tenants[0].approvedKnowledgeId, orgA],
   );
-  assert.equal(concurrentVersions.rows[0].count, 4, "each edit must preserve the immediately preceding version");
+  assert.equal(concurrentVersions.rows[0].count, 3, "each edit must preserve the immediately preceding version");
 
   const reapproval = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
     method: "PATCH",

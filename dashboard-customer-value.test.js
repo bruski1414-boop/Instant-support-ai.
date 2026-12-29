@@ -61,3 +61,9 @@ test("Integration Health Centre uses the tenant-scoped health endpoint and cauti
   assert.ok(dashboard.includes("needs_verification"));
   assert.ok(dashboard.includes("not a continuous uptime monitor"));
 });
+
+test("Integration Health Centre renders tenant-scoped provider activity history", () => {
+  assert.ok(dashboard.includes('id="integrationHealthEvents"'));
+  assert.ok(dashboard.includes("d.recentEvents||[]"));
+  assert.ok(dashboard.includes("provider_request_failed"));
+});

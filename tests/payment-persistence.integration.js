@@ -103,7 +103,28 @@ async function run() {
   assert.equal(reconciliation.events.length, 1);
   assert.equal(reconciliation.events[0].eventId, "evt_" + tag);
   assert.equal(reconciliation.events[0].occurredAt, "2026-12-30T10:00:00.000Z");
+  assert.equal(reconciliation.events[0].evidenceStatus, "provider_timestamped");
   assert.equal(await getPaymentReconciliation(pool, organizationB, created.id), null);
+  const legacyBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_legacy_" + tag),
+  );
+  await pool.query(
+    "UPDATE booking_intents SET state='payment_verified' WHERE id=$1 AND organization_id=$2",
+    [legacyBooking.id, organizationA],
+  );
+  await pool.query(
+    `INSERT INTO payment_events
+      (organization_id,booking_id,provider,external_event_id,payment_id,amount_minor,currency,payload_sha256)
+     VALUES ($1,$2,'testpay',$3,$4,150001,'THB',$5)`,
+    [organizationA, legacyBooking.id, "evt_legacy_" + tag, "pay_legacy_" + tag, "a".repeat(64)],
+  );
+  const legacyReconciliation = await getPaymentReconciliation(pool, organizationA, legacyBooking.id);
+  assert.equal(legacyReconciliation.verifiedDepositMinor, 0);
+  assert.equal(legacyReconciliation.depositStatus, "historical_unverified");
+  assert.equal(legacyReconciliation.events[0].occurredAt, null);
+  assert.equal(legacyReconciliation.events[0].evidenceStatus, "historical_unverified");
+  assert.equal(legacyReconciliation.balanceDueMinor, 300001);
+
 
 
   await pool.query(

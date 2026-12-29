@@ -238,21 +238,32 @@ function createStorageRouter({ db, auth, role, audit }) {
       name = String(name || "Imported hotel document").slice(0, 160);
       const source = storageSourceReference(provider, fileId, siteId);
       const legacySource = provider + ":" + fileId;
-      const existing = await db.query(
-        "SELECT * FROM knowledge_documents WHERE organization_id=$1 AND (source_reference=$2 OR ($3<>$2 AND source_reference=$3)) ORDER BY CASE WHEN source_reference=$2 THEN 0 ELSE 1 END LIMIT 1",
-        [req.actor.organization_id, source, legacySource]
-      );
+      const client = await db.connect();
       let document;
-      if (existing.rowCount) {
-        const previous = existing.rows[0];
-        await db.query("INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,source_reference,review_due_at,reviewed_at,changed_by,change_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'storage_refresh')", [req.actor.organization_id, previous.id, previous.title, previous.category, previous.content, previous.approved, previous.source_reference, previous.review_due_at, previous.reviewed_at, req.actor.user_id]);
-        const updated = await db.query("UPDATE knowledge_documents SET title=$1,content=$2,source_reference=$3,approved=false,reviewed_at=NULL,updated_by=$4,updated_at=now() WHERE id=$5 AND organization_id=$6 RETURNING id,title,approved,source_reference,updated_at", [name, content.trim(), source, req.actor.user_id, previous.id, req.actor.organization_id]);
-        document = updated.rows[0];
-      } else {
-        const inserted = await db.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference,updated_by) VALUES($1,$2,'imported_document',$3,false,$4,$5) RETURNING id,title,approved,source_reference,updated_at", [req.actor.organization_id, name, content.trim(), source, req.actor.user_id]);
-        document = inserted.rows[0];
+      try {
+        await client.query("BEGIN");
+        const existing = await client.query(
+          "SELECT * FROM knowledge_documents WHERE organization_id=$1 AND (source_reference=$2 OR ($3<>$2 AND source_reference=$3)) ORDER BY CASE WHEN source_reference=$2 THEN 0 ELSE 1 END LIMIT 1 FOR UPDATE",
+          [req.actor.organization_id, source, legacySource]
+        );
+        if (existing.rowCount) {
+          const previous = existing.rows[0];
+          await client.query("INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,source_reference,review_due_at,reviewed_at,changed_by,change_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'storage_refresh')", [req.actor.organization_id, previous.id, previous.title, previous.category, previous.content, previous.approved, previous.source_reference, previous.review_due_at, previous.reviewed_at, req.actor.user_id]);
+          const updated = await client.query("UPDATE knowledge_documents SET title=$1,content=$2,source_reference=$3,approved=false,reviewed_at=NULL,updated_by=$4,updated_at=now() WHERE id=$5 AND organization_id=$6 RETURNING id,title,approved,source_reference,updated_at", [name, content.trim(), source, req.actor.user_id, previous.id, req.actor.organization_id]);
+          if (!updated.rowCount) throw new Error("The imported document changed before the refresh could finish.");
+          document = updated.rows[0];
+        } else {
+          const inserted = await client.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference,updated_by) VALUES($1,$2,'imported_document',$3,false,$4,$5) RETURNING id,title,approved,source_reference,updated_at", [req.actor.organization_id, name, content.trim(), source, req.actor.user_id]);
+          document = inserted.rows[0];
+        }
+        await client.query("INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,source_reference,changed_by,change_type) VALUES($1,$2,$3,'imported_document',$4,false,$5,$6,'storage_imported')", [req.actor.organization_id, document.id, document.title, content.trim(), source, req.actor.user_id]);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        client.release();
       }
-      await db.query("INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,source_reference,changed_by,change_type) VALUES($1,$2,$3,'imported_document',$4,false,$5,$6,'storage_imported')", [req.actor.organization_id, document.id, document.title, content.trim(), source, req.actor.user_id]);
       await audit(req.actor, "storage." + provider + ".file_imported", "knowledge_document", document.id);
       res.status(201).json({ document, approvalRequired: true, message: "Imported as unapproved hotel knowledge. A hotel manager must verify it before Veyra can use it." });
     } catch (e) { res.status(502).json({ error: e.message || "Import failed." }); }

@@ -83,7 +83,8 @@ function listOrganizationModules(organization) {
     availability: module.availability,
     summary: module.summary,
     capabilities: [...module.capabilities],
-    enabled: enabled.has(module.id),
+    entitled: enabled.has(module.id),
+    enabled: enabled.has(module.id) && module.availability === "foundation",
   }));
 }
 

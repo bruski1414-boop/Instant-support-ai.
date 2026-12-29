@@ -223,6 +223,15 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const betaConflicts = await betaConflictsResponse.json();
   assert.ok(!JSON.stringify(betaConflicts).includes("Alpha breakfast"), "conflict comparison must remain tenant-scoped");
   assert.ok(betaConflicts.conflicts.every(group => group.documents.every(doc => ![alphaDoc.rows[0].id, alphaDoc.rows[1].id].includes(doc.id))), "Beta conflict candidates must not include Alpha document IDs");
+  const effectiveDateUpdate = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ effective_from: "2026-12-01", effective_until: "2027-12-31" }) }, alphaSession);
+  assert.equal(effectiveDateUpdate.status, 200);
+  const effectiveDateDocument = (await effectiveDateUpdate.json()).document;
+  assert.equal(effectiveDateDocument.approved, false, "changing effective dates must revoke prior approval");
+  assert.equal(effectiveDateDocument.effective_from, "2026-12-01");
+  assert.equal(effectiveDateDocument.effective_until, "2027-12-31");
+  const invalidEffectiveRange = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ effective_from: "2027-12-31", effective_until: "2027-01-01" }) }, alphaSession);
+  assert.equal(invalidEffectiveRange.status, 400, "reversed effective date ranges must be rejected");
+
   await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
   try {
     const staffConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, alphaSession);

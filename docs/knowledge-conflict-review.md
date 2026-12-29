@@ -39,3 +39,11 @@ The knowledge conflict review helps hotel owners and administrators inspect poss
 - Editing the title, category, content, source reference or effective dates clears the verification timestamp and verifier. The changed document also loses approval and must be reviewed again.
 - Verification writes the `knowledge.source_verified` audit event in the same database transaction as the verification state.
 - This state is not a claim that the external source will remain current. Hotels should recheck it on policy changes and according to their own review schedule.
+
+
+## Related policy review
+
+- Owners and administrators can open the related-document review for a knowledge entry.
+- `GET /api/admin/knowledge/:id/impact` returns up to 100 other documents in the same tenant and category, with approval, source and review metadata.
+- Category matches are deliberately called review candidates. A shared category does not prove that a document is affected, that answers or workflows depend on it, or that the documents conflict.
+- The view does not inspect guest conversations, infer downstream dependencies, or automatically edit, approve or deactivate other documents. Managers decide which candidates need checking.

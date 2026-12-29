@@ -15,7 +15,7 @@ A status other than `confirmed`, an unsupported evidence/method pairing, duplica
 
 ## Timestamp and reporting rules
 
-All reporting-window and confirmation/attestation timestamps must be ISO 8601 date-times with an explicit timezone (`Z` or a numeric UTC offset within ±14:00). Date-only values, timezone-naive date-times, numeric epoch values, impossible calendar dates (for example, 30 February), out-of-range clock fields, and invalid offset minutes are rejected. Invalid organization-scoped booking confirmation timestamps fail closed rather than silently disappearing from the report.
+All reporting-window and confirmation/attestation timestamps must be ISO 8601 date-times with an explicit timezone (`Z` or a numeric UTC offset within ±14:00). Date-only values, timezone-naive date-times, numeric epoch values, years before 1000, impossible calendar dates (for example, 30 February), out-of-range clock fields, and invalid offset minutes are rejected. Invalid organization-scoped booking confirmation timestamps fail closed rather than silently disappearing from the report.
 
 The reporting interval is UTC and half-open: `[windowStart, windowEnd)`, based on `confirmedAt`. Enquiry records may predate the reporting interval because the enquiry can precede the booking.
 

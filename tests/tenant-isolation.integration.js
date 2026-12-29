@@ -415,16 +415,75 @@ try {
   const afterEditB = await loadApprovedKnowledge(pool, orgB);
   assert.equal(afterEditB.rows.length, 1, "editing tenant A content must not affect tenant B guest context");
 
+  const concurrentEdits = await Promise.all([
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
+      method: "PATCH",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+      body: JSON.stringify({ content: "Concurrent policy update requiring approval" }),
+    }),
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
+      method: "PATCH",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+      body: JSON.stringify({ category: "guest-services" }),
+    }),
+  ]);
+  assert.deepEqual(concurrentEdits.map(response => response.status), [200, 200], "concurrent disjoint edits must both serialize successfully");
+  const concurrentState = await pool.query(
+    "SELECT category,content,approved FROM knowledge_documents WHERE id=$1 AND organization_id=$2",
+    [tenants[0].approvedKnowledgeId, orgA],
+  );
+  assert.equal(concurrentState.rows[0].category, "guest-services", "the category edit must not be lost");
+  assert.equal(concurrentState.rows[0].content, "Concurrent policy update requiring approval", "the content edit must not be lost");
+  assert.equal(concurrentState.rows[0].approved, false, "content edits must keep the document unapproved");
+  const concurrentVersions = await pool.query(
+    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE document_id=$1 AND organization_id=$2",
+    [tenants[0].approvedKnowledgeId, orgA],
+  );
+  assert.equal(concurrentVersions.rows[0].count, 4, "each edit must preserve the immediately preceding version");
+
+  const reapproval = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].approvedKnowledgeId, {
+    method: "PATCH",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({ approved: true }),
+  });
+  assert.equal(reapproval.status, 200, "the hotel owner must be able to reapprove edited knowledge");
+  const reapprovalBody = await reapproval.json();
+  assert.equal(reapprovalBody.document.approved, true);
+  assert.ok(reapprovalBody.document.reviewed_at, "reapproval must record a review timestamp");
+  const reapprovalSnapshot = await pool.query(
+    "SELECT approved,content FROM knowledge_document_versions WHERE document_id=$1 AND organization_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1",
+    [tenants[0].approvedKnowledgeId, orgA],
+  );
+  assert.equal(reapprovalSnapshot.rows[0].approved, false, "version history must preserve the unapproved state before reapproval");
+  assert.equal(reapprovalSnapshot.rows[0].content, "Concurrent policy update requiring approval");
+
   const crossDelete = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[1].knowledgeId, {
     method: "DELETE",
     headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
   });
   assert.equal(crossDelete.status, 404, "tenant A must not delete tenant B's knowledge");
-  const ownDelete = await fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].knowledgeId, {
-    method: "DELETE",
-    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
-  });
-  assert.equal(ownDelete.status, 200, "tenant A must be able to delete its own knowledge");
+  const concurrentDeletes = await Promise.all([
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].knowledgeId, {
+      method: "DELETE",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
+    }),
+    fetch(baseUrl + "/api/admin/knowledge/" + tenants[0].knowledgeId, {
+      method: "DELETE",
+      headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken },
+    }),
+  ]);
+  assert.deepEqual(concurrentDeletes.map(response => response.status).sort(), [200, 404], "only one concurrent delete may succeed");
+  const deletedVersions = await pool.query(
+    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE document_id=$1 AND organization_id=$2",
+    [tenants[0].knowledgeId, orgA],
+  );
+  assert.equal(deletedVersions.rows[0].count, 0, "deleting a document must cascade its version history");
+  const deleteAudit = await pool.query(
+    "SELECT action,target_type FROM audit_logs WHERE organization_id=$1 AND action='knowledge.deleted' AND target_id=$2",
+    [orgA, tenants[0].knowledgeId],
+  );
+  assert.equal(deleteAudit.rowCount, 1, "successful deletion must retain exactly one audit event");
+  assert.equal(deleteAudit.rows[0].target_type, "knowledge_document");
   const deletedA = await pool.query("SELECT id FROM knowledge_documents WHERE id=$1 AND organization_id=$2", [tenants[0].knowledgeId, orgA]);
   const preservedB = await pool.query("SELECT id FROM knowledge_documents WHERE id=$1 AND organization_id=$2", [tenants[1].knowledgeId, orgB]);
   assert.equal(deletedA.rowCount, 0, "tenant A's selected document must be deleted");

@@ -15,9 +15,9 @@ Veyra is being designed as one shared multi-tenant AI platform with specialised 
 
 ## Current deployment
 
-The Render web service is connected to PostgreSQL. GitHub Actions CI runs on Node.js 20 with a temporary PostgreSQL 16 service and executes the complete test suite, including a live two-hotel API isolation test. A successful deployment or CI run is useful evidence, but neither certifies the product for real guest data or a hotel launch.
+The prototype web service is on Render's free plan and is configured to deploy from the main branch. At the latest account check on 29 December 2026, the Render workspace listed no managed Postgres instances. The service's secret environment values were not inspected, so its active database connection and backup state are not verified. Do not put real hotel or guest data into this environment until the database, retention, backup and restore arrangements have been checked. A parent or guardian must manage hosting accounts, any paid upgrades, database credentials and provider billing. See [the database backup and restore runbook](docs/database-backup-restore.md).
 
-The web service and database are currently on Render's free plans. The database is scheduled to expire on 11 December 2026. Render Free Postgres has no managed backups, logical exports, or point-in-time recovery; its data can be deleted after the expiry grace period. External database connections are currently blocked by an empty IP allowlist. Do not put real hotel or guest data into this environment. A parent or guardian must manage hosting accounts, any paid upgrades, database credentials, and provider billing. See [the database backup and restore runbook](docs/database-backup-restore.md).
+GitHub Actions is configured to run the Node.js 20 test suite against temporary PostgreSQL 16 for pushes to main and pull requests targeting main. CI results must be checked on the relevant commit; a successful test run or deployment does not certify the product for real guest data or a hotel launch.
 
 ## Implemented foundation
 

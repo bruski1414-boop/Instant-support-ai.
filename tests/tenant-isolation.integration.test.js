@@ -213,6 +213,16 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.ok(!JSON.stringify(betaKnowledgeSummary).includes("Alpha breakfast"), "Beta review summary must not expose Alpha document titles");
   assert.ok(betaKnowledgeSummary.possibleDuplicates.every(group => !group.documentIds.includes(alphaDoc.rows[0].id)), "Beta duplicate candidates must not include Alpha document IDs");
   assert.equal(betaKnowledgeSummary.missingSource, 1, "only Beta's own document without a source is counted");
+  const alphaConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, alphaSession);
+  assert.equal(alphaConflictsResponse.status, 200);
+  const alphaConflicts = await alphaConflictsResponse.json();
+  assert.equal(alphaConflicts.conflicts.length, 1);
+  assert.ok(!JSON.stringify(alphaConflicts).includes("Manager review required."), "conflict comparison must not expose document content");
+  const betaConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, betaSession);
+  assert.equal(betaConflictsResponse.status, 200);
+  const betaConflicts = await betaConflictsResponse.json();
+  assert.ok(!JSON.stringify(betaConflicts).includes("Alpha breakfast"), "conflict comparison must remain tenant-scoped");
+  assert.ok(betaConflicts.conflicts.every(group => group.documents.every(doc => ![alphaDoc.rows[0].id, alphaDoc.rows[1].id].includes(doc.id))), "Beta conflict candidates must not include Alpha document IDs");
   const anonymousHealth = await request("/api/admin/integration-health");
   assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
   const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);

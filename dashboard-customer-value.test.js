@@ -41,7 +41,7 @@ test("customer value evidence can be exported as a privacy-limited CSV", () => {
   assert.ok(dashboard.includes("valueEvidenceRecords=Array.isArray(evidence.records)?evidence.records:[]"));
   assert.ok(dashboard.includes("valueCsvCell"));
   assert.ok(dashboard.includes("link.download=\"veyra-value-evidence-\""));
-  assert.ok(dashboard.includes("Exports contain only the evidence rows currently shown"));
+  assert.ok(dashboard.includes("CSV exports contain only the evidence rows currently shown"));
 });
 
 

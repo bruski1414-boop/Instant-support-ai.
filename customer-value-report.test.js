@@ -6,8 +6,8 @@ const { buildCustomerValueReport } = require("./customer-value-report");
 
 const base = {
   periodDays: 30,
-  baseline: { conversations: 120, averageFirstResponseMinutes: 18, averageResolutionMinutes: 75 },
-  current: { conversations: 140, averageFirstResponseMinutes: 11, averageResolutionMinutes: 62 },
+  baseline: { responseSampleCount: 110, resolutionSampleCount: 100, averageFirstResponseMinutes: 18, averageResolutionMinutes: 75 },
+  current: { responseSampleCount: 130, resolutionSampleCount: 120, averageFirstResponseMinutes: 11, averageResolutionMinutes: 62 },
   evidenceRefs: ["report:baseline-2026-11", "report:current-2026-12"],
 };
 
@@ -38,8 +38,8 @@ test("does not infer money from faster response or resolution times", () => {
 test("requires evidence references and valid comparison periods", () => {
   assert.throws(() => buildCustomerValueReport({ ...base, evidenceRefs: [] }), /evidenceRefs/);
   assert.throws(() => buildCustomerValueReport({ ...base, periodDays: 0 }), /periodDays/);
-  assert.throws(() => buildCustomerValueReport({ ...base, baseline: { ...base.baseline, conversations: -1 } }), /non-negative/);
-  assert.throws(() => buildCustomerValueReport({ ...base, current: { ...base.current, conversations: 0 } }), /at least one conversation/);
+  assert.throws(() => buildCustomerValueReport({ ...base, baseline: { ...base.baseline, responseSampleCount: -1 } }), /non-negative/);
+  assert.throws(() => buildCustomerValueReport({ ...base, current: { ...base.current, resolutionSampleCount: 0 } }), /at least one measured response/);
 });
 
 test("requires measured hours and a valid currency basis for monetary estimates", () => {

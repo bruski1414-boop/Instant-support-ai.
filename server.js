@@ -317,6 +317,23 @@ app.get("/api/admin/value-report",requireDb,auth,role("owner","admin"),async(q,r
   r.json({...report,metricDefinitions:{averageFirstResponseMinutes:"Mean time from staff handoff creation to the first recorded staff reply, among handoffs with a recorded reply.",averageResolutionMinutes:"Mean time from staff handoff creation to resolution, among handoffs with a recorded resolution.",sampleCounts:{currentHandoffs:Number(current.handoffs),currentMeasuredResponses:Number(current.measured_responses),currentResolvedHandoffs:Number(current.resolved_handoffs),baselineHandoffs:Number(baseline.handoffs),baselineMeasuredResponses:Number(baseline.measured_responses),baselineResolvedHandoffs:Number(baseline.resolved_handoffs)}},generatedAt:new Date().toISOString(),source:"tenant-scoped PostgreSQL escalation records"});
  }catch(e){n(e);}
 });
+app.get("/api/admin/value-report/evidence",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const periodDays=q.query.days===undefined?30:Number(q.query.days);
+  const period=q.query.period===undefined?"current":q.query.period;
+  const limit=q.query.limit===undefined?50:Number(q.query.limit);
+  const offset=q.query.offset===undefined?0:Number(q.query.offset);
+  if(!Number.isInteger(periodDays)||periodDays<7||periodDays>90)return r.status(400).json({error:"Choose a comparison period between 7 and 90 days."});
+  if(!["current","baseline"].includes(period))return r.status(400).json({error:"Choose current or baseline evidence."});
+  if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0||offset>10000)return r.status(400).json({error:"Evidence pagination is invalid."});
+  const org=q.actor.organization_id;
+  const result=await db.query(
+   "WITH bounds AS (SELECT CASE WHEN $2='current' THEN now()-($3::int*interval '1 day') ELSE now()-(2*$3::int*interval '1 day') END AS start_at,CASE WHEN $2='current' THEN now() ELSE now()-($3::int*interval '1 day') END AS end_at) SELECT e.id::text AS evidence_id,e.created_at,e.first_staff_response_at,e.resolved_at,CASE WHEN e.first_staff_response_at IS NOT NULL THEN round((EXTRACT(EPOCH FROM (e.first_staff_response_at-e.created_at))/60.0)::numeric,2)::float8 ELSE NULL END AS first_response_minutes,CASE WHEN e.resolved_at IS NOT NULL THEN round((EXTRACT(EPOCH FROM (e.resolved_at-e.created_at))/60.0)::numeric,2)::float8 ELSE NULL END AS resolution_minutes FROM escalations e CROSS JOIN bounds b WHERE e.organization_id=$1 AND e.created_at>=b.start_at AND e.created_at<b.end_at ORDER BY e.created_at DESC,e.id DESC LIMIT $4 OFFSET $5",
+   [org,period,periodDays,limit,offset]
+  );
+  r.json({period,periodDays,limit,offset,records:result.rows.map(row=>({evidenceId:row.evidence_id,createdAt:row.created_at,firstStaffResponseAt:row.first_staff_response_at,resolvedAt:row.resolved_at,firstResponseMinutes:row.first_response_minutes,resolutionMinutes:row.resolution_minutes})),notice:"Tenant-scoped timing evidence only. Guest names, message bodies and handoff reasons are intentionally excluded."});
+ }catch(e){n(e);}
+});
 app.get("/api/admin/insights",requireDb,auth,async(q,r,n)=>{try{const org=q.actor.organization_id;const [metrics,intents,handoffs,daily,knowledge,responseLatency,staffResponseLatency,staffWorkload]=await Promise.all([
  db.query("SELECT count(*)::int AS conversations_30d,count(*) FILTER(WHERE status='escalated')::int AS currently_escalated,count(*) FILTER(WHERE status='resolved')::int AS resolved_30d FROM conversations WHERE organization_id=$1 AND started_at>=now()-interval '30 days'",[org]),
  db.query("SELECT CASE WHEN m.content ~* '(book|booking|reservation|check.?in|check.?out)' THEN 'Bookings & stays' WHEN m.content ~* '(restaurant|breakfast|dinner|lunch|food|menu|bar)' THEN 'Dining' WHEN m.content ~* '(spa|massage|wellness|gym|pool)' THEN 'Spa & facilities' WHEN m.content ~* '(airport|taxi|transfer|transport|shuttle)' THEN 'Transport' WHEN m.content ~* '(room|suite|upgrade|bed|view)' THEN 'Rooms' WHEN m.content ~* '(policy|refund|cancel|cancellation|deposit|payment)' THEN 'Policies & payments' ELSE 'Other questions' END AS topic,count(DISTINCT m.conversation_id)::int AS conversations FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.organization_id=$1 AND c.started_at>=now()-interval '30 days' AND m.role='guest' GROUP BY topic ORDER BY conversations DESC,topic LIMIT 10",[org]),

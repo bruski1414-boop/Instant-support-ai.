@@ -33,3 +33,13 @@ test("customer value report escapes source fields before rendering", () => {
   assert.ok(dashboard.includes('safe(String(x.evidenceId).slice(0,8))'));
   assert.ok(dashboard.includes("map(x=>'<li>'+safe(x)"));
 });
+
+
+test("customer value evidence can be exported as a privacy-limited CSV", () => {
+  assert.ok(dashboard.includes('id="valueExportCsv"'));
+  assert.ok(dashboard.includes("function exportValueEvidenceCsv()"));
+  assert.ok(dashboard.includes("valueEvidenceRecords=Array.isArray(evidence.records)?evidence.records:[]"));
+  assert.ok(dashboard.includes("valueCsvCell"));
+  assert.ok(dashboard.includes("link.download=\"veyra-value-evidence-\""));
+  assert.ok(dashboard.includes("Exports contain only the evidence rows currently shown"));
+});

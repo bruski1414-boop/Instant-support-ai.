@@ -48,3 +48,8 @@ The evidence table deliberately shows only shortened internal handoff references
 ## CSV evidence export
 
 The dashboard's **Export this page · CSV** action exports only the currently loaded page (up to 20 rows), with the selected comparison period and page number in the filename. It is intentionally page-scoped so a user can inspect exactly which rows were exported; use the pagination controls to export another page. CSV cells are quoted and embedded quotes are doubled. Text beginning with spreadsheet formula trigger characters (including after leading whitespace) is prefixed with a tab to reduce formula-injection risk when opened in spreadsheet software. This mitigation is defense-in-depth, not a guarantee across every spreadsheet application. The export is a convenience copy of operational evidence, not a signed report or a substitute for reconciliation with source systems.
+
+
+## Print view
+
+The owner/admin dashboard includes a **Print report** action. It opens the browser's native print dialog and applies a print stylesheet that isolates the customer-value panel from the rest of the dashboard. The printed page includes the measured comparison, limitations and only the evidence rows currently loaded in the selected page; it is not a complete export of all evidence when pagination has more pages. Navigate through pages and print separately if a paper copy of another page is needed. Browser print-to-PDF may be used by the administrator, but the output is not digitally signed, independently audited or a financial statement. The print view deliberately hides interactive controls.

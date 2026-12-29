@@ -206,3 +206,15 @@ test("does not accept impossible or out-of-range hotel attestation timestamps", 
     assert.equal(report.unattributedBookingCount, 1);
   }
 });
+
+
+test("rejects years outside the supported four-digit reporting range", () => {
+  for (const invalidTimestamp of [
+    "0001-01-01T00:00:00Z",
+    "0099-12-31T23:59:59Z"
+  ]) {
+    assert.throws(() => attributeConfirmedBookings({
+      ...window, windowStart: invalidTimestamp, enquiries, bookings
+    }), /timezone-qualified/);
+  }
+});

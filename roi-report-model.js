@@ -5,7 +5,7 @@ const COLLECTED_TYPES = new Set(["payment_settled", "addon_paid"]);
 const EVIDENCE = new Set(["provider_verified", "hotel_attested", "demo_fixture", "unverified"]);
 const CURRENCY = /^[A-Z]{3}$/;
 
-const ISO_TIMESTAMP_WITH_ZONE = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d{1,3})?(Z|([+-])(\\d{2}):(\\d{2}))$/;
+const ISO_TIMESTAMP_WITH_ZONE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|([+-])(\d{2}):(\d{2}))$/;
 
 function validDate(value) {
   if (typeof value !== "string") throw new Error("A valid timezone-qualified event timestamp is required.");

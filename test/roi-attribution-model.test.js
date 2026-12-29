@@ -148,6 +148,20 @@ test("rejects syntactically shaped but impossible ISO timestamps", () => {
   }), /timezone-qualified/);
 });
 
+test("rejects impossible calendar dates and out-of-range clock times", () => {
+  for (const invalidTimestamp of [
+    "2026-02-30T10:00:00Z",
+    "2026-04-31T10:00:00Z",
+    "2026-12-01T24:00:00Z",
+    "2026-12-01T10:60:00Z",
+    "2026-12-01T10:00:60Z"
+  ]) {
+    assert.throws(() => attributeConfirmedBookings({
+      ...window, windowStart: invalidTimestamp, enquiries, bookings
+    }), /timezone-qualified/);
+  }
+});
+
 test("normalizes timezone-offset timestamps to UTC before applying the reporting window", () => {
   const offsetWindow = {
     ...window,

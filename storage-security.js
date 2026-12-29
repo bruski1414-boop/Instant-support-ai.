@@ -80,14 +80,23 @@ function validateMicrosoftDownloadUrl(value) {
 
 async function fetchMicrosoftDownload(value, options = {}) {
   let url = validateMicrosoftDownloadUrl(value);
+  let requestOptions = { ...options };
   for (let redirects = 0; redirects <= 3; redirects += 1) {
-    const response = await fetch(url, { ...options, redirect: "manual" });
+    const response = await fetch(url, { ...requestOptions, redirect: "manual" });
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     if (redirects === 3) throw new Error("Microsoft document download exceeded the redirect limit.");
     const location = response.headers.get("location");
     if (!location) throw new Error("Microsoft document download returned an invalid redirect.");
     await response.body?.cancel().catch(() => {});
-    url = validateMicrosoftDownloadUrl(new URL(location, url).toString());
+    const nextUrl = validateMicrosoftDownloadUrl(new URL(location, url).toString());
+    if (new URL(nextUrl).origin !== new URL(url).origin) {
+      // A redirect to another approved Microsoft host is still a different
+      // security origin. Never forward credentials or cookies across it.
+      const headers = new Headers(requestOptions.headers || {});
+      for (const name of ["authorization", "cookie", "proxy-authorization"]) headers.delete(name);
+      requestOptions = { ...requestOptions, headers };
+    }
+    url = nextUrl;
   }
   throw new Error("Microsoft document download failed.");
 }

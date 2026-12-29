@@ -2,6 +2,10 @@
 
 Veyra AI is a hotel customer-support platform prototype. It is designed to answer guest questions using hotel-approved information and route uncertain or sensitive requests to staff.
 
+## Unified platform direction
+
+Veyra is being designed as one shared multi-tenant AI platform with specialised Hospitality, Enterprise, Security and Intelligence modules. Hospitality remains the existing foundation; the other modules are planned and are not represented as production-ready features. See the [unified platform architecture](docs/unified-platform-architecture.md) and the tested [module entitlement registry](platform-modules.js).
+
 ## Live project
 
 - Public demo site: https://veyra-ai-prototype.onrender.com

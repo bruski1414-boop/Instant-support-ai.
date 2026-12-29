@@ -137,3 +137,8 @@ Integration event error codes are constrained to a small allowlist (`provider_re
 The authenticated knowledge review summary is tenant-scoped and reports approved/current, pending, overdue and due-soon document counts, missing source references, and possible duplicate-title groups. Duplicate candidates are grouped by normalized title and category; they are review prompts, not proof of conflicting facts. Veyra does not automatically merge, overwrite or reapprove knowledge. The summary returns document identifiers only for duplicate candidates and does not return document content. Date inputs are checked as real calendar dates, not merely strings that resemble dates.
 
 The dashboard indicators are operational quality signals, not a substitute for a manager checking the original source, effective date, scope and exceptions. Missing source references should be resolved before a document is relied upon for guest answers. Future work includes a reviewed conflict-resolution workflow with side-by-side version comparison and explicit human approval.
+
+
+### Knowledge conflict review
+
+The owner/admin-only `GET /api/admin/knowledge/conflicts` endpoint returns same-title, same-category candidates with approval state, source references, review due dates and last-update timestamps. It is an advisory comparison queue, not proof that content conflicts. Managers must compare source material and approve changes through the existing knowledge workflow. Editing substantive content clears approval, and Veyra never automatically merges, replaces or promotes competing documents. The endpoint is tenant-scoped and excludes document content from its response.

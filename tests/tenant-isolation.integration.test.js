@@ -329,4 +329,25 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.match((await alphaTranscript.text()), /Private Alpha guest message/);
   const betaTranscript = await request(`/api/admin/conversations/${alphaConversation.rows[0].id}`, {}, betaSession);
   assert.equal(betaTranscript.status, 404);
+
+  const concurrentKnowledgeDeletes = await Promise.all([
+    request(`/api/admin/knowledge/${alphaDoc.rows[0].id}`, { method: "DELETE" }, alphaSession),
+    request(`/api/admin/knowledge/${alphaDoc.rows[0].id}`, { method: "DELETE" }, alphaSession)
+  ]);
+  assert.deepEqual(
+    concurrentKnowledgeDeletes.map(response => response.status).sort(),
+    [200, 404],
+    "only one concurrent delete may remove the same knowledge document"
+  );
+  const deletedKnowledgeVersions = await pool.query(
+    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=$2",
+    [alphaId, alphaDoc.rows[0].id]
+  );
+  assert.equal(deletedKnowledgeVersions.rows[0].count, 0, "document deletion must cascade its version history");
+  const deletionAudit = await pool.query(
+    "SELECT action,target_type,target_id FROM audit_logs WHERE organization_id=$1 AND action='knowledge.deleted' AND target_id=$2",
+    [alphaId, alphaDoc.rows[0].id]
+  );
+  assert.equal(deletionAudit.rowCount, 1, "successful deletion must retain exactly one audit event");
+  assert.equal(deletionAudit.rows[0].target_type, "knowledge_document");
 });

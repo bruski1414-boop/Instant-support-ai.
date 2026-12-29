@@ -254,6 +254,12 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(changedSourceDocument.approved, false, "source changes must revoke approval");
   assert.equal(changedSourceDocument.source_verified_at, null, "source changes must invalidate prior verification");
   assert.equal(changedSourceDocument.source_verified_by, null, "source changes must clear the prior verifier");
+  await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ source_reference: "Alpha operations handbook v5", review_due_at: "2020-01-01" }) }, alphaSession);
+  const overdueSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(overdueSourceVerification.status, 409, "overdue knowledge must be reviewed before source verification");
+  await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ review_due_at: "2027-12-31" }) }, alphaSession);
+  const reverifiedSourceResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(reverifiedSourceResponse.status, 200, "a reviewed document can be source-verified again");
 
 
   await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);

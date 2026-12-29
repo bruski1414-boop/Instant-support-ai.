@@ -333,6 +333,7 @@ app.get("/api/admin/value-report/evidence",requireDb,auth,role("owner","admin"),
   );
   const total=await db.query("WITH bounds AS (SELECT CASE WHEN $2='current' THEN now()-($3::int*interval '1 day') ELSE now()-(2*$3::int*interval '1 day') END AS start_at,CASE WHEN $2='current' THEN now() ELSE now()-($3::int*interval '1 day') END AS end_at) SELECT count(*)::int AS total_count FROM escalations e CROSS JOIN bounds b WHERE e.organization_id=$1 AND e.created_at>=b.start_at AND e.created_at<b.end_at",[org,period,periodDays]);
   const totalCount=total.rows[0].total_count;
+  await audit(q.actor,"value_report.evidence_viewed","value_report",period+":"+periodDays+"d");
   r.json({period,periodDays,limit,offset,totalCount,hasMore:offset+result.rows.length<totalCount,records:result.rows.map(row=>({evidenceId:row.evidence_id,createdAt:row.created_at,firstStaffResponseAt:row.first_staff_response_at,resolvedAt:row.resolved_at,firstResponseMinutes:row.first_response_minutes,resolutionMinutes:row.resolution_minutes})),notice:"Tenant-scoped timing evidence only. Guest names, message bodies and handoff reasons are intentionally excluded."});
  }catch(e){n(e);}
 });

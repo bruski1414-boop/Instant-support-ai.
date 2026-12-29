@@ -165,3 +165,4 @@ Knowledge documents retain a version history. The dashboard can review saved ver
 ## Additional engineering documentation
 
 - [Governed AI worker policy foundation](docs/worker-governance.md) — allowlisted worker actions, tenant and role checks, independent approval gates, and integration requirements.
+- [Knowledge conflict review](docs/knowledge-conflict-review.md) — manager-only side-by-side comparison of possible duplicate knowledge, source provenance and approval state.

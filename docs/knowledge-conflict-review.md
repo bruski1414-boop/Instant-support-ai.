@@ -29,3 +29,13 @@ The knowledge conflict review helps hotel owners and administrators inspect poss
 - Effective dates are hotel-entered metadata and are not independently verified against the referenced source.
 - Version history remains available on each document through the existing version-history control.
 - This is a manager review aid, not a substitute for hotel policy ownership or source-of-truth governance.
+
+
+## Source verification
+
+- Each knowledge document has a manager-recorded source verification timestamp and verifier.
+- Owners and administrators can verify a source only after the document is approved and has a non-empty source reference.
+- Verification is an explicit human attestation that the manager checked the referenced source; Veyra does not fetch or authenticate that source automatically.
+- Editing the title, category, content, source reference or effective dates clears the verification timestamp and verifier. The changed document also loses approval and must be reviewed again.
+- Verification writes the `knowledge.source_verified` audit event in the same database transaction as the verification state.
+- This state is not a claim that the external source will remain current. Hotels should recheck it on policy changes and according to their own review schedule.

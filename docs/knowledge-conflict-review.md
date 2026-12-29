@@ -53,7 +53,7 @@ The knowledge conflict review helps hotel owners and administrators inspect poss
 
 - Guest knowledge retrieval includes only approved documents whose review date has not passed and whose effective date window includes the current database date.
 - When the model supplies exact evidence quotations, Veyra deterministically matches each quotation against the content of the approved documents loaded for that hotel. It does not accept a model-generated document ID as proof.
-- Matching document IDs, title/category snapshots, source reference, source-verification timestamp and the exact quotation are stored against the assistant message in `message_knowledge_evidence`.
+- Matching document IDs, title/category and effective-date snapshots, source reference, source-verification timestamp and the exact quotation are stored against the assistant message in `message_knowledge_evidence`.
 - The message and evidence records are written in the same transaction. Before saving a document match, Veyra checks that the document is still approved, currently effective, within its review date, and still contains the exact quotation with the same source metadata. If the source changed while the answer was being prepared, the transaction fails rather than saving stale provenance.
 - The manager conversation view displays the exact quotation and the document/source metadata. This supports later investigation; it is not a guarantee that the model used only that quotation for every sentence.
 - Evidence from current hotel offers is managed separately by offer attribution and is not represented as a knowledge-document citation.

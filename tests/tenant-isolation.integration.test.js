@@ -190,6 +190,22 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
 
+  const anonymousHealth = await request("/api/admin/integration-health");
+  assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
+  const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);
+  assert.equal(alphaHealthResponse.status, 200);
+  const alphaHealth = await alphaHealthResponse.json();
+  assert.ok(alphaHealth.items.some((x) => x.id === "staff_webhook" && x.status === "needs_verification"));
+  assert.ok(alphaHealth.items.some((x) => x.id === "storage_google_drive" && x.status === "connected_not_checked"));
+  assert.ok(!JSON.stringify(alphaHealth).includes("beta-sharepoint"));
+  const betaHealthResponse = await request("/api/admin/integration-health", {}, betaSession);
+  assert.equal(betaHealthResponse.status, 200);
+  const betaHealth = await betaHealthResponse.json();
+  assert.ok(betaHealth.items.some((x) => x.id === "storage_microsoft_sharepoint"));
+  assert.ok(!betaHealth.items.some((x) => x.id === "storage_google_drive"));
+  assert.ok(!JSON.stringify(betaHealth).includes("alpha-drive"));
+
+
   // Value reporting must enforce authentication, role policy and tenant isolation.
   const anonymousValueReport = await request("/api/admin/value-report?days=7");
   assert.equal(anonymousValueReport.status, 401);

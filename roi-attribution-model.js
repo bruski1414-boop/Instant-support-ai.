@@ -1,9 +1,18 @@
 "use strict";
 
-const ISO_TIMESTAMP_WITH_ZONE = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/;
+const ISO_TIMESTAMP_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function timestamp(value, field) {
   if (typeof value !== "string" || !ISO_TIMESTAMP_WITH_ZONE.test(value)) {
+    throw new Error(`A valid timezone-qualified ${field} timestamp is required.`);
+  }
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  const [hour, minute, second] = value.slice(11, 19).split(":").map(Number);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (calendarDate.getUTCFullYear() !== year ||
+      calendarDate.getUTCMonth() !== month - 1 ||
+      calendarDate.getUTCDate() !== day ||
+      hour > 23 || minute > 59 || second > 59) {
     throw new Error(`A valid timezone-qualified ${field} timestamp is required.`);
   }
   const parsed = Date.parse(value);

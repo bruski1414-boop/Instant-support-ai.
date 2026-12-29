@@ -89,10 +89,20 @@ Large contract values are goals to validate, not assumptions. A multi-million-po
 5. **Build Intelligence:** add analytics only from correctly scoped, permissioned and evidence-backed operational events.
 6. **Scale distribution:** standardise onboarding, support, service levels, capacity planning and customer success before opening larger customer cohorts.
 
-## Immediate next steps
+## Implementation status and next steps
 
-- Keep the module registry isolated and covered by automated tests.
-- Design a database migration for tenant module entitlements only after reviewing the current schema and migration strategy.
-- Add an authenticated, tenant-scoped module catalogue endpoint and admin controls in a separate reviewed change.
+Completed in the current platform-foundation change:
+
+- Added the module registry and automated unit tests.
+- Added the tenant-scoped `organizations.enabled_modules` JSONB field through the application's existing startup schema bootstrap.
+- Added the authenticated, read-only module catalogue endpoint.
+- Added integration coverage proving unauthenticated access is rejected and one tenant cannot read another tenant's entitlements.
+- Verified the changes with the repository's CI workflow, including unit tests, payment webhook safety checks and PostgreSQL integration tests.
+
+Remaining work:
+
+- The repository currently uses startup schema bootstrap statements rather than a versioned migration framework. Before production rollout, establish a reviewed, repeatable migration and rollback process; do not treat the startup `ALTER TABLE` as a complete production migration strategy.
+- Add explicit role/permission policy for future module administration before exposing any entitlement-changing endpoint.
+- Add module-specific authorization checks to every future API route, worker and integration; a catalogue entitlement is not sufficient permission to execute a capability.
 - Do not enable planned modules in production until their capabilities and security controls actually exist.
 - Keep deployment and paid infrastructure changes under the account owner's review.

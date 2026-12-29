@@ -35,6 +35,7 @@ GitHub Actions is configured to run the Node.js 20 test suite against temporary 
 - Hotel workspace profile and pre-pilot readiness checklist for website origin, approved knowledge, AI configuration, staff notification and privacy/storage gate. Each hotel's saved HTTPS website origin is dynamically allowed by CORS without adding every hotel to a global allowlist.
 - Per-hotel staff notification endpoints: each hotel owner/admin configures its own HTTPS receiver and signing secret. Endpoint and secret are encrypted at rest with a dedicated AES-256-GCM key, never returned by dashboard APIs, verified by a signed test event, and removed independently per hotel. Webhook DNS is checked against private/reserved IP ranges and the outbound HTTPS request pins the validated public IP and refuses redirects.
 - Knowledge source references and review dates, with overdue documents automatically excluded from guest-answer context until reviewed.
+- Tenant-scoped knowledge quality summary for overdue and upcoming reviews, missing source references and possible duplicate-title candidates; duplicate candidates are advisory and are never merged automatically.
 - Owner dashboard for conversations, knowledge approval and escalation status.
 - Embeddable guest chat widget with multi-turn conversation continuity, bounded history and a per-conversation access token stored only as a hash server-side.
 - Public file allowlist so source files, tests and internal documentation are not served as website assets.

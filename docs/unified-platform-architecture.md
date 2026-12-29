@@ -131,3 +131,9 @@ The Integration Health Centre also retains a tenant-scoped event history for sto
 Storage provider checks are classified as overdue when the most recent successful file-list check is older than seven days. An OAuth connection alone is not enough to show a current provider check.
 
 Integration event error codes are constrained to a small allowlist (`provider_request_failed`) and are sanitized again when returned by the API. Provider response bodies, exception messages, account identifiers and document metadata must never be copied into the event timeline.
+
+## Knowledge review quality controls
+
+The authenticated knowledge review summary is tenant-scoped and reports approved/current, pending, overdue and due-soon document counts, missing source references, and possible duplicate-title groups. Duplicate candidates are grouped by normalized title and category; they are review prompts, not proof of conflicting facts. Veyra does not automatically merge, overwrite or reapprove knowledge. The summary returns document identifiers only for duplicate candidates and does not return document content. Date inputs are checked as real calendar dates, not merely strings that resemble dates.
+
+The dashboard indicators are operational quality signals, not a substitute for a manager checking the original source, effective date, scope and exceptions. Missing source references should be resolved before a document is relied upon for guest answers. Future work includes a reviewed conflict-resolution workflow with side-by-side version comparison and explicit human approval.

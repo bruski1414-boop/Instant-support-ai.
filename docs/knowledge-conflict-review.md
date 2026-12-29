@@ -11,18 +11,21 @@ The knowledge conflict review helps hotel owners and administrators inspect poss
 - The endpoint deliberately does not return document bodies. The dashboard obtains the tenant's documents from the existing authenticated knowledge endpoint and joins candidate IDs in memory for the manager's side-by-side view.
 - Staff and viewer roles do not receive the manager-only conflict comparison.
 - Candidate groups are built only from documents in the same organisation, with normalized title and category matching.
+- Each document can carry an optional effective-from and effective-until date. The API validates calendar dates and rejects reversed ranges; these fields are stored in version history as well.
 
 ## Manager workflow
 
 1. Open Knowledge Base and inspect the candidate group.
 2. Compare each document's full text, source reference, approval state, review due date and last update.
 3. Check the underlying hotel source material and determine whether the documents are genuinely inconsistent, merely overlapping, or intentionally different.
+4. Check the effective dates and review signals. The report flags multiple approved documents, overlapping effective periods, expired documents and documents not yet effective. These are review priorities, not proof of a contradiction.
 4. If a correction is needed, use the existing knowledge editing and approval workflow. Content edits revoke approval and require a manager to verify the revised content before it is used for guest answers.
 
 ## Safety and limitations
 
 - Veyra does not auto-merge, overwrite, delete, select a winner, or approve a candidate.
 - A source reference is metadata supplied by the hotel; this view does not independently verify that the source is authentic, current or accessible.
-- The dashboard displays the saved document content for comparison. It does not generate a semantic contradiction score or claim that a conflict exists.
+- The dashboard displays the saved document content for comparison. It does not generate a semantic contradiction score or claim that a conflict exists. Different approved documents are not automatically considered contradictory; effective-period overlap is a date-range signal, not a content judgement.
+- Effective dates are hotel-entered metadata and are not independently verified against the referenced source.
 - Version history remains available on each document through the existing version-history control.
 - This is a manager review aid, not a substitute for hotel policy ownership or source-of-truth governance.

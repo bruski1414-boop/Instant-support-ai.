@@ -9,7 +9,8 @@ function timestamp(value, field) {
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
   const [hour, minute, second] = value.slice(11, 19).split(":").map(Number);
   const calendarDate = new Date(Date.UTC(year, month - 1, day));
-  if (calendarDate.getUTCFullYear() !== year ||
+  if (year < 1000 ||
+      calendarDate.getUTCFullYear() !== year ||
       calendarDate.getUTCMonth() !== month - 1 ||
       calendarDate.getUTCDate() !== day ||
       hour > 23 || minute > 59 || second > 59) {

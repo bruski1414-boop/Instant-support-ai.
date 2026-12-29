@@ -127,3 +127,5 @@ Future work before production monitoring: durable provider event history, bounde
 ### Integration event history
 
 The Integration Health Centre also retains a tenant-scoped event history for storage-provider file-list checks. Successful and failed checks are recorded with provider, event type, outcome, timestamp and a generic failure code; raw provider error messages and document content are not copied into this history. The API returns at most the latest 20 events from the preceding 30 days. Storage check outcomes update the matching provider and hotel storage-target status fields so the dashboard does not mistake an old connection timestamp for a successful recent check. Events older than 90 days are pruned opportunistically when another provider file-list check is recorded; this is retention hygiene, not a scheduled monitoring worker.
+
+Storage provider checks are classified as overdue when the most recent successful file-list check is older than seven days. An OAuth connection alone is not enough to show a current provider check.

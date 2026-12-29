@@ -18,3 +18,17 @@ Financial estimates are deliberately opt-in. The module calculates a labour-valu
 ## Current boundary
 
 This module is a pure calculation and validation primitive. It is not yet wired to production event ingestion, a dashboard, invoices or a customer-facing value ledger. Evidence identifiers are supplied by the caller and are not independently verified here. Production integration must resolve them against tenant-scoped source records, enforce permissions, record freshness, and prevent cross-tenant references before displaying a report.
+
+## Tenant-scoped API
+
+The owner/admin-only `GET /api/admin/value-report?days=30` endpoint now reads the authenticated organisation's own escalation records. The period can be 7–90 days and compares the current period with the immediately preceding period of equal length.
+
+The endpoint reports:
+- Average time from handoff creation to the first recorded staff reply.
+- Average time from handoff creation to a recorded resolution.
+- Counts of handoffs, replies measured and resolved handoffs for both periods.
+- The generation timestamp and tenant-scoped source description.
+
+It returns an insufficient-data response rather than treating missing measurements as zero. It does not read message bodies or guest names. The report's evidence references are tenant-bound period identifiers, not independently verifiable row-level links; a future customer export should add auditable drill-down references with access checks.
+
+This endpoint is a first operational baseline, not a full customer ROI ledger. It does not estimate money, staff hours saved, booking revenue or Veyra-attributable impact.

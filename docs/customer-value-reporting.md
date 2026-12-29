@@ -2,13 +2,13 @@
 
 Veyra should earn premium pricing by making operational outcomes visible and auditable, not by asserting generic ROI.
 
-The `customer-value-report.js` module creates a deterministic comparison report from customer-supplied baseline/current metrics and source identifiers. It reports conversation volumes and changes in average first-response and resolution times. Every report must carry evidence references so a customer can reconcile the figures to its own source systems.
+The `customer-value-report.js` module creates a deterministic comparison report from customer-supplied baseline/current metrics and source identifiers. It reports the separate sample counts for measured staff replies and resolved handoffs, plus changes in average first-response and resolution times. Every report must carry evidence references so a customer can reconcile the figures to its own source systems.
 
 Financial estimates are deliberately opt-in. The module calculates a labour-value scenario only when the customer explicitly supplies both measured staff hours saved and an hourly cost with a currency code. Faster response times are not silently converted into saved labour, revenue, or ROI.
 
 ## Customer-facing principles
 
-- Show the comparison period, both sample sizes, metric definitions and source references.
+- Show the comparison period, separate response and resolution sample sizes, metric definitions and source references.
 - Label operational changes as observed comparisons, not proof Veyra caused them.
 - Keep estimated labour value separate from measured operational metrics.
 - Show assumptions and limitations beside any monetary estimate.

@@ -180,3 +180,29 @@ test("normalizes timezone-offset timestamps to UTC before applying the reporting
   assert.equal(report.attributions[0].confirmedAt, "2026-12-05T10:00:00.000Z");
   assert.equal(report.windowStart, "2026-12-01T00:00:00.000Z");
 });
+
+
+test("rejects timezone offsets beyond the supported UTC range", () => {
+  for (const invalidTimestamp of [
+    "2026-12-01T00:00:00+15:00",
+    "2026-12-01T00:00:00-14:30",
+    "2026-12-01T00:00:00+14:01"
+  ]) {
+    assert.throws(() => attributeConfirmedBookings({
+      ...window, windowStart: invalidTimestamp, enquiries, bookings
+    }), /timezone-qualified/);
+  }
+});
+
+test("does not accept impossible or out-of-range hotel attestation timestamps", () => {
+  for (const attestedAt of [
+    "2026-02-30T11:00:00Z",
+    "2026-12-06T11:00:00+15:00",
+    "2026-12-06T24:00:00Z"
+  ]) {
+    const invalid = { ...bookings[1], bookingReference: "booking_bad_attestation", attestedAt };
+    const report = attributeConfirmedBookings({ ...window, enquiries, bookings: [invalid] });
+    assert.equal(report.attributedBookingCount, 0);
+    assert.equal(report.unattributedBookingCount, 1);
+  }
+});

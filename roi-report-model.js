@@ -5,9 +5,40 @@ const COLLECTED_TYPES = new Set(["payment_settled", "addon_paid"]);
 const EVIDENCE = new Set(["provider_verified", "hotel_attested", "demo_fixture", "unverified"]);
 const CURRENCY = /^[A-Z]{3}$/;
 
+const ISO_TIMESTAMP_WITH_ZONE = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d{1,3})?(Z|([+-])(\\d{2}):(\\d{2}))$/;
+
 function validDate(value) {
+  if (typeof value !== "string") throw new Error("A valid timezone-qualified event timestamp is required.");
+  const match = ISO_TIMESTAMP_WITH_ZONE.exec(value);
+  if (!match) throw new Error("A valid timezone-qualified event timestamp is required.");
+
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, zone, , offsetHourText, offsetMinuteText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  const second = Number(secondText);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+
+  if (year < 1000 ||
+      calendarDate.getUTCFullYear() !== year ||
+      calendarDate.getUTCMonth() !== month - 1 ||
+      calendarDate.getUTCDate() !== day ||
+      hour > 23 || minute > 59 || second > 59) {
+    throw new Error("A valid timezone-qualified event timestamp is required.");
+  }
+
+  if (zone !== "Z") {
+    const offsetHour = Number(offsetHourText);
+    const offsetMinute = Number(offsetMinuteText);
+    if (offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute !== 0)) {
+      throw new Error("A valid timezone-qualified event timestamp is required.");
+    }
+  }
+
   const time = Date.parse(value);
-  if (typeof value !== "string" || !Number.isFinite(time)) throw new Error("A valid event timestamp is required.");
+  if (!Number.isFinite(time)) throw new Error("A valid timezone-qualified event timestamp is required.");
   return time;
 }
 

@@ -21,7 +21,7 @@ names, duplicates and approval actions outside the allowlist are rejected.
 2. an exact match between the requested organisation and the actor's organisation;
 3. the actor's role against the worker's role allowlist;
 4. the requested action against the worker's action allowlist; and
-5. an independent, tenant-matched approval for actions marked sensitive.
+5. an independent, tenant-matched approval for actions marked sensitive, issued by an owner/admin and no older than the worker's configured approval window (15 minutes by default).
 
 The approval check is a shape and consistency check, not proof of identity or a durable
 approval record. A production caller must load the worker definition from trusted server

@@ -223,6 +223,13 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const betaConflicts = await betaConflictsResponse.json();
   assert.ok(!JSON.stringify(betaConflicts).includes("Alpha breakfast"), "conflict comparison must remain tenant-scoped");
   assert.ok(betaConflicts.conflicts.every(group => group.documents.every(doc => ![alphaDoc.rows[0].id, alphaDoc.rows[1].id].includes(doc.id))), "Beta conflict candidates must not include Alpha document IDs");
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  try {
+    const staffConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, alphaSession);
+    assert.equal(staffConflictsResponse.status, 403, "staff must not access manager-only knowledge conflict comparisons");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  }
   const anonymousHealth = await request("/api/admin/integration-health");
   assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
   const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);

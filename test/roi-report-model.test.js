@@ -225,3 +225,16 @@ test("deduplicates confirmed bookings sharing an external reference even when ev
   assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, booking.amountMinor);
   assert.equal(report.excludedEventCount, 1);
 });
+
+
+test("fails closed when aggregated minor-unit totals exceed JavaScript safe integer precision", () => {
+  const booking = syntheticRoiEvents[0];
+  const events = [
+    { ...booking, eventId: "large-booking-a", externalReference: "LARGE-A", amountMinor: Number.MAX_SAFE_INTEGER },
+    { ...booking, eventId: "large-booking-b", externalReference: "LARGE-B", amountMinor: 1 }
+  ];
+  assert.throws(
+    () => aggregateHotelRoi({ ...window, events }),
+    { name: "RangeError", message: /safe integer range/ }
+  );
+});

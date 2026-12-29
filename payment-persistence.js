@@ -50,7 +50,25 @@ const PAYMENT_SCHEMA = [
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL,
     booking_id UUID NOT NULL,
-    provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,39}
+    provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,39}$'),
+    external_event_id TEXT NOT NULL CHECK (char_length(external_event_id) BETWEEN 1 AND 200),
+    refund_id TEXT NOT NULL CHECK (char_length(refund_id) BETWEEN 1 AND 200),
+    payment_id TEXT NOT NULL CHECK (char_length(payment_id) BETWEEN 1 AND 200),
+    amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
+    currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    payload_sha256 CHAR(64) NOT NULL CHECK (payload_sha256 ~ '^[a-f0-9]{64}$'),
+    provider_occurred_at TIMESTAMPTZ NOT NULL,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (organization_id, booking_id)
+      REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, provider, payment_id)
+      REFERENCES payment_events(organization_id, provider, payment_id) ON DELETE CASCADE,
+    UNIQUE (organization_id, provider, external_event_id),
+    UNIQUE (organization_id, provider, refund_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS payment_refund_events_org_booking_time_idx
+    ON payment_refund_events(organization_id, booking_id, provider_occurred_at DESC)`,
+  `ALTER TABLE payment_events ADD COLUMN IF NOT EXISTS provider_occurred_at TIMESTAMPTZ`,
   `CREATE TABLE IF NOT EXISTS payment_webhook_connections (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

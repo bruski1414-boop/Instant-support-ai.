@@ -95,3 +95,10 @@ test("Knowledge conflict comparison handles missing groups without mutating know
   assert.ok(dashboard.includes("documents with matching titles in the same category") || dashboard.includes("matching titles in the same category"));
   assert.ok(dashboard.includes("renderKnowledgeConflicts(conflicts.conflicts||[])"));
 });
+
+test("Knowledge conflict comparison escapes document text and provenance before rendering", () => {
+  assert.ok(dashboard.includes("safe(doc.content)"));
+  assert.ok(dashboard.includes("safe(doc.source_reference||\"Not recorded\")"));
+  assert.ok(dashboard.includes("safe(doc.title)"));
+  assert.ok(dashboard.includes("safe(doc.id)"));
+});

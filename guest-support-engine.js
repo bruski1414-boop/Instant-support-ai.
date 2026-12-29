@@ -4,6 +4,7 @@ const {
   hasSupportedEvidence,
   resolveGuestSupportAnswer,
 } = require("./guest-support-policy");
+const { attributeKnowledgeEvidence } = require("./knowledge-evidence");
 
 async function generateGuestSupportAnswer({
   ai,
@@ -12,6 +13,7 @@ async function generateGuestSupportAnswer({
   approvedKnowledge,
   history = [],
   message,
+  knowledgeDocuments = [],
 }) {
   if (!ai || !ai.chat?.completions?.create) {
     throw new Error("AI provider is not configured.");
@@ -66,7 +68,11 @@ async function generateGuestSupportAnswer({
     };
   }
 
-  return resolvedAnswer;
+  if (resolvedAnswer.needsHuman) return resolvedAnswer;
+  return {
+    ...resolvedAnswer,
+    evidenceSources: attributeKnowledgeEvidence(parsedAnswer?.evidence, knowledgeDocuments),
+  };
 }
 
 function createAiUnavailableAnswer() {

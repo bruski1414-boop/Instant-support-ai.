@@ -176,6 +176,22 @@ try {
 
   for (const tenant of tenants) await provision(tenant);
   const [cookieA, cookieB] = await Promise.all(tenants.map(login));
+  const unauthenticatedModules = await fetch(baseUrl + "/api/admin/modules");
+  assert.equal(unauthenticatedModules.status, 401, "module catalogue requires an authenticated session");
+  await pool.query("UPDATE organizations SET enabled_modules=$1::jsonb WHERE slug=$2", [JSON.stringify(["hospitality", "enterprise"]), tenants[1].slug]);
+  const modulesAResponse = await fetch(baseUrl + "/api/admin/modules", { headers: { cookie: cookieA } });
+  const modulesA = await modulesAResponse.json();
+  assert.equal(modulesAResponse.status, 200);
+  assert.equal(modulesA.modules.find(module => module.id === "hospitality").enabled, true);
+  assert.equal(modulesA.modules.find(module => module.id === "enterprise").entitled, false, "tenant A cannot see tenant B module entitlements");
+  const modulesBResponse = await fetch(baseUrl + "/api/admin/modules", { headers: { cookie: cookieB } });
+  const modulesB = await modulesBResponse.json();
+  assert.equal(modulesBResponse.status, 200);
+  const enterpriseModule = modulesB.modules.find(module => module.id === "enterprise");
+  assert.equal(enterpriseModule.entitled, true, "tenant B sees only its own stored entitlement");
+  assert.equal(enterpriseModule.enabled, false, "planned modules cannot be activated before their capabilities are implemented");
+  assert.equal(enterpriseModule.availability, "planned");
+
   const pmsTestResponse = await fetch(baseUrl + "/api/admin/integrations/pms/sandbox/test", {
     method: "POST",
     headers: { cookie: cookieA, "content-type": "application/json", "X-CSRF-Token": tenants[0].csrfToken },

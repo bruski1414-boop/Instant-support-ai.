@@ -56,6 +56,7 @@ function evidence(bookingId, overrides = {}) {
     amountMinor: 150001,
     currency: "THB",
     status: "succeeded",
+    occurredAt: "2026-12-30T10:00:00Z",
     ...overrides,
   };
 }

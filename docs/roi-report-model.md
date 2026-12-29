@@ -19,7 +19,7 @@
 ## Reporting rules
 
 - All amounts are positive integer minor currency units; currencies are never combined.
-- The reporting interval is UTC and half-open: `[windowStart, windowEnd)`.
+- Window and event timestamps must be timezone-qualified ISO 8601 date-times (`Z` or a numeric UTC offset); date-only, timezone-naive, impossible calendar/clock values, and offsets beyond ±14:00 are rejected. Values are normalized to UTC. The reporting interval is half-open: `[windowStart, windowEnd)`.
 - Events are scoped to one organization. Events for other organizations are ignored.
 - Duplicate event IDs within the organization and reporting window are counted once; out-of-window events cannot suppress an in-window event with the same identifier.
 - Financial lifecycle events are processed chronologically, with original payments before adjustments at identical timestamps, independent of input array order. Only eligible, in-window evidence participates in event-ID deduplication.

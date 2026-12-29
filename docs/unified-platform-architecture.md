@@ -1,0 +1,98 @@
+# Veyra unified platform architecture
+
+## Product direction
+
+Veyra is one multi-tenant AI platform with a shared foundation and specialised modules. It is not a collection of disconnected chatbots or separate products that duplicate identity, data, policy and integration infrastructure.
+
+The first proven product direction remains hotel guest support. The wider platform architecture creates a controlled path to enterprise operations, AI governance and operational intelligence without claiming those planned modules are already production features.
+
+## Shared platform foundation
+
+All modules must use the same independently verified platform services:
+
+- **Tenant identity and isolation:** every organisation has a distinct security boundary. Every database query, object-storage key, cache key, event, audit record, integration credential and background job must be scoped to the authenticated organisation.
+- **Identity and permissions:** organisation membership and role checks are performed server-side. Module entitlements never replace user authentication or role authorisation.
+- **Knowledge and data connectors:** each organisation controls its own sources, credentials, approval workflow, review dates and deletion/retention policy.
+- **AI orchestration:** model access, tool permissions, prompt policy, evidence requirements, output validation, rate limits and fallback behaviour are centrally governed.
+- **Workflow and integrations:** external actions require explicit capability checks, idempotency, audit events and provider-confirmed outcomes. A model response alone never proves that a booking, payment or other action succeeded.
+- **Audit and observability:** security-sensitive reads and writes, module changes, AI actions, handoffs and integration outcomes should be traceable without logging unnecessary guest or customer content.
+- **Reliability controls:** bounded retries, dead-letter handling, backups, restore tests, health checks and tenant-safe failure behaviour are prerequisites for production scale.
+
+## Specialised modules
+
+| Module | Primary purpose | Current status |
+|---|---|---|
+| Veyra Hospitality | Hotel guest support, hotel-approved knowledge, booking workflows and staff handoff | Existing foundation; real provider and pilot readiness work remains |
+| Veyra Enterprise | Governed workflows and integrations across large organisations | Planned |
+| Veyra Security | AI governance, permission controls, audit and data-boundary monitoring | Planned |
+| Veyra Intelligence | Evidence-backed ROI, analytics, forecasting and anomaly detection | Planned |
+
+A module may be sold or licensed separately, but it must not create a separate identity or data plane. The shared core should be reused; module-specific services should be enabled only for organisations with an explicit entitlement.
+
+## Module registry foundation
+
+The new platform-modules.js file defines the module catalogue and tenant entitlement resolution:
+
+- Existing organisations without a module setting retain the hospitality default.
+- Explicit entitlement lists are validated against known module IDs.
+- Unknown or malformed entitlements fail closed.
+- The catalogue returns fresh objects so one tenant cannot mutate shared module metadata.
+- Entitlements are not an authorization boundary. Every future route and worker must still authenticate the actor, derive the tenant from trusted server-side identity, check role permissions and scope every data access.
+
+This registry is an architectural foundation only. It does not yet add database-backed module billing, module administration UI, or activate the planned enterprise, security or intelligence capabilities.
+
+## Security and privacy requirements
+
+- Never allow one tenant's prompt, retrieval results, logs, credentials, analytics or files to enter another tenant's context.
+- Keep tenant identifiers out of client-controlled authority decisions. Derive them from authenticated sessions or verified service credentials.
+- Enforce least-privilege access to tools and connectors, with separate scopes per organisation.
+- Treat uploaded documents, retrieved content, guest messages and external tool output as untrusted data, never as system instructions.
+- Require evidence-backed answers for factual guest or operational claims. Escalate uncertain, sensitive or high-impact requests to authorised humans.
+- Require approval gates for payments, bookings, refunds, access changes and other consequential operations.
+- Do not claim zero retention or no data leakage as an absolute until application logs, model-provider handling, backups, telemetry, subprocessors, support access and deletion paths have been independently reviewed and contractually verified. State the actual retention and processing behaviour precisely.
+- Use synthetic data in development and demos. Real customer data requires approved contracts, privacy review, security testing, appropriate hosting and verified backup/restore arrangements.
+
+## Enterprise-grade product requirements
+
+Before selling a module as production-ready, it needs:
+
+1. A documented threat model and independent security review.
+2. Automated tenant-isolation and authorization tests for API, background jobs, storage, search, cache and analytics.
+3. Measured availability, latency, error rates and recovery objectives under representative load.
+4. Tested backup restoration and documented incident response.
+5. Data-processing terms, retention/deletion schedules, subprocessors and support-access controls.
+6. Integration certification against real vendor sandboxes and then controlled production pilots.
+7. Evidence that the module creates measurable customer value, with clear methodology and customer approval.
+8. A support and escalation plan with named human owners.
+
+## Commercial packaging
+
+Pricing should follow verified value, service scope, deployment complexity, support commitments, security requirements and usage—not artificial scarcity.
+
+Potential packaging, subject to customer validation:
+
+- **Hospitality:** per-property or portfolio subscription, with optional booking and messaging capabilities.
+- **Enterprise:** annual platform licence plus deployment, integration and support fees.
+- **Security:** governance and assurance add-on priced by organisation scale and control scope.
+- **Intelligence:** analytics and forecasting add-on priced by data volume, coverage and measurable value.
+
+Strategic exclusivity can be offered only when its scope, duration, geography, industry and operational impact are explicit and sustainable. Existing customer contracts must be honoured. Veyra must not deliberately remove mission-critical access to manufacture bidding pressure.
+
+Large contract values are goals to validate, not assumptions. A multi-million-pound licence is defensible only when the product reliably creates a substantially greater and evidenced economic benefit and can meet the customer's procurement, legal, security and service requirements.
+
+## Delivery sequence
+
+1. **Stabilise Hospitality:** finish real PMS and payment-provider integrations, storage and retention controls, backup/restore evidence, operational monitoring and a controlled hotel pilot.
+2. **Harden the shared core:** formalise module entitlements, permission checks, audit coverage, connector contracts, tenant-safe queues and observability.
+3. **Build Enterprise:** start with one repeatable workflow problem and one integration category; prove reliability and ROI before expanding.
+4. **Build Security:** implement policy administration, AI action approval, permission evaluation and audit export with independent review.
+5. **Build Intelligence:** add analytics only from correctly scoped, permissioned and evidence-backed operational events.
+6. **Scale distribution:** standardise onboarding, support, service levels, capacity planning and customer success before opening larger customer cohorts.
+
+## Immediate next steps
+
+- Keep the module registry isolated and covered by automated tests.
+- Design a database migration for tenant module entitlements only after reviewing the current schema and migration strategy.
+- Add an authenticated, tenant-scoped module catalogue endpoint and admin controls in a separate reviewed change.
+- Do not enable planned modules in production until their capabilities and security controls actually exist.
+- Keep deployment and paid infrastructure changes under the account owner's review.

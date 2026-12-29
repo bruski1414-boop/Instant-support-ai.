@@ -108,6 +108,24 @@ async function run() {
     error => error.code === "WEBHOOK_EVENT_ID_COLLISION",
   );
 
+  const invalidTimestampBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_badtime_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, invalidTimestampBooking.id);
+  await assert.rejects(
+    () => recordVerifiedDeposit(pool, organizationA, "testpay", evidence(invalidTimestampBooking.id, {
+      eventId: "evt_badtime_" + tag,
+      paymentId: "pay_badtime_" + tag,
+      occurredAt: "2026-02-30T10:00:00Z",
+    })),
+    error => error.code === "INVALID_VERIFIED_PAYMENT_EVENT",
+  );
+  const invalidTimestampState = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [invalidTimestampBooking.id, organizationA],
+  );
+  assert.equal(invalidTimestampState.rows[0].state, "payment_pending");
+
   const mismatchBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_mismatch_" + tag),
   );

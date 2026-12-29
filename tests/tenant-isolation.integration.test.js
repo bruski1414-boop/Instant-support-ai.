@@ -229,6 +229,13 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(alphaCurrentEvidence.records.filter(record => Number.isFinite(record.resolutionMinutes)).length, 2);
   assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Private Alpha guest message"), false);
   assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Alpha private escalation"), false);
+  const evidenceAudit = await pool.query(
+    "SELECT action,target_type,target_id FROM audit_logs WHERE organization_id=$1 AND actor_user_id=$2 AND action='value_report.evidence_viewed' ORDER BY created_at DESC LIMIT 1",
+    [alphaId, alphaUser.rows[0].id]
+  );
+  assert.equal(evidenceAudit.rowCount, 1, "evidence access must be audited within the requesting tenant");
+  assert.equal(evidenceAudit.rows[0].target_type, "value_report");
+  assert.equal(evidenceAudit.rows[0].target_id, "current:7d");
 
   assert.equal(alphaCurrentEvidence.totalCount, 4);
   assert.equal(alphaCurrentEvidence.hasMore, false);

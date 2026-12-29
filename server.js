@@ -119,7 +119,7 @@ async function auth(q,r,n){
  }catch(e){n(e);}
 }
 function role(){return createRoleGuard(...arguments);}
-const audit=createAuditWriter(db);
+const audit=createAuditWriter(db || {query: async () => {throw new Error("Database unavailable for audit write.");}});
 
 // Payment endpoint routing is wired, but no real provider verifier is enabled yet.
 // Keep this registry empty until a provider-specific signature verifier and tests exist.

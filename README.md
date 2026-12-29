@@ -24,6 +24,7 @@ GitHub Actions is configured to run the Node.js 20 test suite against temporary 
 - Express API and PostgreSQL multi-tenant schema.
 - Organisation, user, session, approved-knowledge, conversation, message, escalation and audit-log tables.
 - Shared validated audit-event writer that takes tenant and actor scope only from authenticated server-side context, validates event identifiers, uses parameterised SQL and fails visibly if the audit write fails.
+- Reusable role-authorization middleware that requires authenticated server-side actor and tenant context, validates role policies at startup and denies roles not explicitly allowed.
 - Tenant-scoped dashboard APIs for overview, knowledge and staff handoffs.
 - Owner/admin/staff/viewer roles; scrypt password hashing; opaque session tokens; HttpOnly/SameSite cookies; CSRF checks; and session expiry.
 - One-time first-owner bootstrap endpoint and setup page.

@@ -100,7 +100,7 @@ async function run() {
   assert.equal(reconciliation.balanceDueMinor, 150000);
   assert.equal(reconciliation.depositStatus, "verified");
   assert.equal(reconciliation.payoutStatus, "not_tracked");
-  assert.equal(reconciliation.refundsStatus, "not_tracked");
+  assert.equal(reconciliation.refundsStatus, "not_recorded");
   assert.equal(reconciliation.events.length, 1);
   assert.equal(reconciliation.events[0].eventId, "evt_" + tag);
   assert.equal(reconciliation.events[0].occurredAt, "2026-12-30T10:00:00.000Z");

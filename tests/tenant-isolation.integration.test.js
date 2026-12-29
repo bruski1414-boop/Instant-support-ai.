@@ -190,6 +190,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
 
+  await pool.query(
+    "INSERT INTO integration_health_events(organization_id,provider,event_type,status,error_code) VALUES($1,'google','file_list','success',''),($2,'microsoft','file_list','failure','provider_request_failed')",
+    [alphaId, betaId]
+  );
   const anonymousHealth = await request("/api/admin/integration-health");
   assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
   const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);
@@ -198,12 +202,19 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.ok(alphaHealth.items.some((x) => x.id === "staff_webhook" && x.status === "needs_verification"));
   assert.ok(alphaHealth.items.some((x) => x.id === "storage_google_drive" && x.status === "connected_not_checked"));
   assert.ok(!JSON.stringify(alphaHealth).includes("beta-sharepoint"));
+  assert.equal(alphaHealth.recentEvents.length, 1);
+  assert.equal(alphaHealth.recentEvents[0].provider, "google");
+  assert.equal(alphaHealth.recentEvents[0].status, "success");
   const betaHealthResponse = await request("/api/admin/integration-health", {}, betaSession);
   assert.equal(betaHealthResponse.status, 200);
   const betaHealth = await betaHealthResponse.json();
   assert.ok(betaHealth.items.some((x) => x.id === "storage_microsoft_sharepoint"));
   assert.ok(!betaHealth.items.some((x) => x.id === "storage_google_drive"));
   assert.ok(!JSON.stringify(betaHealth).includes("alpha-drive"));
+  assert.equal(betaHealth.recentEvents.length, 1);
+  assert.equal(betaHealth.recentEvents[0].provider, "microsoft");
+  assert.equal(betaHealth.recentEvents[0].status, "failure");
+  assert.equal(betaHealth.recentEvents[0].errorCode, "provider_request_failed");
 
 
   // Value reporting must enforce authentication, role policy and tenant isolation.

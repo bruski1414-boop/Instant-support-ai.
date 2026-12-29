@@ -72,3 +72,10 @@ test("Integration Health Centre distinguishes overdue storage checks", () => {
   assert.ok(dashboard.includes('check_overdue:"Provider check overdue"'));
   assert.ok(dashboard.includes("providerCheckWindowDays"));
 });
+
+test("Knowledge review indicators surface duplicate candidates and missing source references", () => {
+  assert.ok(dashboard.includes('id="knowledgeDuplicates"'));
+  assert.ok(dashboard.includes('id="knowledgeMissingSource"'));
+  assert.ok(dashboard.includes('/api/admin/knowledge/review-summary'));
+  assert.ok(dashboard.includes("never merges them automatically"));
+});

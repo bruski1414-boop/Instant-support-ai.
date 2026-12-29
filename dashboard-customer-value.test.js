@@ -43,3 +43,12 @@ test("customer value evidence can be exported as a privacy-limited CSV", () => {
   assert.ok(dashboard.includes("link.download=\"veyra-value-evidence-\""));
   assert.ok(dashboard.includes("Exports contain only the evidence rows currently shown"));
 });
+
+
+test("customer value report has a print-only report layout", () => {
+  assert.ok(dashboard.includes('id="valuePrint"'));
+  assert.ok(dashboard.includes('$("valuePrint").addEventListener("click",()=>window.print())'));
+  assert.ok(dashboard.includes("@media print"));
+  assert.ok(dashboard.includes("#panel-value:before"));
+  assert.ok(dashboard.includes("currently displayed evidence page"));
+});

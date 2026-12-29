@@ -78,6 +78,7 @@ const schema=[
 "ALTER TABLE escalations ADD COLUMN IF NOT EXISTS notification_attempts INTEGER NOT NULL DEFAULT 0",
 "ALTER TABLE escalations ADD COLUMN IF NOT EXISTS notification_last_attempt_at TIMESTAMPTZ",
 "CREATE INDEX IF NOT EXISTS escalations_org_status_idx ON escalations(organization_id,status,created_at DESC)",
+ "CREATE INDEX IF NOT EXISTS escalations_org_created_idx ON escalations(organization_id,created_at DESC)",
 "CREATE TABLE IF NOT EXISTS user_invitations(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,email TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('admin','staff','viewer')),token_hash TEXT NOT NULL UNIQUE,expires_at TIMESTAMPTZ NOT NULL,created_by UUID REFERENCES users(id) ON DELETE SET NULL,accepted_at TIMESTAMPTZ,revoked_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
 "CREATE INDEX IF NOT EXISTS user_invitations_org_time_idx ON user_invitations(organization_id,created_at DESC)",
 "CREATE TABLE IF NOT EXISTS organization_settings(organization_id UUID PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,website_url TEXT NOT NULL DEFAULT '',support_email TEXT NOT NULL DEFAULT '',timezone TEXT NOT NULL DEFAULT 'UTC',language TEXT NOT NULL DEFAULT 'en',fallback_instructions TEXT NOT NULL DEFAULT '',updated_by UUID REFERENCES users(id) ON DELETE SET NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",

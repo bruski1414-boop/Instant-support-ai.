@@ -15,6 +15,7 @@ const evidence = () => ({
   amountMinor: 125000,
   currency: "THB",
   status: "succeeded",
+  occurredAt: "2026-12-30T10:00:00Z",
 });
 
 const request = {
@@ -59,6 +60,8 @@ test("rejects invalid payment amounts and non-success events before persistence"
     { ...evidence(), currency: "THB!" },
     { ...evidence(), status: "pending" },
     { ...evidence(), bookingId: "" },
+    { ...evidence(), occurredAt: "2026-02-30T10:00:00Z" },
+    { ...evidence(), occurredAt: "2026-12-30T10:00:00" },
   ]) {
     let writes = 0;
     await assert.rejects(() => processPaymentWebhook({

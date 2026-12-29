@@ -1015,6 +1015,7 @@ module.exports = {
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  recordVerifiedRefund,
   getPaymentReconciliation,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,

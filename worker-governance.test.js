@@ -99,3 +99,14 @@ test("trusted registry validates, freezes and uniquely indexes worker definition
   }]), /Duplicate worker id/);
   assert.throws(() => createWorkerRegistry({}), /must be an array/);
 });
+
+
+test("policy evaluation rejects caller-constructed worker objects", () => {
+  assert.throws(() => evaluateWorkerAction({
+    id: "guest-support",
+    allowedRoles: ["owner", "admin", "staff"],
+    allowedActions: ["reply.draft"],
+    approvalRequiredActions: [],
+    approvalMaxAgeMs: 900000,
+  }, { actor, organizationId: "hotel-a", action: "reply.draft" }), /trusted worker definition/);
+});

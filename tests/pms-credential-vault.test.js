@@ -52,3 +52,18 @@ test("PMS credential validation returns a clean copy without changing the caller
   assert.notEqual(normalized, input);
   assert.equal(Object.getPrototypeOf(normalized), Object.prototype);
 });
+
+
+test("PMS credential vault rejects malformed base64 encryption keys", () => {
+  const validKey = Buffer.alloc(32, 7).toString("base64");
+  for (const malformedKey of [
+    validKey + "!!!!",
+    validKey.replace(/=$/, "=="),
+    " " + validKey,
+    validKey + "\n"
+  ]) {
+    const vault = createPmsCredentialVault(malformedKey);
+    assert.equal(vault.configured, false);
+    assert.throws(() => vault.encrypt({ clientSecret: "secret" }), /PMS_CREDENTIAL_ENCRYPTION_KEY/);
+  }
+});

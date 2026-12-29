@@ -143,6 +143,20 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,changed_by) VALUES($1,$2,'Alpha breakfast','food','Alpha serves breakfast at 7am.',true,$3)",
     [alphaId, alphaDoc.rows[0].id, alphaUser.rows[0].id]
   );
+
+  await assert.rejects(
+    pool.query(
+      "INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,changed_by) VALUES($1,$2,'Cross-hotel attempt','food','This must be rejected.',true,$3)",
+      [betaId, alphaDoc.rows[0].id, betaUser.rows[0].id]
+    ),
+    (error) => error && error.code === "23503",
+    "database must reject a version whose organization does not own its parent document"
+  );
+  const alphaVersionCount = await pool.query(
+    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE document_id=$1",
+    [alphaDoc.rows[0].id]
+  );
+  assert.equal(alphaVersionCount.rows[0].count, 1, "rejected cross-hotel version must not be persisted");
   await pool.query(
     "INSERT INTO organization_settings(organization_id,website_url,support_email) VALUES($1,'https://alpha.test','alpha@alpha.test'),($2,'https://beta.test','beta@beta.test')",
     [alphaId, betaId]

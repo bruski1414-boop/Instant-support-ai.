@@ -194,13 +194,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO integration_health_events(organization_id,provider,event_type,status,error_code) VALUES($1,'google','file_list','success',''),($2,'microsoft','file_list','failure','provider_request_failed')",
     [alphaId, betaId]
   );
+  await pool.query("UPDATE storage_connections SET last_sync_at=now()-interval '8 days' WHERE organization_id=$1 AND provider='google'", [alphaId]);
   const anonymousHealth = await request("/api/admin/integration-health");
   assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
   const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);
   assert.equal(alphaHealthResponse.status, 200);
   const alphaHealth = await alphaHealthResponse.json();
   assert.ok(alphaHealth.items.some((x) => x.id === "staff_webhook" && x.status === "needs_verification"));
-  assert.ok(alphaHealth.items.some((x) => x.id === "storage_google_drive" && x.status === "connected_not_checked"));
+  assert.ok(alphaHealth.items.some((x) => x.id === "storage_google_drive" && x.status === "check_overdue"));
   assert.ok(!JSON.stringify(alphaHealth).includes("beta-sharepoint"));
   assert.equal(alphaHealth.recentEvents.length, 1);
   assert.equal(alphaHealth.recentEvents[0].provider, "google");

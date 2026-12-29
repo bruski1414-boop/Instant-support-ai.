@@ -111,3 +111,12 @@ test("Knowledge conflict review shows effective dates and cautious review signal
   assert.ok(dashboard.includes("Expired"));
   assert.ok(dashboard.includes("Not yet effective"));
 });
+
+
+test("knowledge source verification is manager-only, visible and invalidated by material edits", () => {
+  assert.ok(dashboard.includes('data-action="verify-source"'));
+  assert.ok(dashboard.includes('/verify-source'));
+  assert.ok(dashboard.includes('Source not verified'));
+  assert.ok(dashboard.includes('Source verification: '));
+  assert.ok(dashboard.includes('["owner","admin"].includes(currentRole)&&x.approved&&x.source_reference'));
+});

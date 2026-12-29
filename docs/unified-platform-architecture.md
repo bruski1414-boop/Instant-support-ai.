@@ -109,3 +109,17 @@ Remaining work:
 - Add module-specific authorization checks to every future API route, worker and integration; a catalogue entitlement is not sufficient permission to execute a capability.
 - Do not enable planned modules in production until their capabilities and security controls actually exist.
 - Keep deployment and paid infrastructure changes under the account owner's review.
+
+## Integration Health Centre
+
+The owner/admin Integration Health Centre reads only the authenticated organisation's records. Its status view combines recent AI-provider and staff-webhook verification records with hotel storage-target configuration and OAuth credential state.
+
+- AI-provider and staff-webhook checks are considered recent for 30 days. Configured-but-unverified integrations are shown as needing verification, not healthy.
+- A storage target is considered connected only when both the organisation's selected target and its provider OAuth credential record are connected.
+- Storage status distinguishes authorization required, disconnected, provider access not yet checked, and a recorded provider error.
+- The displayed provider-check timestamp is not a complete synchronization watermark. A successful file-list request does not prove every document is current, imported, reviewed or approved.
+- Raw provider errors, credentials, account addresses and external document content are not returned by the health endpoint.
+- The view is an on-demand snapshot, not continuous uptime monitoring, an SLA measurement or a security certification.
+- Every query is scoped using the authenticated actor's organisation ID. The endpoint is owner/admin-only; the dashboard hides its navigation from other roles.
+
+Future work before production monitoring: durable provider event history, bounded background sync jobs, per-source freshness watermarks, alert delivery, retry/dead-letter visibility, and provider-specific reconciliation tests.

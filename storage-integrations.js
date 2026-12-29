@@ -242,6 +242,7 @@ function createStorageRouter({ db, auth, role, audit }) {
       let document;
       try {
         await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [req.actor.organization_id, source]);
         const existing = await client.query(
           "SELECT * FROM knowledge_documents WHERE organization_id=$1 AND (source_reference=$2 OR ($3<>$2 AND source_reference=$3)) ORDER BY CASE WHEN source_reference=$2 THEN 0 ELSE 1 END LIMIT 1 FOR UPDATE",
           [req.actor.organization_id, source, legacySource]

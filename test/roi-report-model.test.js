@@ -216,3 +216,12 @@ test("normalizes valid offset timestamps to UTC for reporting boundaries", () =>
   assert.equal(report.windowStart, "2026-12-01T00:00:00.000Z");
   assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, 250000);
 });
+
+
+test("deduplicates confirmed bookings sharing an external reference even when event IDs differ", () => {
+  const booking = syntheticRoiEvents[0];
+  const duplicate = { ...booking, eventId: "different-booking-delivery-id" };
+  const report = aggregateHotelRoi({ ...window, events: [booking, duplicate] });
+  assert.equal(report.currencies[0].providerVerifiedBookingValueMinor, booking.amountMinor);
+  assert.equal(report.excludedEventCount, 1);
+});

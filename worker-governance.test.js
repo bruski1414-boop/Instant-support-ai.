@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { defineWorker, evaluateWorkerAction } = require("./worker-governance");
+const { defineWorker, createWorkerRegistry, evaluateWorkerAction } = require("./worker-governance");
 
 const worker = defineWorker({
   id: "guest-support",
@@ -76,4 +76,26 @@ test("rejects invalid, cross-tenant, future and self approvals", () => {
   for (const approval of invalidApprovals) {
     assert.equal(evaluateWorkerAction(worker, { ...base, approval }).allowed, false);
   }
+});
+
+
+test("trusted registry validates, freezes and uniquely indexes worker definitions", () => {
+  const registry = createWorkerRegistry([{
+    id: "guest-support",
+    purpose: "Draft and route guest support responses within approved hotel workflows.",
+    allowedRoles: ["owner", "admin", "staff"],
+    allowedActions: ["reply.draft"],
+  }]);
+  assert.equal(registry.get("guest-support").id, "guest-support");
+  assert.equal(registry.get("unknown-worker"), null);
+  assert.equal(registry.list().length, 1);
+  assert.equal(Object.isFrozen(registry.list()), true);
+  assert.throws(() => createWorkerRegistry([{
+    id: "guest-support", purpose: "First definition for this worker.",
+    allowedRoles: ["admin"], allowedActions: ["reply.draft"],
+  }, {
+    id: "guest-support", purpose: "Second definition for this worker.",
+    allowedRoles: ["admin"], allowedActions: ["reply.draft"],
+  }]), /Duplicate worker id/);
+  assert.throws(() => createWorkerRegistry({}), /must be an array/);
 });

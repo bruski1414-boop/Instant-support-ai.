@@ -214,6 +214,8 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
    <div class="card"><div class="metriclabel">PENDING REVIEW</div><div class="metric" id="knowledgePending">—</div></div>
    <div class="card"><div class="metriclabel">OVERDUE</div><div class="metric" id="knowledgeOverdue">—</div></div>
    <div class="card"><div class="metriclabel">DUE IN 14 DAYS</div><div class="metric" id="knowledgeDueSoon">—</div></div>
+   <div class="card"><div class="metriclabel">POSSIBLE DUPLICATE GROUPS</div><div class="metric" id="knowledgeDuplicates">—</div></div>
+   <div class="card"><div class="metriclabel">MISSING SOURCE REFERENCES</div><div class="metric" id="knowledgeMissingSource">—</div></div>
   </div>
   <div class="card" style="margin-top:12px">
    <div class="formrow">
@@ -221,7 +223,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
     <div class="field"><label for="knowledgeStatusFilter">Review status</label><select id="knowledgeStatusFilter"><option value="all">All documents</option><option value="needs-review">Needs review</option><option value="approved">Approved & current</option><option value="overdue">Overdue</option><option value="due-soon">Due in next 14 days</option></select></div>
     <div class="field"><label for="knowledgeCategoryFilter">Category</label><select id="knowledgeCategoryFilter"><option value="all">All categories</option><option value="general">General</option><option value="rooms">Rooms</option><option value="dining">Dining</option><option value="facilities">Facilities</option><option value="policies">Policies</option><option value="transport">Transport</option><option value="accessibility">Accessibility</option><option value="local-area">Local area</option></select></div>
    </div>
-   <p class="muted" style="font-size:12px;margin:0">Review reminders: documents due within 14 days are flagged as due soon; past-due documents are overdue. This is an in-dashboard reminder, not an email notification. Approval is never automatic—review the source and content first.</p>
+   <p class="muted" style="font-size:12px;margin:0">Review reminders: documents due within 14 days are flagged as due soon; past-due documents are overdue. This is an in-dashboard reminder, not an email notification. Approval is never automatic—review the source and content first. Possible duplicate groups use matching normalized titles within the same category and are review suggestions only; Veyra never merges them automatically. Missing source references should be completed before relying on a document.</p>
   </div>
   <div id="knowledgeList" style="display:grid;gap:10px;margin-top:14px"></div>
  </section>
@@ -397,9 +399,12 @@ function renderKnowledgeReview(){
  }).join("")||'<div class="card empty">No documents match these filters.</div>';
 }
 async function loadKnowledge(){
- const d=await api("/api/admin/knowledge");
+ const [d,review]=await Promise.all([api("/api/admin/knowledge"),api("/api/admin/knowledge/review-summary")]);
  knowledgeDocumentsCache=d.documents||[];
  renderKnowledgeReview();
+ const summary=review.summary||{};
+ $("knowledgeDuplicates").textContent=String(summary.possibleDuplicateGroups??"—");
+ $("knowledgeMissingSource").textContent=String(summary.missingSource??"—");
 }
 
 async function loadOffers(){

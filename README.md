@@ -160,3 +160,7 @@ Never promise a booking, refund, room availability, completed notification, staf
 
 
 Knowledge documents retain a version history. The dashboard can review saved versions, and history access is restricted to the document's hotel workspace. Content edits automatically revoke approval until reverified.
+
+## Additional engineering documentation
+
+- [Governed AI worker policy foundation](docs/worker-governance.md) — allowlisted worker actions, tenant and role checks, independent approval gates, and integration requirements.

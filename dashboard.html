@@ -521,11 +521,11 @@ async function loadIntegrationHealth(){
  status.textContent="Checking recorded integration state…";status.className="notice";
  try{
   const d=await api("/api/admin/integration-health");
-  const labels={verified:"Verified",not_configured:"Not configured",needs_verification:"Needs verification",authorization_required:"Authorization required",not_connected:"Not connected",attention:"Attention required",connected:"Connected",connected_not_checked:"Connected · not checked"};
+  const labels={verified:"Verified",not_configured:"Not configured",needs_verification:"Needs verification",authorization_required:"Authorization required",not_connected:"Not connected",attention:"Attention required",connected:"Connected",connected_not_checked:"Connected · not checked",check_overdue:"Provider check overdue"};
   target.innerHTML=(d.items||[]).map(x=>{const when=x.verifiedAt?"Verified "+date(x.verifiedAt):x.lastProviderCheckAt?"Last provider check "+date(x.lastProviderCheckAt):"";return '<article class="card"><div class="metriclabel">'+safe(x.label)+'</div><div class="metric" style="font-size:18px">'+safe(labels[x.status]||"Unknown")+'</div><p class="muted" style="font-size:12px">'+safe(x.detail||"")+'</p>'+(when?'<div class="muted" style="font-size:11px">'+safe(when)+'</div>':"")+'</article>';}).join("")||'<div class="card empty">No integration records have been configured.</div>';
   const providerNames={google:"Google Drive",microsoft:"Microsoft SharePoint"};
   events.innerHTML=(d.recentEvents||[]).map(x=>'<div style="padding:8px 0;border-bottom:1px solid var(--border)"><strong>'+safe(providerNames[x.provider]||x.provider)+'</strong> · '+safe(String(x.eventType).replaceAll("_"," "))+' · '+safe(x.status)+' <span class="muted">'+safe(date(x.createdAt))+'</span>'+(x.errorCode?'<div class="muted" style="font-size:11px">'+safe(x.errorCode.replaceAll("_"," "))+'</div>':"")+'</div>').join("")||"No provider activity has been recorded in the last 30 days.";
-  status.textContent="Updated "+date(d.generatedAt)+". Verification window: "+d.verificationWindowDays+" days.";status.className="notice good";
+  status.textContent="Updated "+date(d.generatedAt)+". Verification window: "+d.verificationWindowDays+" days. Storage checks become overdue after "+d.providerCheckWindowDays+" days.";status.className="notice good";
  }catch(e){status.textContent=e.message;status.className="notice error";target.innerHTML="";events.textContent="Activity history unavailable.";}
 }
 async function loadStorage(){

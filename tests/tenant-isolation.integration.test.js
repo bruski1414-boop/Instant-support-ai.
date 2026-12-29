@@ -208,7 +208,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(alphaValueReportResponse.status, 200);
   const alphaValueReport = await alphaValueReportResponse.json();
   assert.equal(alphaValueReport.periodDays, 7);
-  assert.equal(alphaValueReport.status, undefined);
+  assert.equal(alphaValueReport.status, "evidence_attached");
   assert.equal(alphaValueReport.metricDefinitions.sampleCounts.currentMeasuredResponses, 2);
   assert.equal(alphaValueReport.metricDefinitions.sampleCounts.currentResolvedHandoffs, 2);
   assert.equal(alphaValueReport.metricDefinitions.sampleCounts.baselineMeasuredResponses, 2);

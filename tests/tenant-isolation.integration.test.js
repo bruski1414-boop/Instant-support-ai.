@@ -170,6 +170,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO messages(conversation_id,role,content) VALUES($1,'guest','Private Alpha guest message'),($2,'guest','Private Beta guest message')",
     [alphaConversation.rows[0].id, betaConversation.rows[0].id]
   );
+  const alphaAssistantMessage = await pool.query(
+    "INSERT INTO messages(conversation_id,role,content) VALUES($1,'assistant','Breakfast is served at 7am.') RETURNING id",
+    [alphaConversation.rows[0].id]
+  );
+  await pool.query(
+    "INSERT INTO message_knowledge_evidence(organization_id,message_id,knowledge_document_id,document_title,document_category,source_reference,evidence_quote) VALUES($1,$2,$3,'Alpha breakfast','food','Alpha handbook','Alpha serves breakfast at 7am.')",
+    [alphaId, alphaAssistantMessage.rows[0].id, alphaDoc.rows[0].id]
+  );
   const alphaEscalation = await pool.query(
     "INSERT INTO escalations(organization_id,conversation_id,reason) VALUES($1,$2,'Alpha private escalation') RETURNING id",
     [alphaId, alphaConversation.rows[0].id]
@@ -194,6 +202,15 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
 
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
+  const alphaTranscriptResponse = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, alphaSession);
+  assert.equal(alphaTranscriptResponse.status, 200);
+  const alphaTranscript = await alphaTranscriptResponse.json();
+  const assistantTranscriptMessage = alphaTranscript.messages.find(message => message.role === "assistant");
+  assert.equal(assistantTranscriptMessage.knowledge_evidence.length, 1);
+  assert.equal(assistantTranscriptMessage.knowledge_evidence[0].title, "Alpha breakfast");
+  assert.equal(assistantTranscriptMessage.knowledge_evidence[0].sourceReference, "Alpha handbook");
+  const betaCannotReadAlphaTranscript = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, betaSession);
+  assert.equal(betaCannotReadAlphaTranscript.status, 404, "conversation evidence must remain tenant-scoped");
 
   await pool.query(
     "INSERT INTO integration_health_events(organization_id,provider,event_type,status,error_code) VALUES($1,'google','file_list','success',''),($2,'microsoft','file_list','failure','provider_request_failed')",

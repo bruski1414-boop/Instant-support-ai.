@@ -15,6 +15,14 @@ function timestamp(value, field) {
       hour > 23 || minute > 59 || second > 59) {
     throw new Error(`A valid timezone-qualified ${field} timestamp is required.`);
   }
+  const zone = value.slice(-6);
+  if (zone !== value && /^[+-]/.test(zone)) {
+    const offsetHour = Number(zone.slice(1, 3));
+    const offsetMinute = Number(zone.slice(4, 6));
+    if (offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute !== 0)) {
+      throw new Error(`A valid timezone-qualified ${field} timestamp is required.`);
+    }
+  }
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) {
     throw new Error(`A valid timezone-qualified ${field} timestamp is required.`);
@@ -23,9 +31,11 @@ function timestamp(value, field) {
 }
 
 function tryTimestamp(value) {
-  if (typeof value !== "string" || !ISO_TIMESTAMP_WITH_ZONE.test(value)) return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : null;
+  try {
+    return timestamp(value, "attestation");
+  } catch {
+    return null;
+  }
 }
 
 function nonEmpty(value) {

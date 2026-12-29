@@ -199,11 +199,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference) VALUES($1,'Breakfast Hours','dining','Breakfast is served in the restaurant.',false,''),($1,' breakfast   hours ','Dining','Manager review required.',false,''),($2,'Breakfast Hours','dining','Private beta content.',false,'Beta handbook')",
     [alphaId, betaId]
   );
+  const anonymousKnowledgeSummary = await request("/api/admin/knowledge/review-summary");
+  assert.equal(anonymousKnowledgeSummary.status, 401);
   const alphaKnowledgeSummaryResponse = await request("/api/admin/knowledge/review-summary", {}, alphaSession);
   assert.equal(alphaKnowledgeSummaryResponse.status, 200);
   const alphaKnowledgeSummary = (await alphaKnowledgeSummaryResponse.json()).summary;
   assert.equal(alphaKnowledgeSummary.possibleDuplicateGroups, 1);
   assert.equal(alphaKnowledgeSummary.missingSource, 2);
+  assert.ok(!JSON.stringify(alphaKnowledgeSummary).includes("Manager review required."));
   const betaKnowledgeSummaryResponse = await request("/api/admin/knowledge/review-summary", {}, betaSession);
   assert.equal(betaKnowledgeSummaryResponse.status, 200);
   const betaKnowledgeSummary = (await betaKnowledgeSummaryResponse.json()).summary;

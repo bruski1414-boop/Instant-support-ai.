@@ -225,6 +225,9 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
    </div>
    <p class="muted" style="font-size:12px;margin:0">Review reminders: documents due within 14 days are flagged as due soon; past-due documents are overdue. This is an in-dashboard reminder, not an email notification. Approval is never automatic—review the source and content first. Possible duplicate groups use matching normalized titles within the same category and are review suggestions only; Veyra never merges them automatically. Missing source references should be completed before relying on a document.</p>
   </div>
+  <div class="sectionrow"><h2>Possible knowledge conflicts</h2><span class="muted">Owner/admin review · advisory only</span></div>
+  <p class="muted" style="font-size:12px">Documents with matching titles in the same category are shown side by side. Similar titles do not prove that the contents conflict. Compare the full text and source provenance, then decide whether an authorised manager should edit either document. Veyra does not merge, replace or approve content here.</p>
+  <div id="knowledgeConflicts" style="display:grid;gap:12px;margin:12px 0"></div>
   <div id="knowledgeList" style="display:grid;gap:10px;margin-top:14px"></div>
  </section>
 
@@ -398,10 +401,34 @@ function renderKnowledgeReview(){
   return '<article class="card" data-id="'+safe(x.id)+'"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start;flex-wrap:wrap"><div><strong>'+safe(x.title)+'</strong><div class="muted" style="font-size:11px">'+safe(x.category)+' · Updated '+date(x.updated_at)+' · Review due '+(x.review_due_at||'not set')+(x.source_reference?' · Source: '+safe(x.source_reference):' · Source not recorded')+'</div></div>'+statusTag(statusText)+'</div><p style="white-space:pre-wrap;color:#bdc9d8">'+safe(x.content)+'</p><div class="actions"><button class="btn" data-action="toggle-knowledge" data-id="'+safe(x.id)+'" data-approved="'+actionValue+'">'+actionLabel+'</button><button class="btn" data-action="history-knowledge" data-id="'+safe(x.id)+'">Version history</button><button class="btn danger" data-action="delete-knowledge" data-id="'+safe(x.id)+'">Delete</button></div><div class="knowledgeHistory" style="display:none;margin-top:12px"></div></article>';
  }).join("")||'<div class="card empty">No documents match these filters.</div>';
 }
+function renderKnowledgeConflicts(groups){
+ const target=$("knowledgeConflicts");
+ if(!["owner","admin"].includes(currentRole)){
+  target.innerHTML='<div class="card empty">Conflict comparisons are available to hotel owners and administrators.</div>';
+  return;
+ }
+ const byId=new Map(knowledgeDocumentsCache.map(doc=>[doc.id,doc]));
+ const cards=(groups||[]).map(group=>{
+  const docs=(group.documents||[]).map(item=>byId.get(item.id)).filter(Boolean);
+  if(docs.length<2)return "";
+  const columns=docs.map(doc=>{
+   const state=knowledgeReviewState(doc);
+   const approval=state.overdue?"Review overdue":doc.approved?"Approved":"Pending review";
+   return '<article class="card" style="background:#0b131d"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>'+safe(doc.title)+'</strong>'+statusTag(approval)+'</div><div class="muted" style="font-size:11px;margin:8px 0">Category: '+safe(doc.category||"general")+'<br>Source: '+safe(doc.source_reference||"Not recorded")+'<br>Review due: '+safe(doc.review_due_at||"Not set")+'<br>Last updated: '+safe(date(doc.updated_at))+'</div><div style="border-top:1px solid var(--line);padding-top:10px;white-space:pre-wrap;overflow-wrap:anywhere">'+safe(doc.content)+'</div><div class="muted" style="font-size:11px;margin-top:10px">Document ID: '+safe(doc.id)+'</div></article>';
+  }).join("");
+  return '<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><div><strong>'+safe(group.title)+'</strong><div class="muted" style="font-size:11px">Category: '+safe(group.category)+' · '+docs.length+' matching documents</div></div><span class="tag warn">Candidate · not confirmed</span></div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px">'+columns+'</div></article>';
+ }).filter(Boolean);
+ target.innerHTML=cards.join("")||'<div class="card empty">No possible duplicate-title groups need comparison.</div>';
+}
 async function loadKnowledge(){
- const [d,review]=await Promise.all([api("/api/admin/knowledge"),api("/api/admin/knowledge/review-summary")]);
+ const [d,review,conflicts]=await Promise.all([
+  api("/api/admin/knowledge"),
+  api("/api/admin/knowledge/review-summary"),
+  ["owner","admin"].includes(currentRole)?api("/api/admin/knowledge/conflicts") : Promise.resolve({conflicts:[]})
+ ]);
  knowledgeDocumentsCache=d.documents||[];
  renderKnowledgeReview();
+ renderKnowledgeConflicts(conflicts.conflicts||[]);
  const summary=review.summary||{};
  $("knowledgeDuplicates").textContent=String(summary.possibleDuplicateGroups??"—");
  $("knowledgeMissingSource").textContent=String(summary.missingSource??"—");

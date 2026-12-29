@@ -208,14 +208,13 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
   }
 
   const reports = [...totals.values()].map(row => {
-    row.providerVerifiedCollectedNetMinor =
-      row.providerVerifiedPaymentsMinor + row.providerVerifiedAddonsMinor - row.providerVerifiedAdjustmentsMinor;
-    row.hotelAttestedCollectedNetMinor =
-      row.hotelAttestedPaymentsMinor + row.hotelAttestedAddonsMinor - row.hotelAttestedAdjustmentsMinor;
-    if (!Number.isSafeInteger(row.providerVerifiedCollectedNetMinor) ||
-        !Number.isSafeInteger(row.hotelAttestedCollectedNetMinor)) {
-      throw new RangeError("ROI net totals exceed the safe integer range for minor currency units.");
+    const providerCollectedMinor = row.providerVerifiedPaymentsMinor + row.providerVerifiedAddonsMinor;
+    const hotelCollectedMinor = row.hotelAttestedPaymentsMinor + row.hotelAttestedAddonsMinor;
+    if (!Number.isSafeInteger(providerCollectedMinor) || !Number.isSafeInteger(hotelCollectedMinor)) {
+      throw new RangeError("ROI collected totals exceed the safe integer range for minor currency units.");
     }
+    row.providerVerifiedCollectedNetMinor = providerCollectedMinor - row.providerVerifiedAdjustmentsMinor;
+    row.hotelAttestedCollectedNetMinor = hotelCollectedMinor - row.hotelAttestedAdjustmentsMinor;
     return Object.freeze(row);
   }).sort((a, b) => a.currency.localeCompare(b.currency));
 

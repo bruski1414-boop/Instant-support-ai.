@@ -52,3 +52,12 @@ test("customer value report has a print-only report layout", () => {
   assert.ok(dashboard.includes("#panel-value:before"));
   assert.ok(dashboard.includes("currently displayed evidence page"));
 });
+
+test("Integration Health Centre uses the tenant-scoped health endpoint and cautious status labels", () => {
+  assert.ok(dashboard.includes('data-panel="integrations" id="integrationsNav"'));
+  assert.ok(dashboard.includes('id="panel-integrations"'));
+  assert.ok(dashboard.includes('api("/api/admin/integration-health")'));
+  assert.ok(dashboard.includes("connected_not_checked"));
+  assert.ok(dashboard.includes("needs_verification"));
+  assert.ok(dashboard.includes("not a continuous uptime monitor"));
+});

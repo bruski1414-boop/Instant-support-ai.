@@ -205,7 +205,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(alphaKnowledgeSummaryResponse.status, 200);
   const alphaKnowledgeSummary = (await alphaKnowledgeSummaryResponse.json()).summary;
   assert.equal(alphaKnowledgeSummary.possibleDuplicateGroups, 1);
-  assert.equal(alphaKnowledgeSummary.missingSource, 2);
+  assert.equal(alphaKnowledgeSummary.missingSource, 3, "includes the earlier Alpha breakfast document, which also has no source reference");
   assert.ok(!JSON.stringify(alphaKnowledgeSummary).includes("Manager review required."));
   const betaKnowledgeSummaryResponse = await request("/api/admin/knowledge/review-summary", {}, betaSession);
   assert.equal(betaKnowledgeSummaryResponse.status, 200);

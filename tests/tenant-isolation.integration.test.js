@@ -232,10 +232,36 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const invalidEffectiveRange = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ effective_from: "2027-12-31", effective_until: "2027-01-01" }) }, alphaSession);
   assert.equal(invalidEffectiveRange.status, 400, "reversed effective date ranges must be rejected");
 
+  const anonymousSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" });
+  assert.equal(anonymousSourceVerification.status, 401, "source verification must require authentication");
+  const betaCannotVerifyAlphaSource = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, betaSession);
+  assert.equal(betaCannotVerifyAlphaSource.status, 404, "source verification must be tenant-scoped");
+  const missingSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(missingSourceVerification.status, 400, "a source reference is required before verification");
+  await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ source_reference: "Alpha operations handbook v3" }) }, alphaSession);
+  const approveForSourceCheck = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ approved: true }) }, alphaSession);
+  assert.equal(approveForSourceCheck.status, 200);
+  const verifiedSourceResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(verifiedSourceResponse.status, 200);
+  const verifiedSource = (await verifiedSourceResponse.json()).verification;
+  assert.ok(verifiedSource.source_verified_at, "source verification timestamp must be recorded");
+  assert.equal(verifiedSource.source_verified_by, alphaUser.rows[0].id, "verifier must be the authenticated manager");
+  const sourceVerificationAudit = await pool.query("SELECT action,target_type,target_id FROM audit_logs WHERE organization_id=$1 AND actor_user_id=$2 AND action='knowledge.source_verified' AND target_id=$3", [alphaId, alphaUser.rows[0].id, alphaDoc.rows[0].id]);
+  assert.equal(sourceVerificationAudit.rowCount, 1, "source verification must be audit logged");
+  const sourceChange = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ source_reference: "Alpha operations handbook v4" }) }, alphaSession);
+  assert.equal(sourceChange.status, 200);
+  const changedSourceDocument = (await sourceChange.json()).document;
+  assert.equal(changedSourceDocument.approved, false, "source changes must revoke approval");
+  assert.equal(changedSourceDocument.source_verified_at, null, "source changes must invalidate prior verification");
+  assert.equal(changedSourceDocument.source_verified_by, null, "source changes must clear the prior verifier");
+
+
   await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
   try {
     const staffConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, alphaSession);
     assert.equal(staffConflictsResponse.status, 403, "staff must not access manager-only knowledge conflict comparisons");
+    const staffSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+    assert.equal(staffSourceVerification.status, 403, "staff must not verify knowledge sources");
   } finally {
     await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
   }

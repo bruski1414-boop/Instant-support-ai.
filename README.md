@@ -4,7 +4,7 @@ Veyra AI is a hotel customer-support platform prototype. It is designed to answe
 
 ## Unified platform direction
 
-Veyra is being designed as one shared multi-tenant AI platform with specialised Hospitality, Enterprise, Security and Intelligence modules. Hospitality remains the existing foundation; the other modules are planned and are not represented as production-ready features. The authenticated `GET /api/admin/modules` endpoint returns each tenant's own module catalogue, distinguishing entitlements from capabilities that are actually available. See the [unified platform architecture](docs/unified-platform-architecture.md) and the [module entitlement registry](platform-modules.js).
+Veyra is being designed as one shared multi-tenant AI platform with specialised Hospitality, Enterprise, Security and Intelligence modules. Hospitality remains the existing foundation; the other modules are planned and are not represented as production-ready features. The authenticated `GET /api/admin/modules` endpoint returns each tenant's own module catalogue, distinguishing entitlements from capabilities that are actually available. See the [unified platform architecture](docs/unified-platform-architecture.md), the [product blueprint](docs/veyra-product-blueprint.md) for the Command Centre, Opportunity Engine, Simulation Lab, governed AI workers and Marketplace, and the [module entitlement registry](platform-modules.js).
 
 ## Live project
 

@@ -27,6 +27,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
 
   async function request(path, options = {}, session) {
     const headers = { ...(options.headers || {}) };
+    if (options.body !== undefined && !Object.keys(headers).some(key => key.toLowerCase() === "content-type")) headers["content-type"] = "application/json";
     if (session) {
       headers.cookie = session.cookie;
       if (options.method && !["GET", "HEAD"].includes(options.method)) {

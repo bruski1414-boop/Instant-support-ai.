@@ -5,6 +5,14 @@ const COLLECTED_TYPES = new Set(["payment_settled", "addon_paid"]);
 const EVIDENCE = new Set(["provider_verified", "hotel_attested", "demo_fixture", "unverified"]);
 const CURRENCY = /^[A-Z]{3}$/;
 
+function addMinor(row, field, amount) {
+  const next = row[field] + amount;
+  if (!Number.isSafeInteger(next)) {
+    throw new RangeError("ROI totals exceed the safe integer range for minor currency units.");
+  }
+  row[field] = next;
+}
+
 const ISO_TIMESTAMP_WITH_ZONE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|([+-])(\d{2}):(\d{2}))$/;
 
 function validDate(value) {
@@ -167,7 +175,7 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
       original.remainingMinor -= event.amountMinor;
       const row = bucket(event.currency);
       const prefix = event.evidenceLevel === "provider_verified" ? "providerVerified" : "hotelAttested";
-      row[prefix + "AdjustmentsMinor"] += event.amountMinor;
+      addMinor(row, prefix + "AdjustmentsMinor", event.amountMinor);
       continue;
     }
 
@@ -187,14 +195,14 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
     const row = bucket(event.currency);
     const prefix = event.evidenceLevel === "provider_verified" ? "providerVerified" : "hotelAttested";
     if (event.type === "booking_confirmed") {
-      row[prefix + "BookingValueMinor"] += event.amountMinor;
+      addMinor(row, prefix + "BookingValueMinor", event.amountMinor);
       if (event.evidenceLevel === "hotel_attested" && typeof event.conversationId === "string" && event.conversationId) {
-        row.veyraLinkedHotelAttestedBookingValueMinor += event.amountMinor;
+        addMinor(row, "veyraLinkedHotelAttestedBookingValueMinor", event.amountMinor);
       }
     } else {
-      row[prefix + (event.type === "payment_settled" ? "PaymentsMinor" : "AddonsMinor")] += event.amountMinor;
+      addMinor(row, prefix + (event.type === "payment_settled" ? "PaymentsMinor" : "AddonsMinor"), event.amountMinor);
       if (event.evidenceLevel === "hotel_attested" && typeof event.conversationId === "string" && event.conversationId) {
-        row.veyraLinkedHotelAttestedCollectedMinor += event.amountMinor;
+        addMinor(row, "veyraLinkedHotelAttestedCollectedMinor", event.amountMinor);
       }
     }
   }
@@ -204,6 +212,10 @@ function aggregateHotelRoi({ organizationId, windowStart, windowEnd, events }) {
       row.providerVerifiedPaymentsMinor + row.providerVerifiedAddonsMinor - row.providerVerifiedAdjustmentsMinor;
     row.hotelAttestedCollectedNetMinor =
       row.hotelAttestedPaymentsMinor + row.hotelAttestedAddonsMinor - row.hotelAttestedAdjustmentsMinor;
+    if (!Number.isSafeInteger(row.providerVerifiedCollectedNetMinor) ||
+        !Number.isSafeInteger(row.hotelAttestedCollectedNetMinor)) {
+      throw new RangeError("ROI net totals exceed the safe integer range for minor currency units.");
+    }
     return Object.freeze(row);
   }).sort((a, b) => a.currency.localeCompare(b.currency));
 

@@ -5,7 +5,7 @@ function isoDate(value) {
     if (Number.isNaN(value.getTime())) throw new TypeError("A valid reference date is required.");
     return value.toISOString().slice(0, 10);
   }
-  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new TypeError("Dates must use YYYY-MM-DD format.");
   }
   const parsed = new Date(value + "T00:00:00.000Z");
@@ -37,10 +37,10 @@ function summarizeKnowledgeDocuments(documents, asOf = new Date()) {
     if (isDueSoon) dueSoon += 1;
     if (!String(doc.source_reference || "").trim()) missingSource += 1;
 
-    const title = String(doc.title || "").trim().toLocaleLowerCase().replace(/\\s+/g, " ");
+    const title = String(doc.title || "").trim().toLocaleLowerCase().replace(/\s+/g, " ");
     const category = String(doc.category || "general").trim().toLocaleLowerCase();
     if (title) {
-      const key = category + "\\u0000" + title;
+      const key = category + "\u0000" + title;
       const group = titleGroups.get(key) || { title: String(doc.title).trim(), category, count: 0, documentIds: [] };
       group.count += 1;
       if (typeof doc.id === "string") group.documentIds.push(doc.id);

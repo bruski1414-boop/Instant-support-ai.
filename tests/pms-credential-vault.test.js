@@ -67,3 +67,20 @@ test("PMS credential vault rejects malformed base64 encryption keys", () => {
     assert.throws(() => vault.encrypt({ clientSecret: "secret" }), /PMS_CREDENTIAL_ENCRYPTION_KEY/);
   }
 });
+
+
+test("PMS credential vault rejects malformed encrypted token segments before decryption", () => {
+  const vault = createPmsCredentialVault(Buffer.alloc(32, 7).toString("base64"));
+  const valid = vault.encrypt({ clientSecret: "secret" }).split(".");
+  const malformed = [
+    "not-a-token",
+    [valid[0] + "!", valid[1], valid[2]].join("."),
+    [valid[0], valid[1] + "=", valid[2]].join("."),
+    [Buffer.alloc(11).toString("base64url"), valid[1], valid[2]].join("."),
+    [valid[0], Buffer.alloc(15).toString("base64url"), valid[2]].join("."),
+    [valid[0], valid[1], ""].join(".")
+  ];
+  for (const token of malformed) {
+    assert.throws(() => vault.decrypt(token));
+  }
+});

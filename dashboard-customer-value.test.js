@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const dashboard = fs.readFileSync(require("node:path").join(__dirname, "dashboard.html"), "utf8");
 
 test("dashboard inline JavaScript parses", () => {
-  const scripts = [...dashboard.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)];
+  const scripts = [...dashboard.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
   assert.ok(scripts.length > 0, "dashboard should contain its application script");
   for (const [index, match] of scripts.entries()) {
     if (match[1].trim()) new vm.Script(match[1], { filename: "dashboard-inline-" + index + ".js" });
@@ -15,21 +15,21 @@ test("dashboard inline JavaScript parses", () => {
 });
 
 test("customer value report is restricted to owner and admin navigation", () => {
-  assert.match(dashboard, /data-panel="value" id="valueNav"/);
-  assert.match(dashboard, /valueNav"\)\.classList\.toggle\("hidden",!\["owner","admin"\]\.includes\(currentRole\)\)/);
+  assert.ok(dashboard.includes('data-panel="value" id="valueNav"'));
+  assert.ok(dashboard.includes('valueNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole))'));
 });
 
 test("customer value report exposes period comparison and paginated evidence", () => {
-  assert.match(dashboard, /\/api\/admin\/value-report\?days=/);
-  assert.match(dashboard, /\/api\/admin\/value-report\/evidence\?days=/);
-  assert.match(dashboard, /valueEvidencePeriod/);
-  assert.match(dashboard, /valuePrevious/);
-  assert.match(dashboard, /valueNext/);
-  assert.match(dashboard, /Insufficient data/);
-  assert.match(dashboard, /No averages have been invented/);
+  assert.ok(dashboard.includes('/api/admin/value-report?days='));
+  assert.ok(dashboard.includes('/api/admin/value-report/evidence?days='));
+  assert.ok(dashboard.includes('valueEvidencePeriod'));
+  assert.ok(dashboard.includes('valuePrevious'));
+  assert.ok(dashboard.includes('valueNext'));
+  assert.ok(dashboard.includes('Insufficient data'));
+  assert.ok(dashboard.includes('No averages have been invented'));
 });
 
 test("customer value report escapes source fields before rendering", () => {
-  assert.match(dashboard, /safe\(String\(x\.evidenceId\)\.slice\(0,8\)\)/);
-  assert.match(dashboard, /map\(x=>'<li>'\+safe\(x\)/);
+  assert.ok(dashboard.includes('safe(String(x.evidenceId).slice(0,8))'));
+  assert.ok(dashboard.includes("map(x=>'<li>'+safe(x)"));
 });

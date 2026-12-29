@@ -204,6 +204,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
       [orgId, conversationId, daysAgo, responseMinutes, resolutionMinutes]
     );
   }
+  await pool.query(
+    "INSERT INTO escalations(organization_id,conversation_id,reason,created_at,first_staff_response_at,resolved_at,status) VALUES($1,$2,'Invalid timing test handoff',now()-interval '4 days',now()-interval '4 days 1 minute',now()-interval '4 days 2 minutes','resolved')",
+    [alphaId, alphaConversation.rows[0].id]
+  );
   const alphaValueReportResponse = await request("/api/admin/value-report?days=7", {}, alphaSession);
   assert.equal(alphaValueReportResponse.status, 200);
   const alphaValueReport = await alphaValueReportResponse.json();
@@ -219,12 +223,21 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const alphaCurrentEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current", {}, alphaSession);
   assert.equal(alphaCurrentEvidenceResponse.status, 200);
   const alphaCurrentEvidence = await alphaCurrentEvidenceResponse.json();
-  assert.equal(alphaCurrentEvidence.records.length, 3, "evidence includes handoffs with incomplete measurements as well as measured records");
+  assert.equal(alphaCurrentEvidence.records.length, 4, "evidence includes handoffs with incomplete or invalid measurements as well as measured records");
   assert.ok(alphaCurrentEvidence.records.every(record => typeof record.evidenceId === "string"));
   assert.equal(alphaCurrentEvidence.records.filter(record => Number.isFinite(record.firstResponseMinutes)).length, 2);
   assert.equal(alphaCurrentEvidence.records.filter(record => Number.isFinite(record.resolutionMinutes)).length, 2);
   assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Private Alpha guest message"), false);
   assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Alpha private escalation"), false);
+
+  assert.equal(alphaCurrentEvidence.totalCount, 4);
+  assert.equal(alphaCurrentEvidence.hasMore, false);
+  const pagedEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current&limit=1&offset=0", {}, alphaSession);
+  assert.equal(pagedEvidenceResponse.status, 200);
+  const pagedEvidence = await pagedEvidenceResponse.json();
+  assert.equal(pagedEvidence.records.length, 1);
+  assert.equal(pagedEvidence.totalCount, 4);
+  assert.equal(pagedEvidence.hasMore, true);
 
   const alphaBaselineEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=baseline", {}, alphaSession);
   assert.equal(alphaBaselineEvidenceResponse.status, 200);

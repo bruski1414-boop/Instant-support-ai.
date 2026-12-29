@@ -82,4 +82,23 @@ function evaluateWorkerAction(worker, request) {
   };
 }
 
-module.exports = { defineWorker, evaluateWorkerAction, VALID_ROLES };
+function createWorkerRegistry(definitions) {
+  if (!Array.isArray(definitions)) throw new TypeError("Worker definitions must be an array.");
+  const workers = new Map();
+  for (const definition of definitions) {
+    const worker = defineWorker(definition);
+    if (workers.has(worker.id)) throw new TypeError("Duplicate worker id: " + worker.id);
+    workers.set(worker.id, worker);
+  }
+  return Object.freeze({
+    get(workerId) {
+      if (typeof workerId !== "string") return null;
+      return workers.get(workerId) || null;
+    },
+    list() {
+      return Object.freeze([...workers.values()]);
+    },
+  });
+}
+
+module.exports = { defineWorker, createWorkerRegistry, evaluateWorkerAction, VALID_ROLES };

@@ -239,6 +239,13 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(pagedEvidence.totalCount, 4);
   assert.equal(pagedEvidence.hasMore, true);
 
+  const emptyPageResponse = await request("/api/admin/value-report/evidence?days=7&period=current&limit=1&offset=10000", {}, alphaSession);
+  assert.equal(emptyPageResponse.status, 200);
+  const emptyPage = await emptyPageResponse.json();
+  assert.equal(emptyPage.records.length, 0);
+  assert.equal(emptyPage.totalCount, 4);
+  assert.equal(emptyPage.hasMore, false);
+
   const alphaBaselineEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=baseline", {}, alphaSession);
   assert.equal(alphaBaselineEvidenceResponse.status, 200);
   assert.equal((await alphaBaselineEvidenceResponse.json()).records.length, 2);

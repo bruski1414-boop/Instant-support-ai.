@@ -330,6 +330,52 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const betaTranscript = await request(`/api/admin/conversations/${alphaConversation.rows[0].id}`, {}, betaSession);
   assert.equal(betaTranscript.status, 404);
 
+  const concurrentKnowledgeEdits = await Promise.all([
+    request(`/api/admin/knowledge/${alphaDoc.rows[0].id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: "Alpha breakfast is served from 7am until 10am." })
+    }, alphaSession),
+    request(`/api/admin/knowledge/${alphaDoc.rows[0].id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ category: "guest-services" })
+    }, alphaSession)
+  ]);
+  assert.deepEqual(
+    concurrentKnowledgeEdits.map(response => response.status),
+    [200, 200],
+    "concurrent edits to separate fields should serialize instead of overwriting each other"
+  );
+  const editedKnowledge = await pool.query(
+    "SELECT title,category,content,approved FROM knowledge_documents WHERE organization_id=$1 AND id=$2",
+    [alphaId, alphaDoc.rows[0].id]
+  );
+  assert.equal(editedKnowledge.rows[0].category, "guest-services", "the concurrent category edit must persist");
+  assert.equal(editedKnowledge.rows[0].content, "Alpha breakfast is served from 7am until 10am.", "the concurrent content edit must persist");
+  assert.equal(editedKnowledge.rows[0].approved, false, "content changes must invalidate the previous approval");
+  const editVersions = await pool.query(
+    "SELECT count(*)::int AS count FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=$2",
+    [alphaId, alphaDoc.rows[0].id]
+  );
+  assert.equal(editVersions.rows[0].count, 3, "each serialized edit must preserve the immediately preceding document state");
+
+  const reapproval = await request(`/api/admin/knowledge/${alphaDoc.rows[0].id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ approved: true })
+  }, alphaSession);
+  assert.equal(reapproval.status, 200, "an authorized owner should be able to reapprove the edited knowledge record");
+  const reapprovedBody = await reapproval.json();
+  assert.equal(reapprovedBody.document.approved, true);
+  assert.ok(reapprovedBody.document.reviewed_at, "reapproval should record a review timestamp");
+  const approvalSnapshot = await pool.query(
+    "SELECT approved,content FROM knowledge_document_versions WHERE organization_id=$1 AND document_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1",
+    [alphaId, alphaDoc.rows[0].id]
+  );
+  assert.equal(approvalSnapshot.rows[0].approved, false, "approval history must preserve the pre-approval state");
+  assert.equal(approvalSnapshot.rows[0].content, "Alpha breakfast is served from 7am until 10am.");
+
   const concurrentKnowledgeDeletes = await Promise.all([
     request(`/api/admin/knowledge/${alphaDoc.rows[0].id}`, { method: "DELETE" }, alphaSession),
     request(`/api/admin/knowledge/${alphaDoc.rows[0].id}`, { method: "DELETE" }, alphaSession)

@@ -398,6 +398,34 @@ async function getPaymentReconciliation(db, organizationId, bookingId) {
   if (!Number.isSafeInteger(totalAmountMinor) || !Number.isSafeInteger(depositAmountMinor)) {
     throw new PmsIntegrationError("PAYMENT_TOTAL_OUT_OF_RANGE", "The booking amount exceeds the supported reporting range.", 500);
   }
+  const refundResult = await db.query(
+    `SELECT provider,external_event_id,refund_id,payment_id,amount_minor,currency,
+            provider_occurred_at,received_at
+       FROM payment_refund_events
+      WHERE organization_id=$1 AND booking_id=$2
+      ORDER BY provider_occurred_at ASC,id ASC`,
+    [organizationId,bookingId],
+  );
+  const refunds = refundResult.rows.map(row => ({
+    provider:row.provider,
+    eventId:row.external_event_id,
+    refundId:row.refund_id,
+    paymentId:row.payment_id,
+    amountMinor:Number(row.amount_minor),
+    currency:row.currency.trim(),
+    occurredAt:new Date(row.provider_occurred_at).toISOString(),
+    receivedAt:new Date(row.received_at).toISOString(),
+  }));
+  const refundedMinor = refunds.reduce((sum, refund) => {
+    if (!Number.isSafeInteger(refund.amountMinor) || !Number.isSafeInteger(sum + refund.amountMinor)) {
+      throw new PmsIntegrationError("REFUND_TOTAL_OUT_OF_RANGE", "The refund total exceeds the supported reporting range.", 500);
+    }
+    return sum + refund.amountMinor;
+  },0);
+  if (refundedMinor > verifiedDepositMinor) {
+    throw new PmsIntegrationError("REFUND_TOTAL_OUT_OF_RANGE", "Refund evidence exceeds verified payment evidence.", 500);
+  }
+  const netPaidMinor = verifiedDepositMinor - refundedMinor;
   return {
     bookingId: booking.id,
     bookingState: booking.state,
@@ -407,9 +435,12 @@ async function getPaymentReconciliation(db, organizationId, bookingId) {
     verifiedDepositMinor,
     depositStatus: verifiedDepositMinor > 0 ? "verified" : events.length ? "historical_unverified" : "not_recorded",
     events,
-    balanceDueMinor: Math.max(0, totalAmountMinor - verifiedDepositMinor),
+    refunds,
+    refundedMinor,
+    netPaidMinor,
+    balanceDueMinor: Math.max(0, totalAmountMinor - netPaidMinor),
     payoutStatus: "not_tracked",
-    refundsStatus: "not_tracked",
+    refundsStatus: refunds.length ? "recorded" : "not_recorded",
   };
 }
 

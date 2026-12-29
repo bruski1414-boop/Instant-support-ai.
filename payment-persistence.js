@@ -46,6 +46,8 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS payment_events_org_time_idx
     ON payment_events(organization_id, received_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS payment_events_org_booking_provider_payment_key
+    ON payment_events(organization_id, booking_id, provider, payment_id)`,
   `CREATE TABLE IF NOT EXISTS payment_refund_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL,
@@ -61,8 +63,8 @@ const PAYMENT_SCHEMA = [
     received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (organization_id, booking_id)
       REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
-    FOREIGN KEY (organization_id, provider, payment_id)
-      REFERENCES payment_events(organization_id, provider, payment_id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, booking_id, provider, payment_id)
+      REFERENCES payment_events(organization_id, booking_id, provider, payment_id) ON DELETE CASCADE,
     UNIQUE (organization_id, provider, external_event_id),
     UNIQUE (organization_id, provider, refund_id)
   )`,

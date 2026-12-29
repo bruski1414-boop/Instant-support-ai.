@@ -217,6 +217,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(betaHealth.recentEvents[0].status, "failure");
   assert.equal(betaHealth.recentEvents[0].errorCode, "provider_request_failed");
 
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1", [alphaUser.rows[0].id]);
+  try {
+    const staffHealth = await request("/api/admin/integration-health", {}, alphaSession);
+    assert.equal(staffHealth.status, 403, "staff must not access owner/admin integration health");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1", [alphaUser.rows[0].id]);
+  }
+
 
   // Value reporting must enforce authentication, role policy and tenant isolation.
   const anonymousValueReport = await request("/api/admin/value-report?days=7");

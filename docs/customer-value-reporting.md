@@ -29,6 +29,8 @@ The endpoint reports:
 - Counts of handoffs, replies measured and resolved handoffs for both periods.
 - The generation timestamp and tenant-scoped source description.
 
-It returns an insufficient-data response rather than treating missing measurements as zero. It does not read message bodies or guest names. The report's evidence references are tenant-bound period identifiers, not independently verifiable row-level links; a future customer export should add auditable drill-down references with access checks.
+The owner/admin-only `GET /api/admin/value-report/evidence?days=30&period=current` endpoint provides a permission-checked drill-down for `current` or `baseline` periods. It returns tenant-scoped evidence IDs, timestamps and calculated response/resolution durations, with bounded pagination (`limit` 1–100; `offset` 0–10,000). It intentionally excludes guest names, message bodies and handoff reasons. The organisation is always taken from the authenticated session; callers cannot select another tenant. Evidence IDs are internal source-record identifiers, not public guest identifiers.
+
+Both endpoints return an insufficient-data report rather than treating missing measurements as zero. The aggregate report's period references are still summary identifiers; row-level reconciliation uses the evidence endpoint. This remains operational evidence, not proof that Veyra caused an improvement or a full financial ROI ledger.
 
 This endpoint is a first operational baseline, not a full customer ROI ledger. It does not estimate money, staff hours saved, booking revenue or Veyra-attributable impact.

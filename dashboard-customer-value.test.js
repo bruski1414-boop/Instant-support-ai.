@@ -67,3 +67,8 @@ test("Integration Health Centre renders tenant-scoped provider activity history"
   assert.ok(dashboard.includes("d.recentEvents||[]"));
   assert.ok(dashboard.includes("x.errorCode.replaceAll"));
 });
+
+test("Integration Health Centre distinguishes overdue storage checks", () => {
+  assert.ok(dashboard.includes('check_overdue:"Provider check overdue"'));
+  assert.ok(dashboard.includes("providerCheckWindowDays"));
+});

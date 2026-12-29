@@ -145,6 +145,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,updated_by) VALUES($1,'Beta breakfast','food','Beta serves breakfast at 8am.',true,$2) RETURNING id",
     [betaId, betaUser.rows[0].id]
   );
+  const alphaRelatedDoc = await pool.query(
+    "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference,updated_by) VALUES($1,'Alpha dining policy','food','Alpha dining policy details.',true,'Alpha handbook',$2) RETURNING id",
+    [alphaId, alphaUser.rows[0].id]
+  );
   await pool.query(
     "INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,changed_by) VALUES($1,$2,'Alpha breakfast','food','Alpha serves breakfast at 7am.',true,$3)",
     [alphaId, alphaDoc.rows[0].id, alphaUser.rows[0].id]
@@ -213,6 +217,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.ok(!JSON.stringify(betaKnowledgeSummary).includes("Alpha breakfast"), "Beta review summary must not expose Alpha document titles");
   assert.ok(betaKnowledgeSummary.possibleDuplicates.every(group => !group.documentIds.includes(alphaDoc.rows[0].id)), "Beta duplicate candidates must not include Alpha document IDs");
   assert.equal(betaKnowledgeSummary.missingSource, 1, "only Beta's own document without a source is counted");
+  const alphaImpactResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/impact", {}, alphaSession);
+  assert.equal(alphaImpactResponse.status, 200);
+  const alphaImpact = await alphaImpactResponse.json();
+  assert.equal(alphaImpact.candidates.length, 1, "same-category policy review should return the Alpha candidate");
+  assert.equal(alphaImpact.candidates[0].id, alphaRelatedDoc.rows[0].id);
+  assert.ok(!JSON.stringify(alphaImpact).includes("Beta breakfast"), "policy impact candidates must remain tenant-scoped");
+  const betaImpactResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/impact", {}, betaSession);
+  assert.equal(betaImpactResponse.status, 404, "other tenants cannot inspect a document's policy impact");
   const alphaConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, alphaSession);
   assert.equal(alphaConflictsResponse.status, 200);
   const alphaConflicts = await alphaConflictsResponse.json();
@@ -268,6 +280,8 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     assert.equal(staffConflictsResponse.status, 403, "staff must not access manager-only knowledge conflict comparisons");
     const staffSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
     assert.equal(staffSourceVerification.status, 403, "staff must not verify knowledge sources");
+    const staffImpactReview = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/impact", {}, alphaSession);
+    assert.equal(staffImpactReview.status, 403, "staff must not access manager-only policy impact review");
   } finally {
     await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
   }

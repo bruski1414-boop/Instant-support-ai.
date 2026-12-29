@@ -10,7 +10,7 @@ function createTokenCipher(keyText) {
     // configuration mistakes cannot be mistaken for a valid encryption key.
     const canonical = decoded.toString("base64");
     if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) &&
-        encoded.replace(/=+$/, "") === canonical.replace(/=+$/, "") &&
+        (encoded === canonical || encoded === canonical.replace(/=+$/, "")) &&
         decoded.length === 32) {
       key = decoded;
     }

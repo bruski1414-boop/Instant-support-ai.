@@ -216,6 +216,37 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.ok(alphaValueReport.evidenceRefs.every(ref => ref.includes(alphaId)));
   assert.equal(JSON.stringify(alphaValueReport).includes("Beta private escalation"), false);
 
+  const alphaCurrentEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current", {}, alphaSession);
+  assert.equal(alphaCurrentEvidenceResponse.status, 200);
+  const alphaCurrentEvidence = await alphaCurrentEvidenceResponse.json();
+  assert.equal(alphaCurrentEvidence.records.length, 2);
+  assert.ok(alphaCurrentEvidence.records.every(record => typeof record.evidenceId === "string"));
+  assert.ok(alphaCurrentEvidence.records.every(record => Number.isFinite(record.firstResponseMinutes)));
+  assert.ok(alphaCurrentEvidence.records.every(record => Number.isFinite(record.resolutionMinutes)));
+  assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Private Alpha guest message"), false);
+  assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Alpha private escalation"), false);
+
+  const alphaBaselineEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=baseline", {}, alphaSession);
+  assert.equal(alphaBaselineEvidenceResponse.status, 200);
+  assert.equal((await alphaBaselineEvidenceResponse.json()).records.length, 2);
+  const betaEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current", {}, betaSession);
+  assert.equal(betaEvidenceResponse.status, 200);
+  const betaEvidence = await betaEvidenceResponse.json();
+  assert.equal(betaEvidence.records.length, 1);
+  assert.equal(JSON.stringify(betaEvidence).includes(alphaId), false);
+
+  for (const query of ["days=6&period=current", "days=7&period=unknown", "days=7&period=current&limit=101", "days=7&period=current&offset=-1"]) {
+    const invalidEvidence = await request("/api/admin/value-report/evidence?" + query, {}, alphaSession);
+    assert.equal(invalidEvidence.status, 400);
+  }
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  try {
+    const staffEvidence = await request("/api/admin/value-report/evidence?days=7&period=current", {}, alphaSession);
+    assert.equal(staffEvidence.status, 403, "staff must not access owner/admin evidence records");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  }
+
   const betaValueReportResponse = await request("/api/admin/value-report?days=7", {}, betaSession);
   assert.equal(betaValueReportResponse.status, 200);
   const betaValueReport = await betaValueReportResponse.json();

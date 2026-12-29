@@ -212,7 +212,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const betaKnowledgeSummary = (await betaKnowledgeSummaryResponse.json()).summary;
   assert.ok(!JSON.stringify(betaKnowledgeSummary).includes("Alpha breakfast"), "Beta review summary must not expose Alpha document titles");
   assert.ok(betaKnowledgeSummary.possibleDuplicates.every(group => !group.documentIds.includes(alphaDoc.rows[0].id)), "Beta duplicate candidates must not include Alpha document IDs");
-  assert.equal(betaKnowledgeSummary.missingSource, 0);
+  assert.equal(betaKnowledgeSummary.missingSource, 1, "only Beta's own document without a source is counted");
   const anonymousHealth = await request("/api/admin/integration-health");
   assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
   const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);

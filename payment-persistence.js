@@ -399,4 +399,5 @@ module.exports = {
   recordVerifiedDeposit,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
+  validProviderTimestamp,
 };

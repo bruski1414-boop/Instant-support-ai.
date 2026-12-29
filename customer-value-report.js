@@ -14,17 +14,18 @@ function validatePeriod(period, label) {
   if (!period || typeof period !== "object" || Array.isArray(period)) {
     throw new TypeError(label + " period is required.");
   }
-  const conversations = nonNegativeNumber(period.conversations, label + ".conversations");
+  const responseSampleCount = nonNegativeNumber(period.responseSampleCount, label + ".responseSampleCount");
+  const resolutionSampleCount = nonNegativeNumber(period.resolutionSampleCount, label + ".resolutionSampleCount");
   const averageFirstResponseMinutes = nonNegativeNumber(
     period.averageFirstResponseMinutes, label + ".averageFirstResponseMinutes"
   );
   const averageResolutionMinutes = nonNegativeNumber(
     period.averageResolutionMinutes, label + ".averageResolutionMinutes"
   );
-  if (!Number.isSafeInteger(conversations)) {
-    throw new TypeError(label + ".conversations must be a safe integer.");
+  if (!Number.isSafeInteger(responseSampleCount) || !Number.isSafeInteger(resolutionSampleCount)) {
+    throw new TypeError(label + " sample counts must be safe integers.");
   }
-  return { conversations, averageFirstResponseMinutes, averageResolutionMinutes };
+  return { responseSampleCount, resolutionSampleCount, averageFirstResponseMinutes, averageResolutionMinutes };
 }
 
 function buildCustomerValueReport(input) {
@@ -36,8 +37,9 @@ function buildCustomerValueReport(input) {
   }
   const baseline = validatePeriod(input.baseline, "baseline");
   const current = validatePeriod(input.current, "current");
-  if (baseline.conversations < 1 || current.conversations < 1) {
-    throw new TypeError("Both periods need at least one conversation.");
+  if (baseline.responseSampleCount < 1 || current.responseSampleCount < 1 ||
+      baseline.resolutionSampleCount < 1 || current.resolutionSampleCount < 1) {
+    throw new TypeError("Both periods need at least one measured response and one resolved handoff.");
   }
   if (!Array.isArray(input.evidenceRefs) || input.evidenceRefs.length === 0 ||
       input.evidenceRefs.some(ref => typeof ref !== "string" || !EVIDENCE_PATTERN.test(ref)) ||
@@ -70,8 +72,10 @@ function buildCustomerValueReport(input) {
     status: "evidence_attached",
     periodDays: input.periodDays,
     comparison: {
-      baselineConversations: baseline.conversations,
-      currentConversations: current.conversations,
+      baselineResponseSampleCount: baseline.responseSampleCount,
+      currentResponseSampleCount: current.responseSampleCount,
+      baselineResolutionSampleCount: baseline.resolutionSampleCount,
+      currentResolutionSampleCount: current.resolutionSampleCount,
       averageFirstResponseMinutes: {
         baseline: baseline.averageFirstResponseMinutes,
         current: current.averageFirstResponseMinutes,

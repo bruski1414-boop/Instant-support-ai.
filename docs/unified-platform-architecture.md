@@ -94,6 +94,7 @@ Large contract values are goals to validate, not assumptions. A multi-million-po
 Completed in the current platform-foundation change:
 
 - Added the module registry and automated unit tests.
+- Added a reusable tenant-scoped audit writer with input validation, parameterised persistence and tests for trusted actor context and failure propagation.
 - Added the tenant-scoped `organizations.enabled_modules` JSONB field through the application's existing startup schema bootstrap.
 - Added the authenticated, read-only module catalogue endpoint.
 - Added integration coverage proving unauthenticated access is rejected and one tenant cannot read another tenant's entitlements.

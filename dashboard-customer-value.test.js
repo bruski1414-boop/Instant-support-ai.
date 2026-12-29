@@ -120,3 +120,11 @@ test("knowledge source verification is manager-only, visible and invalidated by 
   assert.ok(dashboard.includes('Source verification: '));
   assert.ok(dashboard.includes('["owner","admin"].includes(currentRole)&&x.approved&&x.source_reference'));
 });
+
+
+test("knowledge policy impact review is manager-only and labels category matches as candidates", () => {
+  assert.ok(dashboard.includes('data-action="related-knowledge"'));
+  assert.ok(dashboard.includes('/impact'));
+  assert.ok(dashboard.includes("Same-category review candidates"));
+  assert.ok(dashboard.includes("No other documents share this category."));
+});

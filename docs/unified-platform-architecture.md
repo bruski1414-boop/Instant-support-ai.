@@ -41,6 +41,8 @@ The new platform-modules.js file defines the module catalogue and tenant entitle
 
 The registry is now connected to a tenant-scoped `organizations.enabled_modules` JSONB setting and exposed through the authenticated read-only `GET /api/admin/modules` endpoint. Existing organisations default to Hospitality. The API distinguishes an organisation's entitlement (`entitled`) from actual availability (`enabled`): planned modules remain disabled even if an entitlement is recorded. No self-service entitlement editing, module billing or planned-module execution is exposed.
 
+The server now routes its existing role middleware through a reusable authorization guard. The guard requires trusted authenticated actor and tenant context and rejects invalid role policies at construction; focused tests cover allowed, denied and missing-context cases.
+
 ## Security and privacy requirements
 
 - Never allow one tenant's prompt, retrieval results, logs, credentials, analytics or files to enter another tenant's context.

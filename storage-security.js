@@ -28,10 +28,22 @@ function createTokenCipher(keyText) {
     if (!key) throw new Error("Storage encryption key is unavailable.");
     const parts = String(value).split(".");
     if (parts.length !== 3 || parts.some(part => !part)) throw new Error("Invalid encrypted token format.");
-    const [iv, tag, body] = parts;
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
-    return JSON.parse(Buffer.concat([decipher.update(Buffer.from(body, "base64url")), decipher.final()]).toString("utf8"));
+    const [ivText, tagText, bodyText] = parts;
+    const decodeSegment = segment => {
+      if (!/^[A-Za-z0-9_-]+$/.test(segment)) throw new Error("Invalid encrypted token format.");
+      const decoded = Buffer.from(segment, "base64url");
+      if (!decoded.length || decoded.toString("base64url") !== segment) {
+        throw new Error("Invalid encrypted token format.");
+      }
+      return decoded;
+    };
+    const iv = decodeSegment(ivText);
+    const tag = decodeSegment(tagText);
+    const body = decodeSegment(bodyText);
+    if (iv.length !== 12 || tag.length !== 16) throw new Error("Invalid encrypted token format.");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8"));
   }
 
   return { encrypt, decrypt, configured: Boolean(key) };

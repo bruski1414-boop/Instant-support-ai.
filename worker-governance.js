@@ -1,0 +1,78 @@
+"use strict";
+
+const VALID_ROLES = new Set(["owner", "admin", "staff", "viewer"]);
+const ID_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
+const ACTION_PATTERN = /^[a-z][a-z0-9_.:-]{2,99}$/;
+
+function stringList(value, label, pattern) {
+  if (!Array.isArray(value) || value.length === 0) throw new TypeError(label + " must be a non-empty array.");
+  const seen = new Set();
+  for (const item of value) {
+    if (typeof item !== "string" || !pattern.test(item) || seen.has(item)) {
+      throw new TypeError(label + " contains an invalid or duplicate entry.");
+    }
+    seen.add(item);
+  }
+  return [...seen];
+}
+
+function defineWorker(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("A worker definition is required.");
+  if (typeof input.id !== "string" || !ID_PATTERN.test(input.id)) throw new TypeError("Worker id must be a lowercase slug between 3 and 64 characters.");
+  if (typeof input.purpose !== "string" || input.purpose.trim().length < 12 || input.purpose.length > 500) {
+    throw new TypeError("Worker purpose must contain 12 to 500 characters.");
+  }
+  const allowedRoles = stringList(input.allowedRoles, "allowedRoles", /^[a-z]+$/);
+  if (allowedRoles.some(role => !VALID_ROLES.has(role))) throw new TypeError("allowedRoles contains an unknown role.");
+  const allowedActions = stringList(input.allowedActions, "allowedActions", ACTION_PATTERN);
+  const approvalRequiredActions = input.approvalRequiredActions === undefined ? [] : input.approvalRequiredActions;
+  if (!Array.isArray(approvalRequiredActions) ||
+      approvalRequiredActions.some(action => !allowedActions.includes(action)) ||
+      new Set(approvalRequiredActions).size !== approvalRequiredActions.length) {
+    throw new TypeError("approvalRequiredActions must be unique allowed actions.");
+  }
+  return Object.freeze({
+    id: input.id,
+    purpose: input.purpose.trim(),
+    allowedRoles: Object.freeze(allowedRoles),
+    allowedActions: Object.freeze(allowedActions),
+    approvalRequiredActions: Object.freeze([...approvalRequiredActions]),
+  });
+}
+
+function evaluateWorkerAction(worker, request) {
+  if (!worker || typeof worker !== "object" || !request || typeof request !== "object") {
+    throw new TypeError("A worker and action request are required.");
+  }
+  const actor = request.actor;
+  if (!actor || typeof actor !== "object" ||
+      typeof actor.user_id !== "string" || !actor.user_id ||
+      typeof actor.organization_id !== "string" || !actor.organization_id ||
+      !VALID_ROLES.has(actor.role)) return { allowed: false, reason: "authenticated_actor_required" };
+  if (typeof request.organizationId !== "string" || !request.organizationId ||
+      request.organizationId !== actor.organization_id) return { allowed: false, reason: "tenant_scope_mismatch" };
+  if (!worker.allowedRoles.includes(actor.role)) return { allowed: false, reason: "role_not_permitted" };
+  if (typeof request.action !== "string" || !worker.allowedActions.includes(request.action)) {
+    return { allowed: false, reason: "action_not_allowlisted" };
+  }
+  if (worker.approvalRequiredActions.includes(request.action)) {
+    const approval = request.approval;
+    if (!approval || approval.approved !== true ||
+        approval.organizationId !== actor.organization_id ||
+        typeof approval.approverUserId !== "string" || !approval.approverUserId ||
+        approval.approverUserId === actor.user_id ||
+        !Number.isFinite(approval.approvedAt) || approval.approvedAt <= 0 ||
+        approval.approvedAt > Date.now()) {
+      return { allowed: false, reason: "independent_approval_required", requiresApproval: true };
+    }
+  }
+  return {
+    allowed: true,
+    reason: "policy_permitted",
+    workerId: worker.id,
+    action: request.action,
+    organizationId: actor.organization_id,
+  };
+}
+
+module.exports = { defineWorker, evaluateWorkerAction, VALID_ROLES };

@@ -137,6 +137,20 @@ async function run() {
     }),
     error => error.code === "REFUND_EXCEEDS_ORIGINAL_PAYMENT",
   );
+  const concurrentRefunds = await Promise.allSettled([
+    recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_race_a_" + tag,refundId:"re_race_a_" + tag,amountMinor:60000,
+    }),
+    recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_race_b_" + tag,refundId:"re_race_b_" + tag,amountMinor:60000,
+    }),
+  ]);
+  assert.equal(concurrentRefunds.filter(result => result.status === "fulfilled" && result.value.accepted).length,1);
+  assert.equal(concurrentRefunds.filter(result => result.status === "rejected" &&
+    result.reason.code === "REFUND_EXCEEDS_ORIGINAL_PAYMENT").length,1);
+  const concurrentRefundReconciliation = await getPaymentReconciliation(pool,organizationA,created.id);
+  assert.equal(concurrentRefundReconciliation.refundedMinor,110000);
+  assert.equal(concurrentRefundReconciliation.netPaidMinor,40001);
   await assert.rejects(
     () => recordVerifiedRefund(pool,organizationB,"testpay",refundEvidence),
     error => error.code === "ORIGINAL_PAYMENT_NOT_FOUND",

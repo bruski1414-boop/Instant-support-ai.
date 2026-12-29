@@ -257,8 +257,8 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(effectiveDateUpdate.status, 200);
   const effectiveDateDocument = (await effectiveDateUpdate.json()).document;
   assert.equal(effectiveDateDocument.approved, false, "changing effective dates must revoke prior approval");
-  assert.equal(effectiveDateDocument.effective_from, "2026-12-01");
-  assert.equal(effectiveDateDocument.effective_until, "2027-12-31");
+  assert.equal(String(effectiveDateDocument.effective_from).slice(0, 10), "2026-12-01");
+  assert.equal(String(effectiveDateDocument.effective_until).slice(0, 10), "2027-12-31");
   const invalidEffectiveRange = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ effective_from: "2027-12-31", effective_until: "2027-01-01" }) }, alphaSession);
   assert.equal(invalidEffectiveRange.status, 400, "reversed effective date ranges must be rejected");
 

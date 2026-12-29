@@ -27,7 +27,7 @@ test("guest-support engine answers from the approved-knowledge prompt and keeps 
     }), (value, options) => { request = value; requestOptions = options; }),
     model: "test-model",
     hotelName: "Aster House",
-    approvedKnowledge: "[facilities] Breakfast: 7:00–10:00",
+    approvedKnowledge: "Breakfast is served from 7:00 to 10:00.",
     knowledgeDocuments: [{ id: "doc-breakfast", title: "Breakfast", category: "facilities", content: "Breakfast is served from 7:00 to 10:00.", source_reference: "Hotel handbook", source_verified_at: "2026-12-29T10:00:00.000Z" }],
     history: [
       { role: "user", content: "Previous question" },

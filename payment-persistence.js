@@ -37,6 +37,7 @@ const PAYMENT_SCHEMA = [
     amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
     currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     payload_sha256 CHAR(64) NOT NULL,
+    provider_occurred_at TIMESTAMPTZ,
     received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (organization_id, booking_id)
       REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
@@ -45,6 +46,7 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS payment_events_org_time_idx
     ON payment_events(organization_id, received_at DESC)`,
+  `ALTER TABLE payment_events ADD COLUMN IF NOT EXISTS provider_occurred_at TIMESTAMPTZ`,
   `CREATE TABLE IF NOT EXISTS payment_webhook_connections (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -84,6 +86,25 @@ const PAYMENT_SCHEMA = [
 function requiredText(value, min, max) {
   return typeof value === "string" && value.trim().length >= min &&
     value.trim().length <= max && !/[\u0000-\u001f]/.test(value);
+}
+
+function validProviderTimestamp(value) {
+  if (typeof value !== "string" ||
+      !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value)) return false;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return false;
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  const [hour, minute, second] = value.slice(11, 19).split(":").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1000 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return false;
+  const zone = value.slice(-6);
+  if (/^[+-]/.test(zone)) {
+    const offsetHour = Number(zone.slice(1, 3));
+    const offsetMinute = Number(zone.slice(4, 6));
+    if (offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute !== 0)) return false;
+  }
+  return true;
 }
 
 async function ensurePaymentSchema(db) {
@@ -169,7 +190,8 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
       !evidence || evidence.signatureVerified !== true || evidence.status !== "succeeded" ||
       !requiredText(evidence.eventId,1,200) || !requiredText(evidence.bookingId,1,160) ||
       !requiredText(evidence.paymentId,1,200) || !Number.isSafeInteger(evidence.amountMinor) ||
-      evidence.amountMinor <= 0 || !/^[A-Z]{3}$/.test(evidence.currency || "")) {
+      evidence.amountMinor <= 0 || !/^[A-Z]{3}$/.test(evidence.currency || "") ||
+      !validProviderTimestamp(evidence.occurredAt)) {
     throw new PmsIntegrationError("INVALID_VERIFIED_PAYMENT_EVENT", "Verified payment evidence is incomplete.", 400);
   }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(evidence.bookingId)) {
@@ -179,6 +201,7 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   const payloadHash = crypto.createHash("sha256").update(JSON.stringify({
     eventId:evidence.eventId,bookingId:evidence.bookingId,paymentId:evidence.paymentId,
     amountMinor:evidence.amountMinor,currency:evidence.currency,status:evidence.status,
+    occurredAt:evidence.occurredAt,
   })).digest("hex");
   try {
     await client.query("BEGIN");
@@ -207,11 +230,11 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
     }
     const inserted = await client.query(
       `INSERT INTO payment_events
-        (organization_id,booking_id,provider,external_event_id,payment_id,amount_minor,currency,payload_sha256,received_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        (organization_id,booking_id,provider,external_event_id,payment_id,amount_minor,currency,payload_sha256,provider_occurred_at,received_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        ON CONFLICT (organization_id,provider,external_event_id) DO NOTHING
        RETURNING id`,
-      [organizationId,evidence.bookingId,provider,evidence.eventId,evidence.paymentId,evidence.amountMinor,evidence.currency,payloadHash,receivedAt],
+      [organizationId,evidence.bookingId,provider,evidence.eventId,evidence.paymentId,evidence.amountMinor,evidence.currency,payloadHash,evidence.occurredAt,receivedAt],
     );
     if (inserted.rowCount === 0) {
       const prior = await client.query(

@@ -17,6 +17,11 @@ const PROVIDERS = {
   },
 };
 
+function storageSourceReference(provider, fileId, siteId = "") {
+  if (provider === "microsoft" && siteId) return "microsoft:" + siteId + ":" + fileId;
+  return provider + ":" + fileId;
+}
+
 function createStorageRouter({ db, auth, role, audit }) {
   const router = express.Router();
   const redirectBase = (process.env.STORAGE_OAUTH_REDIRECT_BASE || "").replace(/\/+$/, "");
@@ -231,13 +236,17 @@ function createStorageRouter({ db, auth, role, audit }) {
       }
       if (!content.trim() || Buffer.byteLength(content, "utf8") > 12000) return safeError(res, "The selected file is empty or larger than the 12 KB knowledge-document limit.");
       name = String(name || "Imported hotel document").slice(0, 160);
-      const source = provider + ":" + fileId;
-      const existing = await db.query("SELECT * FROM knowledge_documents WHERE organization_id=$1 AND source_reference=$2", [req.actor.organization_id, source]);
+      const source = storageSourceReference(provider, fileId, siteId);
+      const legacySource = provider + ":" + fileId;
+      const existing = await db.query(
+        "SELECT * FROM knowledge_documents WHERE organization_id=$1 AND (source_reference=$2 OR ($3<>$2 AND source_reference=$3)) ORDER BY CASE WHEN source_reference=$2 THEN 0 ELSE 1 END LIMIT 1",
+        [req.actor.organization_id, source, legacySource]
+      );
       let document;
       if (existing.rowCount) {
         const previous = existing.rows[0];
         await db.query("INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,source_reference,review_due_at,reviewed_at,changed_by,change_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'storage_refresh')", [req.actor.organization_id, previous.id, previous.title, previous.category, previous.content, previous.approved, previous.source_reference, previous.review_due_at, previous.reviewed_at, req.actor.user_id]);
-        const updated = await db.query("UPDATE knowledge_documents SET title=$1,content=$2,approved=false,reviewed_at=NULL,updated_by=$3,updated_at=now() WHERE id=$4 AND organization_id=$5 RETURNING id,title,approved,source_reference,updated_at", [name, content.trim(), req.actor.user_id, previous.id, req.actor.organization_id]);
+        const updated = await db.query("UPDATE knowledge_documents SET title=$1,content=$2,source_reference=$3,approved=false,reviewed_at=NULL,updated_by=$4,updated_at=now() WHERE id=$5 AND organization_id=$6 RETURNING id,title,approved,source_reference,updated_at", [name, content.trim(), source, req.actor.user_id, previous.id, req.actor.organization_id]);
         document = updated.rows[0];
       } else {
         const inserted = await db.query("INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference,updated_by) VALUES($1,$2,'imported_document',$3,false,$4,$5) RETURNING id,title,approved,source_reference,updated_at", [req.actor.organization_id, name, content.trim(), source, req.actor.user_id]);
@@ -298,4 +307,4 @@ function createStorageRouter({ db, auth, role, audit }) {
   return router;
 }
 
-module.exports = { createStorageRouter };
+module.exports = { createStorageRouter, storageSourceReference };

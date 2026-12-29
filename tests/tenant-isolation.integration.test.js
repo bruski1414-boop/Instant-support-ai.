@@ -204,8 +204,8 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const betaSession = await login("hotel-beta", "owner@beta.test");
   const alphaTranscriptResponse = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, alphaSession);
   assert.equal(alphaTranscriptResponse.status, 200);
-  const alphaTranscript = await alphaTranscriptResponse.json();
-  const assistantTranscriptMessage = alphaTranscript.messages.find(message => message.role === "assistant");
+  const alphaEvidenceTranscript = await alphaTranscriptResponse.json();
+  const assistantTranscriptMessage = alphaEvidenceTranscript.messages.find(message => message.role === "assistant");
   assert.equal(assistantTranscriptMessage.knowledge_evidence.length, 1);
   assert.equal(assistantTranscriptMessage.knowledge_evidence[0].title, "Alpha breakfast");
   assert.equal(assistantTranscriptMessage.knowledge_evidence[0].sourceReference, "Alpha handbook");

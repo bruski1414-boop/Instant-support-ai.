@@ -22,5 +22,10 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Monthly revenue period must be unique per tenant';
   END IF;
-  RAISE NOTICE 'Monthly Revenue Intelligence schema verified: forced tenant RLS, tenant policy and per-tenant period uniqueness.';
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='revenue_periods' AND policyname='revenue_periods_manager_insert') OR
+     NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='revenue_periods' AND policyname='revenue_periods_manager_update') OR
+     NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='revenue_periods' AND policyname='revenue_periods_no_delete') THEN
+    RAISE EXCEPTION 'Monthly revenue manager-write or no-delete policies are missing';
+  END IF;
+  RAISE NOTICE 'Monthly Revenue Intelligence schema verified: forced tenant RLS, tenant policy, manager-only writes and no-delete policy.';
 END $$;

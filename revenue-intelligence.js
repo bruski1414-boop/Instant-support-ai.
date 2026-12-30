@@ -19,7 +19,7 @@ function buildRevenueIntelligence(input) {
   const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
   if (!/^[A-Z]{3}$/.test(currency)) throw new TypeError("A three-letter currency code is required.");
   const period = typeof input.period === "string" ? input.period : "";
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("period must use YYYY-MM format.");
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("period must use YYYY-MM format.");
   const actualSource = typeof input.actualSource === "string" ? input.actualSource.trim() : "";
   const estimateBasis = typeof input.estimateBasis === "string" ? input.estimateBasis.trim() : "";
   if (actualSource.length < 5 || actualSource.length > 300) throw new TypeError("A short source description for actual revenue is required.");
@@ -30,6 +30,7 @@ function buildRevenueIntelligence(input) {
   const activeOffers = count(input.activeOffers === undefined ? 0 : input.activeOffers, "activeOffers");
   const staleOffers = count(input.staleOffers === undefined ? 0 : input.staleOffers, "staleOffers");
   if (conversions > enquiries) throw new RangeError("Offer conversions cannot exceed enquiries.");
+  if (staleOffers > activeOffers) throw new RangeError("Stale offers cannot exceed active offers.");
   const progressPercent = Number((actualRevenueMinor / achievableRevenueMinor * 100).toFixed(1));
   if (!Number.isFinite(progressPercent)) throw new RangeError("Revenue progress is outside the supported numeric range.");
   const gapMinor = Math.max(0, achievableRevenueMinor - actualRevenueMinor);

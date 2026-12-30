@@ -72,7 +72,7 @@ function buildRevenueIntelligence(input) {
     expectedImpact: "Improves data coverage and freshness; no revenue uplift is assumed."
   });
   const priorityOrder = { high: 0, medium: 1, low: 2 };
-  recommendations.sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority] || a.id.localeCompare(b.id));
+  recommendations.sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority]);
   return Object.freeze({
     period, currency, actualRevenueMinor, achievableRevenueMinor, progressPercent, gapMinor, aboveTargetMinor,
     status: gapMinor > 0 ? "below_target" : "at_or_above_target",

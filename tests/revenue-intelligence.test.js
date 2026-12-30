@@ -19,6 +19,13 @@ test("calculates progress and remaining revenue gap using minor currency units",
   assert.equal(report.aboveTargetMinor, 0);
   assert.equal(report.status, "below_target");
 });
+test("handles zero actual revenue without division or display errors", () => {
+  const report = buildRevenueIntelligence(input({ actualRevenueMinor: 0 }));
+  assert.equal(report.progressPercent, 0);
+  assert.equal(report.gapMinor, 100000000);
+  assert.equal(report.aboveTargetMinor, 0);
+  assert.equal(report.status, "below_target");
+});
 test("does not cap progress when actual revenue exceeds the estimate", () => {
   const report = buildRevenueIntelligence(input({ actualRevenueMinor: 125000000 }));
   assert.equal(report.progressPercent, 125);

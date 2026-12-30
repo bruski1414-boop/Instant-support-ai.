@@ -29,10 +29,17 @@ test("does not cap progress when actual revenue exceeds the estimate", () => {
 test("ranks evidence-backed actions without inventing uplift", () => {
   const report = buildRevenueIntelligence(input());
   assert.equal(report.recommendations[0].id, "decompose-revenue-gap");
-  assert.equal(report.recommendations[1].id, "verify-offer-availability");
-  assert.equal(report.recommendations[2].id, "review-offer-conversion");
+  assert.equal(report.recommendations[1].id, "launch-revenue-recovery-plan");
+  assert.equal(report.recommendations[2].id, "verify-offer-availability");
+  assert.equal(report.recommendations[3].id, "review-offer-conversion");
   assert.ok(report.recommendations.every(item => item.expectedImpact.includes("Not quantified") || item.expectedImpact.includes("Improves")));
   assert.ok(report.limitations.some(item => item.includes("not an absolute maximum")));
+});
+test("adds the focused recovery plan at or below 65 percent, but not above it", () => {
+  const atThreshold = buildRevenueIntelligence(input({ actualRevenueMinor: 65000000 }));
+  assert.ok(atThreshold.recommendations.some(item => item.id === "launch-revenue-recovery-plan"));
+  const aboveThreshold = buildRevenueIntelligence(input({ actualRevenueMinor: 65100000 }));
+  assert.ok(!aboveThreshold.recommendations.some(item => item.id === "launch-revenue-recovery-plan"));
 });
 test("handles a clean offer funnel and connected production PMS", () => {
   const report = buildRevenueIntelligence(input({ staleOffers: 0, offerMetrics: { enquiries: 20, conversions: 8 }, productionPmsConnected: true }));

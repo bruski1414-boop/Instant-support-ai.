@@ -465,7 +465,7 @@ function renderRevenueIntelligence(totals,rows){
   const converted=group.filter(x=>x.status==="converted");
   const conversions=converted.reduce((n,x)=>n+Number(x.count||0),0);
   const revenue=converted.reduce((n,x)=>n+Number(x.amount_minor||0),0);
-  const pending=rows.filter(x=>x.status==="enquiry"&&((x.offer_currency||x.currency||"UNKNOWN")===currency)).length;
+  const pending=group.filter(x=>x.status==="enquiry").reduce((n,x)=>n+Number(x.count||0),0);
   const result=window.VeyraRevenueIntelligence.analyzeRevenueOpportunity({enquiries,conversions,confirmedRevenueMinor:revenue,targetConversionRatePercent:target,pendingReviewCount:pending});
   const score=result.scorePercent;
   const scoreLabel=score<=65?"Priority: improve capture":score<100?"Opportunity remaining":"At or above target";

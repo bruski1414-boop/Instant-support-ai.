@@ -114,6 +114,34 @@ test("transition requires assigned owner or manager and records immutable histor
   assert.match(client.calls[3].sql, /revenue_opportunity\.transitioned/);
 });
 
+test("verification records a finance/PMS source and keeps estimated revenue separate", async () => {
+  const current = {
+    id: "opp-2", title: "Recover missed enquiries", evidence: "Evidence reviewed.",
+    owner_user_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", due_date: "2027-02-01",
+    status: "awaiting_verification", estimated_impact_minor: "125000",
+    verified_revenue_minor: null, currency: "THB", verification_source: null,
+    verified_at: null, version: 4, created_at: new Date("2026-12-30T00:00:00Z"),
+  };
+  const client = mockClient([
+    { rows: [current] },
+    { rows: [{ ...current, status: "verified", version: 5, verified_revenue_minor: "120000", verification_source: "PMS monthly revenue report" }] },
+    { rows: [] },
+    { rows: [] },
+  ]);
+  const result = await transitionOpportunity(client, {
+    tenantId: "tenant-a", actorUserId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    role: "staff", opportunityId: "opp-2", version: 4, status: "verified",
+    verifiedRevenueMinor: 120000, currency: "THB",
+    verificationSource: "PMS monthly revenue report",
+    verifiedAt: "2026-12-30T12:00:00.000Z",
+  });
+  assert.equal(result.opportunity.status, "verified");
+  assert.equal(client.calls[1].values[1], 120000);
+  assert.equal(client.calls[1].values[2], "PMS monthly revenue report");
+  assert.equal(client.calls[2].values[7], 120000);
+  assert.equal(client.calls[2].values[8], "PMS monthly revenue report");
+});
+
 test("detail returns tenant-scoped event history", async () => {
   const client = mockClient([{ rows: [{ id: "opp-1" }] }, { rows: [{ event_type: "created" }] }]);
   const result = await getOpportunity(client, "tenant-a", "opp-1");

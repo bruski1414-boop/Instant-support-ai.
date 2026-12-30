@@ -60,7 +60,7 @@ The recovery layer turns a recommendation into a tenant-scoped staff action with
 - `not_converted`: staff-confirmed no-sale outcome. It is not a lost-revenue amount and must not be monetised without separate evidence.
 - `converted`: staff-confirmed completed sale with recorded actual amount and currency.
 
-The dashboard shows these separately and keeps confirmed sale amounts grouped by currency. It does not convert enquiries or closed no-sale outcomes into revenue.
+The dashboard shows these separately and keeps confirmed sale amounts grouped by currency. It does not convert enquiries or closed no-sale outcomes into revenue. It also breaks recorded add-on offer outcomes down by hotel offer category and currency. Room bookings and booking-channel revenue are deliberately left to an authorised PMS/finance source; they are not inferred from ancillary offers.
 
 ### Response-time evidence
 

@@ -387,15 +387,21 @@ app.get("/api/admin/revenue-intelligence",requireDb,auth,role("owner","admin"),a
  try {
   const records=await db.query("SELECT to_char(t.period_start,'YYYY-MM') AS period,t.currency,t.actual_revenue_minor::text,t.achievable_revenue_minor::text,t.actual_source,t.estimate_basis,t.updated_at,(SELECT count(*)::int FROM hotel_offer_attributions a JOIN hotel_offers o ON o.id=a.offer_id AND o.organization_id=a.organization_id WHERE a.organization_id=t.organization_id AND COALESCE(a.currency,o.currency)=t.currency AND a.created_at>=t.period_start AND a.created_at<t.period_start+interval '1 month') AS enquiry_count,(SELECT count(*)::int FROM hotel_offer_attributions a JOIN hotel_offers o ON o.id=a.offer_id AND o.organization_id=a.organization_id WHERE a.organization_id=t.organization_id AND a.status='converted' AND COALESCE(a.currency,o.currency)=t.currency AND a.created_at>=t.period_start AND a.created_at<t.period_start+interval '1 month') AS conversions FROM organization_revenue_targets t WHERE t.organization_id=$1 ORDER BY t.period_start DESC,t.currency ASC LIMIT 12",[q.actor.organization_id]);
   const [offers,pms]=await Promise.all([
-   db.query("SELECT count(*) FILTER(WHERE status='active' AND expires_at>now())::int AS active_offers,count(*) FILTER(WHERE status='active' AND expires_at>now() AND (availability_status<>'available' OR availability_verified_at IS NULL OR availability_verified_at<now()-interval '15 minutes'))::int AS stale_offers FROM hotel_offers WHERE organization_id=$1",[q.actor.organization_id]),
+   db.query("SELECT currency,count(*) FILTER(WHERE status='active' AND expires_at>now())::int AS active_offers,count(*) FILTER(WHERE status='active' AND expires_at>now() AND (availability_status<>'available' OR availability_verified_at IS NULL OR availability_verified_at<now()-interval '15 minutes'))::int AS stale_offers FROM hotel_offers WHERE organization_id=$1 GROUP BY currency",[q.actor.organization_id]),
    db.query("SELECT EXISTS(SELECT 1 FROM pms_connections WHERE organization_id=$1 AND mode='production' AND status='connected') AS connected",[q.actor.organization_id])
   ]);
   const {buildRevenueIntelligence}=require("./revenue-intelligence");
-  const reports=records.rows.map(row=>buildRevenueIntelligence({
-   period:row.period,currency:row.currency,actualRevenueMinor:Number(row.actual_revenue_minor),achievableRevenueMinor:Number(row.achievable_revenue_minor),
-   actualSource:row.actual_source,estimateBasis:row.estimate_basis,activeOffers:offers.rows[0].active_offers,staleOffers:offers.rows[0].stale_offers,
-   offerMetrics:{enquiries:row.enquiry_count,conversions:row.conversions},productionPmsConnected:pms.rows[0].connected
-  }));
+  const offerMetricsByCurrency=new Map(offers.rows.map(row=>[String(row.currency).trim().toUpperCase(),{
+   activeOffers:Number(row.active_offers),staleOffers:Number(row.stale_offers)
+  }]));
+  const reports=records.rows.map(row=>{
+   const currencyOffers=offerMetricsByCurrency.get(String(row.currency).trim().toUpperCase())||{activeOffers:0,staleOffers:0};
+   return buildRevenueIntelligence({
+    period:row.period,currency:row.currency,actualRevenueMinor:Number(row.actual_revenue_minor),achievableRevenueMinor:Number(row.achievable_revenue_minor),
+    actualSource:row.actual_source,estimateBasis:row.estimate_basis,activeOffers:currencyOffers.activeOffers,staleOffers:currencyOffers.staleOffers,
+    offerMetrics:{enquiries:row.enquiry_count,conversions:row.conversions},productionPmsConnected:pms.rows[0].connected
+   });
+  });
   r.json({reports,notice:"Actual revenue and achievable revenue are hotel-entered figures. Reconcile them with the hotel's finance or PMS records; recommendations do not predict financial uplift."});
  } catch(e) { n(e); }
 });

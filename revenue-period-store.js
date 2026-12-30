@@ -45,7 +45,7 @@ async function saveRevenuePeriod(client, { tenantId, actorUserId, role, input, s
     period:String(row.period).trim(),currency:row.currency.trim(),
     actualRevenueMinor:Number(row.actual_revenue_minor),achievableRevenueMinor:Number(row.achievable_revenue_minor),
     actualSource:row.actual_source,estimateBasis:row.estimate_basis,
-    
+    productionPmsConnected:false,
   }), sourceCheckedAt:row.source_checked_at,updatedAt:row.updated_at };
 }
 module.exports={getRevenueReport,saveRevenuePeriod,validateRevenuePeriodInput:validate};

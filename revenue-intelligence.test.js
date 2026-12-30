@@ -33,11 +33,15 @@ test("handles zero revenue and targets exceeded without capping progress", () =>
   assert.equal(above.aboveTargetMinor, 25000000);
   assert.equal(above.status, "at_or_above_target");
 });
-test("adds a recovery plan at or below 65 percent only", () => {
-  const at = buildRevenueIntelligence(input({ actualRevenueMinor: 65000000 }));
-  const above = buildRevenueIntelligence(input({ actualRevenueMinor: 65100000 }));
-  assert.ok(at.recommendations.some(x => x.id === "launch-revenue-recovery-plan"));
-  assert.ok(!above.recommendations.some(x => x.id === "launch-revenue-recovery-plan"));
+test("recovery recommendations follow the actual revenue gap, not a hardcoded percentage", () => {
+  const lower = buildRevenueIntelligence(input({ actualRevenueMinor: 25000000 }));
+  const example = buildRevenueIntelligence(input({ actualRevenueMinor: 65000000 }));
+  const higher = buildRevenueIntelligence(input({ actualRevenueMinor: 90000000 }));
+  const atTarget = buildRevenueIntelligence(input({ actualRevenueMinor: 100000000 }));
+  for (const report of [lower, example, higher]) {
+    assert.ok(report.recommendations.some(x => x.id === "launch-revenue-recovery-plan"));
+  }
+  assert.ok(!atTarget.recommendations.some(x => x.id === "launch-revenue-recovery-plan"));
 });
 test("ranks evidence-backed actions and never invents uplift", () => {
   const report = buildRevenueIntelligence(input());
@@ -75,6 +79,9 @@ test("does not invent offer-catalogue or PMS connection findings when those metr
   }));
   assert.ok(!report.recommendations.some(x => x.id === "review-add-on-offers"));
   assert.ok(!report.recommendations.some(x => x.id === "connect-revenue-source"));
+  assert.ok(!report.recommendations.some(x => x.id === "inspect-offer-enquiries"));
+  assert.equal(report.activeOffers, null);
+  assert.equal(report.staleOffers, null);
 });
 
 test("reports unavailable offer counts as unknown rather than zero", () => {

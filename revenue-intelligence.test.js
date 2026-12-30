@@ -67,3 +67,12 @@ test("rejects invalid period, currency, amounts and undocumented estimates", () 
   assert.throws(() => buildRevenueIntelligence(input({ estimateBasis: " " })), /estimateBasis/);
   assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: [] })), /offerMetrics/);
 });
+
+test("does not invent offer-catalogue or PMS connection findings when those metrics are unavailable", () => {
+  const report = buildRevenueIntelligence(input({
+    activeOffers: undefined, staleOffers: undefined, offerMetrics: undefined,
+    productionPmsConnected: undefined
+  }));
+  assert.ok(!report.recommendations.some(x => x.id === "review-add-on-offers"));
+  assert.ok(!report.recommendations.some(x => x.id === "connect-revenue-source"));
+});

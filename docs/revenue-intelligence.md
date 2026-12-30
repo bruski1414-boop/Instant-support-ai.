@@ -25,3 +25,27 @@ Revenue Intelligence compares a hotel's entered actual revenue with its document
 - PUT /api/admin/revenue-intelligence — upsert one monthly record for the authenticated hotel.
 
 The API derives the tenant from the authenticated session; clients cannot submit an organisation ID.
+
+## Finance/PMS reconciliation gate
+
+Revenue Intelligence is not a live PMS revenue integration. Until an approved provider adapter is implemented and verified, actual revenue and the achievable-revenue estimate remain owner/admin-entered values. A connected PMS status alone must never be treated as proof that finance totals are synchronised.
+
+Before enabling automated revenue ingestion for a hotel, the provider adapter must pass all of these checks:
+
+1. **Hotel-authorised scope:** obtain only the minimum read scopes needed for aggregate revenue, currency and business dates. Do not request guest names, contact details, payment credentials or reservation notes for this reporting feature.
+2. **Canonical period:** map provider business dates and hotel timezone into one agreed reporting month. Document how late-night postings, refunds, reversals and month-end adjustments are assigned.
+3. **Revenue definition:** agree whether the metric is gross room revenue, net room revenue, total property revenue or another explicitly named measure. Never combine unlike definitions.
+4. **Currency integrity:** retain each currency separately; never sum across currencies or silently convert using an assumed exchange rate.
+5. **Reconciliation:** compare imported totals with the provider's authoritative finance/PMS report for the same property, period, revenue definition and currency. Store source, retrieval time and reconciliation outcome.
+6. **Freshness and failure:** show last successful sync, source status and any discrepancy. Stale, partial, failed or unverified data must be labelled and must not silently replace the last reconciled value.
+7. **Idempotency and corrections:** repeated provider events or sync jobs must not double-count revenue. Reversals and corrections must be traceable, with an audit trail and safe replay.
+8. **Tenant isolation:** every read, write, event and reconciliation query must be scoped by the authenticated organisation and provider connection. Reject mismatched tenant/provider identifiers.
+9. **Cutover:** test in the provider sandbox with synthetic data, then obtain hotel-owner approval and a controlled production cutover with rollback and monitoring.
+
+### Required source metadata
+
+Each imported monthly aggregate should carry: provider ID, hotel connection ID, reporting period, hotel timezone, revenue definition, currency, amount in integer minor units, source report/reference, source retrieval timestamp, sync run ID, reconciliation status, and last verified timestamp. Credentials and guest-level personal data must never appear in this record or its logs.
+
+### Release rule
+
+Do not label a figure “live”, “verified” or “reconciled” unless the source adapter has returned a complete result and the corresponding reconciliation checks have passed. If any check fails, preserve the previous verified record, expose the issue to authorised hotel staff, and require manual review. No automated price, inventory or booking changes are permitted as a side effect of revenue reporting.

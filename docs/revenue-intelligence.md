@@ -56,7 +56,7 @@ The recovery layer turns a recommendation into a tenant-scoped staff action with
 
 ### Enquiry outcome definitions
 
-- `enquiry`: recorded guest enquiry awaiting staff outcome.
+- `enquiry`: recorded guest enquiry awaiting staff outcome. Enquiries still open after 24 hours are separately flagged for follow-up; age alone does not mean a booking was lost.
 - `not_converted`: staff-confirmed no-sale outcome. It is not a lost-revenue amount and must not be monetised without separate evidence.
 - `converted`: staff-confirmed completed sale with recorded actual amount and currency.
 

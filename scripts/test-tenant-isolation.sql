@@ -255,7 +255,7 @@ INSERT INTO revenue_opportunities (
   'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 );
 INSERT INTO revenue_opportunity_events (
-  tenant_id,opportunity_id,actor_user_id,event_type,new_status,note
+  tenant_id,v_opportunity_id,actor_user_id,event_type,new_status,note
 ) VALUES (
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   '66666666-6666-4666-8666-666666666666',
@@ -283,32 +283,32 @@ BEGIN
   END;
   BEGIN
     UPDATE revenue_opportunities SET title='Untracked edit', version=2
-      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id;
     RAISE EXCEPTION 'same-state revenue opportunity edit unexpectedly succeeded';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM = 'same-state revenue opportunity edit unexpectedly succeeded' THEN RAISE; END IF;
   END;
 
   UPDATE revenue_opportunities SET status='approved', version=2, updated_at=now()
-    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id AND version=1;
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id AND version=1;
   IF NOT FOUND THEN RAISE EXCEPTION 'valid identified-to-approved transition failed'; END IF;
   BEGIN
     UPDATE revenue_opportunities SET status='in_progress', version=4
-      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id;
     RAISE EXCEPTION 'incorrect revenue opportunity version unexpectedly succeeded';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM = 'incorrect revenue opportunity version unexpectedly succeeded' THEN RAISE; END IF;
   END;
   UPDATE revenue_opportunities SET status='in_progress', version=3, updated_at=now()
-    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id AND version=2;
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id AND version=2;
   UPDATE revenue_opportunities SET status='awaiting_verification', version=4, updated_at=now()
-    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id AND version=3;
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id AND version=3;
 
   BEGIN
     UPDATE revenue_opportunities
       SET status='verified', version=5, currency='USD', verified_revenue_minor=120000,
           verification_source='Synthetic PMS export', verified_at=now(), updated_at=now()
-      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id;
     RAISE EXCEPTION 'verification without a matching currency unexpectedly succeeded';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM = 'verification without a matching currency unexpectedly succeeded' THEN RAISE; END IF;
@@ -317,15 +317,15 @@ BEGIN
   UPDATE revenue_opportunities
     SET status='verified', version=5, verified_revenue_minor=120000,
         verification_source='Synthetic PMS export', verified_at=now(), updated_at=now()
-    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id
       AND currency='THB';
   IF NOT FOUND THEN RAISE EXCEPTION 'valid verified revenue transition failed'; END IF;
 
   INSERT INTO revenue_opportunity_events (
-    tenant_id,opportunity_id,actor_user_id,event_type,previous_status,new_status,
+    tenant_id,v_opportunity_id,actor_user_id,event_type,previous_status,new_status,
     verified_revenue_minor,verification_source
   ) VALUES (
-    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',opportunity_id,
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',v_opportunity_id,
     'cccccccc-cccc-4ccc-8ccc-cccccccccccc','verified',
     'awaiting_verification','verified',120000,'Synthetic PMS export'
   );

@@ -330,17 +330,12 @@ BEGIN
     'awaiting_verification','verified',120000,'Synthetic PMS export'
   );
 
-  BEGIN
-    UPDATE revenue_opportunity_events SET note='tampered'
-      WHERE revenue_opportunity_events.opportunity_id=v_opportunity_id;
-    RAISE EXCEPTION 'revenue opportunity event unexpectedly updated';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-  BEGIN
-    DELETE FROM revenue_opportunity_events WHERE revenue_opportunity_events.opportunity_id=v_opportunity_id;
-    RAISE EXCEPTION 'revenue opportunity event unexpectedly deleted';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
+  UPDATE revenue_opportunity_events SET note='tampered'
+    WHERE revenue_opportunity_events.opportunity_id=v_opportunity_id;
+  IF FOUND THEN RAISE EXCEPTION 'revenue opportunity event unexpectedly updated'; END IF;
+  DELETE FROM revenue_opportunity_events
+    WHERE revenue_opportunity_events.opportunity_id=v_opportunity_id;
+  IF FOUND THEN RAISE EXCEPTION 'revenue opportunity event unexpectedly deleted'; END IF;
 
   PERFORM set_config('app.tenant_id','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',true);
   IF (SELECT count(*) FROM revenue_opportunities) <> 0 OR

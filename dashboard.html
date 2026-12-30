@@ -478,6 +478,8 @@ async function loadOffers(){
 }
 
 function currencyMinorDigits(currency){try{return new Intl.NumberFormat(undefined,{style:"currency",currency:String(currency||"").trim().toUpperCase()}).resolvedOptions().maximumFractionDigits;}catch{return 2;}}
+function majorFromMinor(amount,currency){const digits=currencyMinorDigits(currency);return (Number(amount||0)/(10**digits)).toFixed(digits);}
+function setRevenueCurrencyPrecision(){const digits=currencyMinorDigits($("revenueCurrency").value);const step=digits===0?"1":"0."+"0".repeat(digits-1)+"1";$("revenueActual").step=step;$("revenuePotential").step=step;}
 function moneyMinor(amount,currency){const digits=currencyMinorDigits(currency);return (Number(amount||0)/(10**digits)).toLocaleString(undefined,{minimumFractionDigits:digits,maximumFractionDigits:digits})+" "+safe(currency||"");}
 async function loadRevenueIntelligence(){
  const d=await api("/api/admin/revenue-intelligence");
@@ -492,8 +494,9 @@ async function loadRevenueIntelligence(){
  const current=reports[0];
  $("revenuePeriod").value=current.period;
  $("revenueCurrency").value=current.currency;
- $("revenueActual").value=(current.actualRevenueMinor/100).toFixed(2);
- $("revenuePotential").value=(current.achievableRevenueMinor/100).toFixed(2);
+ setRevenueCurrencyPrecision();
+ $("revenueActual").value=majorFromMinor(current.actualRevenueMinor,current.currency);
+ $("revenuePotential").value=majorFromMinor(current.achievableRevenueMinor,current.currency);
  $("revenueActualSource").value=current.actualSource;
  $("revenueEstimateBasis").value=current.estimateBasis;
  $("revenueIntelligenceSummary").innerHTML=reports.map(report=>{
@@ -644,6 +647,8 @@ $("revenueRecoveryActions").addEventListener("submit",async e=>{
   showToast("Recovery action updated.");await loadRevenueRecovery();
  }catch(err){notice(err.message,"error");}
 });
+$("revenueCurrency").addEventListener("input",setRevenueCurrencyPrecision);
+setRevenueCurrencyPrecision();
 $("revenueIntelligenceForm").addEventListener("submit",async e=>{
  e.preventDefault();
  const button=$("saveRevenueBenchmark");button.disabled=true;

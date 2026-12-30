@@ -35,6 +35,12 @@ function buildRevenueIntelligence(input) {
   const gapMinor = Math.max(0, achievableRevenueMinor - actualRevenueMinor);
   const aboveTargetMinor = Math.max(0, actualRevenueMinor - achievableRevenueMinor);
   const recommendations = [];
+  if (gapMinor > 0) recommendations.push({
+    id: "decompose-revenue-gap", priority: "high", title: "Break the revenue gap into measurable drivers",
+    detail: "Compare available and sold room nights, average daily rate, channel mix, cancellations, upgrades and paid guest experiences. Identify the largest evidenced constraint, then test a targeted change that protects contribution margin instead of applying blanket discounts.",
+    evidence: "The current gap is " + gapMinor + " minor currency units for " + period + ".",
+    expectedImpact: "Not quantified. Measure the result against the same period and comparable demand conditions."
+  });
   if (staleOffers > 0) recommendations.push({
     id: "verify-offer-availability", priority: "high", title: "Verify active offers and availability",
     detail: "Review active offers whose availability checks are missing or stale, then update only offers the hotel can fulfil.",

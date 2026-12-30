@@ -301,8 +301,11 @@ async function recordVerifiedRefund(db, organizationId, provider, evidence, rece
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(evidence.bookingId)) {
     throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
   }
+  // A refund ID is the financial operation identity. Webhook delivery IDs may
+  // differ across retries or event types, so keep them out of this identity hash.
+  // The event ID remains independently unique and is checked against this hash.
   const payloadHash = crypto.createHash("sha256").update(JSON.stringify({
-    eventId:evidence.eventId,refundId:evidence.refundId,paymentId:evidence.paymentId,
+    refundId:evidence.refundId,paymentId:evidence.paymentId,
     bookingId:evidence.bookingId,amountMinor:evidence.amountMinor,currency:evidence.currency,
     status:evidence.status,occurredAt:evidence.occurredAt,
   })).digest("hex");

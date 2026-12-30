@@ -213,6 +213,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   await offerSeed(alphaId,"Alpha EUR fresh","EUR","available",new Date());
   await offerSeed(alphaId,"Alpha GBP fresh","GBP","available",new Date());
   await offerSeed(betaId,"Beta EUR stale","EUR","unknown",null);
+  await pool.query(
+    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status,amount_minor,currency) SELECT $1,o.id,$2,'converted',7500,'EUR' FROM hotel_offers o WHERE o.organization_id=$1 AND o.name='Alpha EUR fresh'",
+    [alphaId,alphaConversation.rows[0].id]
+  );
+  await pool.query(
+    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status) SELECT $1,o.id,$2,'enquiry' FROM hotel_offers o WHERE o.organization_id=$1 AND o.name='Beta EUR stale'",
+    [betaId,betaConversation.rows[0].id]
+  );
   const saveRevenueTarget = (session,currency) => request("/api/admin/revenue-intelligence", {
     method:"PUT",
     body:JSON.stringify({period:"2026-12",currency,actualRevenue:"65000",achievableRevenue:"100000",actualSource:"Integration test finance report",estimateBasis:"Integration test capacity estimate"})

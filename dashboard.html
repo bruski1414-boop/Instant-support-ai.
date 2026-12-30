@@ -283,6 +283,12 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
   </div>
   <p class="muted" style="font-size:12px">Revenue is grouped by currency. Enquiries are recorded when a guest asks about an offer category and a matching verified offer exists. Staff must confirm the actual sale amount; recommendations and enquiries are not counted as revenue.</p>
   <div id="revenueCurrencyTotals" class="card" style="margin:12px 0"></div>
+  <div class="sectionrow"><h2>Revenue opportunity intelligence</h2><span class="muted">A benchmark gap, not a guaranteed forecast</span></div>
+  <div class="card" style="margin-bottom:12px">
+   <div class="field" style="max-width:260px"><label for="revenueTargetRate">Hotel-approved target conversion rate (%)</label><input id="revenueTargetRate" type="number" min="0.1" max="100" step="0.1" placeholder="Enter your hotel's target"></div>
+   <p class="muted" style="font-size:12px;margin:4px 0 0">Set a realistic target agreed by the hotel. Veyra will compare actual staff-confirmed conversion with this target; it will not invent a target or combine different currencies.</p>
+  </div>
+  <div id="revenueIntelligenceResults" style="display:grid;gap:12px"><div class="card empty">Enter the hotel's target conversion rate to calculate its revenue capture score.</div></div>
   <div class="sectionrow"><h2>Offer enquiries awaiting review</h2><span class="muted">Staff can confirm or close an enquiry</span></div>
   <div id="attributionList" style="display:grid;gap:10px"></div>
  </section>
@@ -310,6 +316,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
 </main>
 </div>
 <div id="toast" class="toast hidden"></div>
+<script src="/revenue-intelligence.js"></script>
 <script>
 let csrfToken="";
 let currentRole="";
@@ -438,8 +445,35 @@ async function loadRevenueAttributions(){
  for(const x of totals.filter(x=>x.status==="converted")){const c=x.currency||"UNKNOWN";currencyGroups[c]=(currencyGroups[c]||0)+Number(x.amount_minor||0);}
  $("revenueTotal").textContent=Object.keys(currencyGroups).length===1?moneyMinor(Object.values(currencyGroups)[0],Object.keys(currencyGroups)[0]):"See currencies below";
  $("revenueCurrencyTotals").innerHTML=Object.keys(currencyGroups).length?Object.entries(currencyGroups).map(([c,v])=>'<div style="display:flex;justify-content:space-between;padding:7px 0"><span>'+safe(c)+'</span><strong>'+moneyMinor(v,c)+'</strong></div>').join(""):'<div class="empty">No staff-confirmed revenue yet.</div>';
+ renderRevenueIntelligence(totals,rows);
  $("attributionList").innerHTML=rows.map(x=>'<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><strong>'+safe(x.offer_name)+'</strong>'+statusTag(x.status)+'</div><div class="muted" style="font-size:11px;margin-top:5px">'+safe(x.category)+' · Enquiry '+date(x.created_at)+' · '+safe(x.conversation_id)+'</div>'+(x.status==="converted"?'<p><strong>Confirmed sale: '+moneyMinor(x.amount_minor,x.currency)+'</strong></p>':'')+(x.notes?'<p class="muted">'+safe(x.notes)+'</p>':'')+(x.status==="enquiry"?'<div class="actions" style="margin-top:12px"><button class="btn primary" data-attribution-action="converted" data-id="'+safe(x.id)+'" data-currency="'+safe(x.offer_currency)+'">Confirm completed sale</button><button class="btn" data-attribution-action="not_converted" data-id="'+safe(x.id)+'">Close · no sale</button></div>':'')+'</article>').join("")||'<div class="card empty">No offer enquiries recorded yet. They will appear when guest chat is enabled and a guest asks about a verified offer.</div>';
 }
+let latestRevenueTotals=[];let latestRevenueRows=[];
+function renderRevenueIntelligence(totals,rows){
+ latestRevenueTotals=totals;latestRevenueRows=rows;
+ const target=Number($("revenueTargetRate").value);
+ const container=$("revenueIntelligenceResults");
+ if(!Number.isFinite(target)||target<=0||target>100){
+  container.innerHTML='<div class="card empty">Enter the hotel-approved target conversion rate to calculate a meaningful score.</div>';
+  return;
+ }
+ const currencies=[...new Set(totals.map(x=>x.currency).filter(Boolean))];
+ if(!currencies.length){container.innerHTML='<div class="card empty">No currency-specific enquiry totals are available yet. The score will appear when offer attribution data is recorded.</div>';return;}
+ container.innerHTML=currencies.map(currency=>{
+  const group=totals.filter(x=>(x.currency||"UNKNOWN")===currency);
+  const enquiries=group.filter(x=>x.status!=="converted").reduce((n,x)=>n+Number(x.count||0),0)+group.filter(x=>x.status==="converted").reduce((n,x)=>n+Number(x.count||0),0);
+  const converted=group.filter(x=>x.status==="converted");
+  const conversions=converted.reduce((n,x)=>n+Number(x.count||0),0);
+  const revenue=converted.reduce((n,x)=>n+Number(x.amount_minor||0),0);
+  const pending=rows.filter(x=>x.status==="enquiry"&&((x.offer_currency||x.currency||"UNKNOWN")===currency)).length;
+  const result=window.VeyraRevenueIntelligence.analyzeRevenueOpportunity({enquiries,conversions,confirmedRevenueMinor:revenue,targetConversionRatePercent:target,pendingReviewCount:pending});
+  const score=result.scorePercent;
+  const scoreLabel=score<=65?"Priority: improve capture":score<100?"Opportunity remaining":"At or above target";
+  const gap=result.estimatedRevenueGapMinor===null?"A revenue gap estimate needs at least one staff-confirmed sale to establish an average sale value.":(result.gapConversions>0?"Estimated gap to target: "+moneyMinor(result.estimatedRevenueGapMinor,currency):"No conversion shortfall against the selected target.");
+  return '<article class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><div class="metriclabel">'+safe(currency)+' · REVENUE CAPTURE SCORE</div><div class="metric">'+score.toFixed(1)+'%</div></div><span class="tag '+(score<=65?"bad":score<100?"warn":"good")+'">'+scoreLabel+'</span></div><div class="muted" style="font-size:12px;margin-top:6px">Actual conversion '+result.conversionRatePercent.toFixed(1)+'% · Hotel target '+target.toFixed(1)+'% · '+enquiries+' enquiries · '+conversions+' confirmed sales</div><p>'+safe(gap)+'</p><div style="height:8px;background:#1d2b3c;border-radius:20px;overflow:hidden"><div style="height:100%;width:'+Math.min(100,score)+'%;background:'+(score<=65?"#ff9c9c":score<100?"#f1c879":"#7ee0b8")+'"></div></div><div class="sectionrow"><h3 style="font-size:15px;margin:0">Recommended actions</h3><span class="muted" style="font-size:11px">Prioritised from recorded data</span></div><ul style="padding-left:20px;margin:0">'+result.recommendations.map(r=>'<li style="margin:8px 0"><strong>'+safe(r.title)+'</strong><div class="muted" style="font-size:12px">'+safe(r.action)+'</div></li>').join("")+'</ul></article>';
+ }).join("");
+}
+
 async function loadConversationInsights(){
  const d=await api("/api/admin/insights");
  const m=d.metrics||{};
@@ -680,6 +714,7 @@ $("invitationList").addEventListener("click",async e=>{const b=e.target.closest(
 
 $("offerForm").addEventListener("submit",async e=>{e.preventDefault();try{const price=Number($("offerPrice").value);if(!Number.isFinite(price)||price<0)throw new Error("Enter a valid price.");const expiry=new Date($("offerExpiry").value);if(!Number.isFinite(expiry.getTime())||expiry<=new Date())throw new Error("Choose a future expiry date.");await api("/api/admin/offers",{method:"POST",body:JSON.stringify({name:$("offerName").value,description:$("offerDescription").value,category:$("offerCategory").value,amount_minor:Math.round(price*100),currency:$("offerCurrency").value,status:$("offerStatus").value,verify_availability:$("offerVerify").checked,expires_at:expiry.toISOString()})});$("offerForm").reset();$("offerCurrency").value="THB";showToast("Offer saved. It will only be recommended when availability verification is fresh.");await loadOffers();}catch(err){notice(err.message,"error");}});
 
+$("revenueTargetRate").addEventListener("input",()=>renderRevenueIntelligence(latestRevenueTotals,latestRevenueRows));
 $("attributionList").addEventListener("click",async e=>{const b=e.target.closest("button[data-attribution-action]");if(!b)return;const action=b.dataset.attributionAction;let payload={status:action,notes:""};if(action==="converted"){const raw=prompt("Enter the actual completed sale amount (not the offer's advertised price):");if(raw===null)return;const amount=Number(raw);if(!Number.isFinite(amount)||amount<0||!Number.isSafeInteger(Math.round(amount*100))){notice("Enter a valid completed sale amount.","error");return;}const currency=(prompt("Currency code (e.g. THB, EUR, USD):",b.dataset.currency||"THB")||"").trim().toUpperCase();if(!/^[A-Z]{3}$/.test(currency)){notice("Enter a valid three-letter currency code.","error");return;}payload.amount_minor=Math.round(amount*100);payload.currency=currency;}if(!confirm(action==="converted"?"Confirm this was a completed sale and record the actual amount?":"Close this enquiry as not converted?"))return;b.disabled=true;try{await api("/api/admin/offer-attributions/"+encodeURIComponent(b.dataset.id),{method:"PATCH",body:JSON.stringify(payload)});showToast(action==="converted"?"Sale recorded as staff-confirmed revenue.":"Enquiry closed without revenue.");await loadRevenueAttributions();}catch(err){notice(err.message,"error");b.disabled=false;}});
 $("offerList").addEventListener("click",async e=>{const b=e.target.closest("button[data-action]");if(!b)return;b.disabled=true;try{if(b.dataset.action==="verify-offer"){await api("/api/admin/offers/"+encodeURIComponent(b.dataset.id)+"/verify",{method:"POST",body:"{}"});showToast("Availability rechecked and verification refreshed.");}else if(b.dataset.action==="delete-offer"){if(!confirm("Archive this offer? Its historical enquiries and confirmed revenue will be preserved.")){b.disabled=false;return;}await api("/api/admin/offers/"+encodeURIComponent(b.dataset.id),{method:"DELETE",body:"{}"});showToast("Offer archived. Historical revenue records are preserved.");}await loadOffers();}catch(err){notice(err.message,"error");b.disabled=false;}});
 $("knowledgeSearch").addEventListener("input",renderKnowledgeReview);

@@ -407,6 +407,45 @@ app.get("/api/admin/revenue-intelligence",requireDb,auth,role("owner","admin"),a
   r.json({reports,notice:"Actual revenue and achievable revenue are hotel-entered figures. Reconcile them with the hotel's finance or PMS records; recommendations do not predict financial uplift."});
  } catch(e) { n(e); }
 });
+
+app.get("/api/admin/revenue-recovery",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const [actions,outcomes,staffResponse,teamMembers]=await Promise.all([
+   db.query("SELECT a.id,to_char(a.period_start,'YYYY-MM') AS period,a.currency,a.recommendation_id,a.title,a.detail,a.evidence,a.priority,a.status,a.due_at,a.assigned_to,u.email AS assignee_email,a.outcome_note,a.completed_at,a.created_at,a.updated_at FROM revenue_recovery_actions a LEFT JOIN users u ON u.id=a.assigned_to AND u.organization_id=a.organization_id WHERE a.organization_id=$1 ORDER BY CASE a.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END,a.created_at DESC LIMIT 200",[q.actor.organization_id]),
+   db.query("SELECT a.status,COALESCE(a.currency,o.currency) AS currency,count(*)::int AS count,COALESCE(sum(a.amount_minor),0)::text AS confirmed_amount_minor FROM hotel_offer_attributions a JOIN hotel_offers o ON o.id=a.offer_id AND o.organization_id=a.organization_id WHERE a.organization_id=$1 GROUP BY a.status,COALESCE(a.currency,o.currency) ORDER BY currency,a.status",[q.actor.organization_id]),
+   db.query("SELECT count(*) FILTER(WHERE first_staff_response_at IS NOT NULL)::int AS measured_handoffs,round((percentile_cont(0.5) WITHIN GROUP(ORDER BY EXTRACT(EPOCH FROM(first_staff_response_at-created_at))*1000) FILTER(WHERE first_staff_response_at IS NOT NULL))::numeric,0) AS median_first_staff_response_ms,round((percentile_cont(0.95) WITHIN GROUP(ORDER BY EXTRACT(EPOCH FROM(first_staff_response_at-created_at))*1000) FILTER(WHERE first_staff_response_at IS NOT NULL))::numeric,0) AS p95_first_staff_response_ms FROM escalations WHERE organization_id=$1 AND created_at>=now()-interval '30 days'",[q.actor.organization_id]),
+   db.query("SELECT id,email,role FROM users WHERE organization_id=$1 AND active=true AND role IN ('owner','admin','staff') ORDER BY role,email",[q.actor.organization_id])
+  ]);
+  r.json({actions:actions.rows,outcomes:outcomes.rows,staffResponse:staffResponse.rows[0],teamMembers:teamMembers.rows,definitions:{enquiry:"A guest enquiry awaiting a staff outcome.",not_converted:"Staff marked the enquiry as no sale; this is not a verified lost-revenue amount.",converted:"Staff-confirmed completed sale with recorded amount and currency.",staffResponse:"Measured time from staff handoff creation to first recorded staff response; it is not guest enquiry response time."}});
+ }catch(e){n(e);}
+});
+app.post("/api/admin/revenue-recovery/actions",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const b=q.body||{},periodStart=validRevenuePeriod(b.period),currency=typeof b.currency==="string"?b.currency.trim().toUpperCase():"",recommendationId=typeof b.recommendationId==="string"?b.recommendationId.trim():"",title=typeof b.title==="string"?b.title.trim():"",detail=typeof b.detail==="string"?b.detail.trim():"",evidence=typeof b.evidence==="string"?b.evidence.trim():"",priority=b.priority;
+  const dueAt=b.dueAt==null||b.dueAt===""?null:(typeof b.dueAt==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.dueAt)&&!Number.isNaN(Date.parse(b.dueAt))?b.dueAt:null);
+  const assignedTo=b.assignedTo==null||b.assignedTo===""?null:String(b.assignedTo);
+  if(assignedTo&&!/^[0-9a-f-]{36}$/i.test(assignedTo))return r.status(400).json({error:"Choose an active team member from this hotel."});
+  if(assignedTo){const member=await db.query("SELECT 1 FROM users WHERE id=$1 AND organization_id=$2 AND active=true AND role IN ('owner','admin','staff')",[assignedTo,q.actor.organization_id]);if(!member.rowCount)return r.status(400).json({error:"Choose an active team member from this hotel."});}
+  if(!periodStart||!/^[A-Z]{3}$/.test(currency)||recommendationId.length<3||recommendationId.length>80||title.length<3||title.length>120||detail.length<5||detail.length>1000||evidence.length<5||evidence.length>1000||!["high","medium","low"].includes(priority)||(b.dueAt!=null&&b.dueAt!==""&&!dueAt))return r.status(400).json({error:"Check the reporting period, currency, recommendation details, priority and optional due date."});
+  const saved=await db.query("INSERT INTO revenue_recovery_actions(organization_id,period_start,currency,recommendation_id,title,detail,evidence,priority,due_at,assigned_to,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id,to_char(period_start,'YYYY-MM') AS period,currency,recommendation_id,title,detail,evidence,priority,status,due_at,assigned_to,outcome_note,completed_at,created_at,updated_at",[q.actor.organization_id,periodStart,currency,recommendationId,title,detail,evidence,priority,dueAt,assignedTo,q.actor.user_id]);
+  await audit(q.actor,"revenue_recovery_action.created","revenue_recovery_action",saved.rows[0].id);
+  r.status(201).json({action:saved.rows[0]});
+ }catch(e){n(e);}
+});
+app.patch("/api/admin/revenue-recovery/actions/:id",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const status=q.body?.status,outcomeNote=typeof q.body?.outcomeNote==="string"?q.body.outcomeNote.trim():"",rawDue=q.body?.dueAt,dueAt=rawDue==null||rawDue===""?null:(typeof rawDue==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(rawDue)&&!Number.isNaN(Date.parse(rawDue))?rawDue:null);
+  const assignedTo=q.body?.assignedTo==null||q.body.assignedTo===""?null:String(q.body.assignedTo);
+  if(assignedTo&&!/^[0-9a-f-]{36}$/i.test(assignedTo))return r.status(400).json({error:"Choose an active team member from this hotel."});
+  if(assignedTo){const member=await db.query("SELECT 1 FROM users WHERE id=$1 AND organization_id=$2 AND active=true AND role IN ('owner','admin','staff')",[assignedTo,q.actor.organization_id]);if(!member.rowCount)return r.status(400).json({error:"Choose an active team member from this hotel."});}
+  if(!["pending","in_progress","completed","dismissed"].includes(status)||outcomeNote.length>1000||(status==="completed"&&outcomeNote.length<5)||(rawDue!=null&&rawDue!==""&&!dueAt))return r.status(400).json({error:"Choose a valid status, optional due date and outcome note. Completed actions require an outcome note."});
+  const saved=await db.query("UPDATE revenue_recovery_actions SET status=$1,due_at=$2,outcome_note=$3,assigned_to=$4,completed_at=CASE WHEN $1='completed' THEN COALESCE(completed_at,now()) ELSE NULL END,updated_by=$5,updated_at=now() WHERE id=$6 AND organization_id=$7 RETURNING id,to_char(period_start,'YYYY-MM') AS period,currency,recommendation_id,title,detail,evidence,priority,status,due_at,assigned_to,outcome_note,completed_at,created_at,updated_at",[status,dueAt,outcomeNote,assignedTo,q.actor.user_id,q.params.id,q.actor.organization_id]);
+  if(!saved.rowCount)return r.status(404).json({error:"Recovery action not found."});
+  await audit(q.actor,"revenue_recovery_action."+status,"revenue_recovery_action",q.params.id);
+  r.json({action:saved.rows[0]});
+ }catch(e){n(e);}
+});
+
 app.put("/api/admin/revenue-intelligence",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
  try {
   const b=q.body||{},periodStart=validRevenuePeriod(b.period),currency=typeof b.currency==="string"?b.currency.trim().toUpperCase():"";

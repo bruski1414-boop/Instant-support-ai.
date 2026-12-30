@@ -333,7 +333,7 @@ try {
   assert.equal(revenueABody.reports[0].progressPercent, 65);
   assert.equal(revenueABody.reports[0].gapMinor, 35000000);
   assert.equal(revenueABody.reports[0].currency, "THB");
-  assert.ok(revenueABody.reports[0].recommendations.some(item => item.id === "review-offer-conversion"));
+  assert.ok(revenueABody.reports[0].recommendations.some(item => item.id === "inspect-offer-enquiries"));
   const revenueBEmpty = await fetch(baseUrl + "/api/admin/revenue-intelligence", { headers: { cookie: cookieB } });
   assert.equal(revenueBEmpty.status, 200);
   assert.equal((await revenueBEmpty.json()).reports.length, 0, "tenant B must not see tenant A revenue records");

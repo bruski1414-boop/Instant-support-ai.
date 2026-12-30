@@ -384,6 +384,7 @@ function revenueMinorFormat(value,currency){
   return formatter.format(Number(value||0)/Math.pow(10,digits));
 }
 async function loadRevenueReport(){
+  document.getElementById("revenueReportSave").disabled=!["owner","admin"].includes(activeWorkspaceRole);
   const period=document.getElementById("revenuePeriod").value,feedback=document.getElementById("revenueReportFeedback");
   if(!period){feedback.textContent="Choose a reporting month first.";return;}
   feedback.textContent="Loading monthly revenue…";

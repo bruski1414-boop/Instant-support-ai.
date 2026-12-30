@@ -281,6 +281,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const betaRecovery=(await betaCannotReadRecoveryActions.json());
   assert.equal(betaRecovery.actions.length,0,"Beta must not see Alpha recovery actions");
   assert.equal(betaRecovery.outcomes.length,1,"Beta should see only its own currency outcome summary");
+  assert.equal(betaRecovery.categoryOutcomes.length,1,"Beta category outcomes must remain tenant-scoped");
   const betaCannotUpdateAlphaAction=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
     method:"PATCH",body:JSON.stringify({status:"dismissed",outcomeNote:"Not applicable",dueAt:null})
   },betaSession);
@@ -291,6 +292,9 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(alphaRecovery.actions.length,1);
   assert.equal(alphaRecovery.actions[0].status,"completed");
   assert.equal(alphaRecovery.actions[0].assigned_to,alphaUser.rows[0].id,"action owner must remain visible to the owning hotel");
+  assert.equal(alphaRecovery.categoryOutcomes.length,1,"Alpha should receive its own category-level offer outcomes");
+  assert.equal(alphaRecovery.categoryOutcomes[0].category,"experience");
+  assert.equal(alphaRecovery.categoryOutcomes[0].count,1);
   assert.equal(alphaRecovery.definitions.not_converted.includes("not a verified lost-revenue amount"),true);
   assert.ok(alphaRecovery.staffResponse,"staff handoff response metrics should be returned with explicit scope");
 

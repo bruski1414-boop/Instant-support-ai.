@@ -239,6 +239,47 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(betaRevenue.reports[0].activeOffers,1,"Beta's offer health must remain tenant-scoped");
   assert.equal(betaRevenue.reports[0].staleOffers,1,"Beta's stale offers must not be combined with Alpha's");
 
+  const recoveryPayload={
+    period:"2026-12",currency:"EUR",recommendationId:"review-offer-conversion",
+    title:"Review Alpha offer conversion",detail:"Review the guest offer journey and staff follow-up.",
+    evidence:"Three conversions from twenty enquiries in this reporting period.",priority:"high",dueAt:"2027-01-15"
+  };
+  const createdActionResponse=await request("/api/admin/revenue-recovery/actions",{
+    method:"POST",body:JSON.stringify(recoveryPayload)
+  },alphaSession);
+  assert.equal(createdActionResponse.status,201,"Alpha owner should be able to create a tracked recovery action");
+  const createdAction=(await createdActionResponse.json()).action;
+  assert.equal(createdAction.status,"pending");
+  assert.equal(createdAction.currency,"EUR");
+  const incompleteCompletion=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
+    method:"PATCH",body:JSON.stringify({status:"completed",outcomeNote:"",dueAt:"2027-01-15"})
+  },alphaSession);
+  assert.equal(incompleteCompletion.status,400,"completion must require an outcome note");
+  const completedActionResponse=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
+    method:"PATCH",body:JSON.stringify({status:"completed",outcomeNote:"Reviewed the offer journey; staff follow-up is now documented.",dueAt:"2027-01-15"})
+  },alphaSession);
+  assert.equal(completedActionResponse.status,200,"Alpha owner should be able to record an action outcome");
+  const completedAction=(await completedActionResponse.json()).action;
+  assert.equal(completedAction.status,"completed");
+  assert.ok(completedAction.completed_at,"completed action should record completion time");
+  const betaCannotReadRecoveryActions=await request("/api/admin/revenue-recovery",{},betaSession);
+  assert.equal(betaCannotReadRecoveryActions.status,200);
+  const betaRecovery=(await betaCannotReadRecoveryActions.json());
+  assert.equal(betaRecovery.actions.length,0,"Beta must not see Alpha recovery actions");
+  assert.equal(betaRecovery.outcomes.length,1,"Beta should see only its own currency outcome summary");
+  const betaCannotUpdateAlphaAction=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
+    method:"PATCH",body:JSON.stringify({status:"dismissed",outcomeNote:"Not applicable",dueAt:null})
+  },betaSession);
+  assert.equal(betaCannotUpdateAlphaAction.status,404,"another tenant cannot update Alpha's recovery action");
+  const alphaRecoveryResponse=await request("/api/admin/revenue-recovery",{},alphaSession);
+  assert.equal(alphaRecoveryResponse.status,200);
+  const alphaRecovery=(await alphaRecoveryResponse.json());
+  assert.equal(alphaRecovery.actions.length,1);
+  assert.equal(alphaRecovery.actions[0].status,"completed");
+  assert.equal(alphaRecovery.definitions.not_converted.includes("not a verified lost-revenue amount"),true);
+  assert.ok(alphaRecovery.staffResponse,"staff handoff response metrics should be returned with explicit scope");
+
+
   const alphaTranscriptResponse = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, alphaSession);
   assert.equal(alphaTranscriptResponse.status, 200);
   const alphaEvidenceTranscript = await alphaTranscriptResponse.json();

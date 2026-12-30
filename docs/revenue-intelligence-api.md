@@ -84,7 +84,7 @@ The server supplies the verification timestamp. A verified transition requires a
 
 ## Not yet included
 
-This API does not connect to a hotel's PMS or accounting platform, automatically discover missed revenue, or prove a claimed recovery. A named source is recorded when an authorised staff member submits a verification; independent connector authentication and reconciliation remain separate integration work. The current endpoints are an application API foundation, not a completed dashboard experience or production certification.
+This API does not connect to a hotel's PMS or accounting platform, automatically discover missed revenue, or prove a claimed recovery. A named source is recorded when an authorised staff member submits a verification; independent connector authentication and reconciliation remain separate integration work. The dashboard now displays the monthly achievement percentage, remaining gap, and prioritised recommendations. The feature is still a prototype and is not production certification.
 
 ## Monthly report API
 

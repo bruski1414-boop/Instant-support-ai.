@@ -670,7 +670,7 @@ function createApp(options = {}) {
   app.get("/api/revenue/report", requireAuth, async (req, res) => {
     const tenantId = selectedTenant(req, res); if (!tenantId) return;
     const period = typeof req.query.period === "string" ? req.query.period : "";
-    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) return res.status(400).json({ error: "Provide a reporting month in YYYY-MM format." });
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return res.status(400).json({ error: "Provide a reporting month in YYYY-MM format." });
     try {
       const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
         if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };

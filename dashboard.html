@@ -59,6 +59,7 @@
   <div class="card" style="margin:12px 0">
     <div class="metriclabel">Revenue achievement against documented target</div>
     <div class="metric" id="revenueProgress">—</div>
+    <div id="revenueAmountMeta" class="muted">Actual revenue and target estimate will appear here.</div>
     <div style="height:12px;background:#263548;border-radius:99px;overflow:hidden;margin:10px 0"><div id="revenueProgressBar" style="height:100%;width:0%;background:#55b6a5;border-radius:99px"></div></div>
     <div id="revenueGap" class="muted">Load a saved monthly report to see the revenue gap.</div>
     <div id="revenueSourceMeta" class="muted"></div>
@@ -399,6 +400,7 @@ async function loadRevenueReport(){
     document.getElementById("revenueActualSource").value=report.actualSource;
     document.getElementById("revenueEstimateBasis").value=report.estimateBasis;
     document.getElementById("revenueProgress").textContent=report.progressPercent+"%";
+    document.getElementById("revenueAmountMeta").textContent="Actual revenue: "+revenueMinorFormat(report.actualRevenueMinor,report.currency)+" · Achievable target estimate: "+revenueMinorFormat(report.achievableRevenueMinor,report.currency);
     document.getElementById("revenueProgressBar").style.width=Math.min(100,Math.max(0,report.progressPercent))+"%";
     document.getElementById("revenueGap").textContent=report.gapMinor>0?"Remaining gap: "+revenueMinorFormat(report.gapMinor,report.currency):"Target reached. Above estimate: "+revenueMinorFormat(report.aboveTargetMinor,report.currency);
     document.getElementById("revenueSourceMeta").textContent="Actual source: "+report.actualSource+" · Target basis: "+report.estimateBasis+" · Source reference recorded: "+new Date(data.sourceCheckedAt||report.sourceCheckedAt).toLocaleString();

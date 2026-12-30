@@ -37,7 +37,7 @@ test("list is tenant-scoped and bounded", async () => {
   const rows = await listOpportunities(client, "tenant-a", { status: "identified", limit: 20 });
   assert.equal(rows.length, 1);
   assert.match(client.calls[0].sql, /WHERE tenant_id=\$1/);
-  assert.deepEqual(client.calls[0].values, ["tenant-a", "identified", "", 20]);
+  assert.deepEqual(client.calls[0].values, ["tenant-a", "identified", null, 20]);
   await assert.rejects(() => listOpportunities(client, "tenant-a", { limit: 101 }), /Limit/);
 });
 

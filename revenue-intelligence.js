@@ -85,13 +85,26 @@ function buildRevenueIntelligence(input) {
     expectedImpact: "Improves data coverage and freshness; no revenue uplift is assumed."
   });
   const priorityOrder = { high: 0, medium: 1, low: 2 };
+  const evidenceStrengthById = {
+    "decompose-revenue-gap": "Hotel-entered benchmark signal",
+    "launch-revenue-recovery-plan": "Hotel-entered benchmark signal",
+    "verify-offer-availability": "Direct offer-system evidence",
+    "review-offer-conversion": "Recorded enquiry and conversion counts",
+    "inspect-offer-enquiries": "Recorded enquiry and conversion counts",
+    "review-add-on-offers": "Current offer-catalogue state",
+    "review-revenue-assumptions": "Hotel-entered assumptions",
+    "connect-revenue-source": "Recorded integration status"
+  };
   recommendations.sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority]);
+  const recommendationsWithEvidence = recommendations.map(item => ({
+    ...item, evidenceStrength: evidenceStrengthById[item.id] || "Operational review"
+  }));
   return Object.freeze({
     period, currency, actualRevenueMinor, achievableRevenueMinor, progressPercent, gapMinor, aboveTargetMinor,
     status: gapMinor > 0 ? "below_target" : "at_or_above_target",
     actualSource, estimateBasis, estimateType: "hotel_entered_achievable_revenue_estimate",
     activeOffers, staleOffers,
-    recommendations: Object.freeze(recommendations.map(item => Object.freeze(item))),
+    recommendations: Object.freeze(recommendationsWithEvidence.map(item => Object.freeze(item))),
     limitations: Object.freeze([
       "The percentage compares hotel-entered actual revenue with a hotel-entered achievable-revenue estimate for the same period and currency.",
       "The estimate is not an absolute maximum, independent forecast or guarantee.",

@@ -330,3 +330,40 @@ test("production provider operations require validated server-side hotel credent
   assert.equal(calls.length, 3);
   assert.ok(calls.every(([, credentials]) => credentials.accessToken === "server-only-token"));
 });
+
+test("production PMS operations enforce least-privilege scopes independently", async () => {
+  const calls = [];
+  const adapter = {
+    id: "readonlyscope",
+    name: "Read-only scope provider",
+    mode: "production",
+    capabilities: { availability: true, booking: true },
+    async validateCredentials(input) {
+      if (!input || input.token !== "read-only-token") throw new Error("invalid credentials");
+      return { credentials: { token: input.token }, scopes: ["availability:read"] };
+    },
+    async testConnection() { return { ok: true }; },
+    async getAvailability() {
+      calls.push("availability");
+      return [{ roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR", amountMinor: 10000, availableUnits: 1 }];
+    },
+    async createBooking() {
+      calls.push("booking");
+      return { bookingId: "must-not-be-created", status: "confirmed" };
+    },
+  };
+  const registry = createPmsRegistry([adapter]);
+  const credentials = (await registry.validateCredentials("readonlyscope", { token: "read-only-token" })).credentials;
+  const context = { credentials };
+  const dates = { checkIn: "2027-03-10", checkOut: "2027-03-11" };
+  const booking = {
+    ...dates, roomTypeId: "suite", guestCount: 1, idempotencyKey: "booking_req_12345",
+  };
+
+  assert.equal((await registry.getAvailability("readonlyscope", dates, context)).length, 1);
+  await assert.rejects(
+    () => registry.createBooking("readonlyscope", booking, context),
+    error => error.code === "PROVIDER_SCOPE_MISSING" && error.status === 403,
+  );
+  assert.deepEqual(calls, ["availability"]);
+});

@@ -25,5 +25,5 @@ test("only managers can save and save writes audit in the same transaction",asyn
  const denied=mock([]);assert.deepEqual(await saveRevenuePeriod(denied,{tenantId:"tenant-a",actorUserId:"actor",role:"staff",input,sourceCheckedAt:"2026-12-30T10:00:00Z"}),{forbiddenRole:true});assert.equal(denied.calls.length,0);
  const row={period:"2026-12",currency:"THB",actual_revenue_minor:"6500000",achievable_revenue_minor:"10000000",actual_source:input.actualSource,estimate_basis:input.estimateBasis,source_checked_at:"2026-12-30T10:00:00Z"};
  const client=mock([{rows:[row]},{rows:[]}]);const result=await saveRevenuePeriod(client,{tenantId:"tenant-a",actorUserId:"owner",role:"owner",input,sourceCheckedAt:"2026-12-30T10:00:00Z"});
- assert.equal(result.report.progressPercent,65);assert.match(client.calls[0].sql,/ON CONFLICT \(tenant_id,period\)/);assert.match(client.calls[1].sql,/revenue_period\.saved/);
+ assert.equal(result.report.progressPercent,65);assert.ok(result.report.recommendations.some(item=>item.id==="connect-revenue-source"));assert.match(client.calls[0].sql,/ON CONFLICT \(tenant_id,period\)/);assert.match(client.calls[1].sql,/revenue_period\.saved/);
 });

@@ -60,4 +60,5 @@ test("rejects invalid currencies, periods, targets and unsafe amounts", () => {
   assert.throws(() => buildRevenueIntelligence(input({ actualRevenueMinor: Number.MAX_SAFE_INTEGER + 1 })), /actualRevenueMinor/);
   assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: { enquiries: 2, conversions: 3 } })), /cannot exceed/);
   assert.throws(() => buildRevenueIntelligence(input({ estimateBasis: " " })), /estimate/);
+  assert.throws(() => buildRevenueIntelligence(input({ activeOffers: 1, staleOffers: 2 })), /Stale offers cannot exceed active offers/);
 });

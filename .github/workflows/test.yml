@@ -79,6 +79,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-revenue-opportunities-schema.sql
       - name: Apply monthly Revenue Intelligence benchmark schema
         run: psql -v ON_ERROR_STOP=1 -f migrations/017_revenue_periods.sql
+      - name: Enforce monthly Revenue Intelligence manager permissions
+        run: psql -v ON_ERROR_STOP=1 -f migrations/018_revenue_period_permissions.sql
       - name: Verify monthly Revenue Intelligence tenant isolation
         run: psql -v ON_ERROR_STOP=1 -f scripts/test-revenue-periods-schema.sql
       - name: Verify reservation recovery lease concurrency and stale-owner protection in PostgreSQL

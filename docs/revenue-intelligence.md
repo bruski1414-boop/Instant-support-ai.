@@ -49,3 +49,27 @@ Each imported monthly aggregate should carry: provider ID, hotel connection ID, 
 ### Release rule
 
 Do not label a figure “live”, “verified” or “reconciled” unless the source adapter has returned a complete result and the corresponding reconciliation checks have passed. If any check fails, preserve the previous verified record, expose the issue to authorised hotel staff, and require manual review. No automated price, inventory or booking changes are permitted as a side effect of revenue reporting.
+
+## Revenue Recovery Control Centre
+
+The recovery layer turns a recommendation into a tenant-scoped staff action with a period, currency, priority, due date, status and evidence snapshot. An action can be pending, in progress, completed or dismissed. Marking it completed requires an outcome note. Completion means the follow-up was recorded; it does not mean revenue was recovered.
+
+### Enquiry outcome definitions
+
+- `enquiry`: recorded guest enquiry awaiting staff outcome.
+- `not_converted`: staff-confirmed no-sale outcome. It is not a lost-revenue amount and must not be monetised without separate evidence.
+- `converted`: staff-confirmed completed sale with recorded actual amount and currency.
+
+The dashboard shows these separately and keeps confirmed sale amounts grouped by currency. It does not convert enquiries or closed no-sale outcomes into revenue.
+
+### Response-time evidence
+
+The recovery view reports median and 95th-percentile time from staff-handoff creation to the first recorded staff response, using only escalations with a recorded first response in the last 30 days. This is a staff-handoff metric, not a measure of every guest enquiry response. A small or empty sample is shown as such rather than extrapolated.
+
+### Recovery APIs
+
+- GET `/api/admin/revenue-recovery` — tenant-scoped tracked actions, enquiry outcomes and staff-handoff response evidence.
+- POST `/api/admin/revenue-recovery/actions` — create a tracked action from a recommendation.
+- PATCH `/api/admin/revenue-recovery/actions/:id` — update status, due date and outcome note. Completion requires a note.
+
+The authenticated organisation is always taken from the session. The action endpoints are owner/admin only, and every read/update filters by the authenticated organisation. There is no automatic price, inventory, booking or payment action.

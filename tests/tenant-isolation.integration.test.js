@@ -260,6 +260,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(createdAction.status,"pending");
   assert.equal(createdAction.currency,"EUR");
   assert.equal(createdAction.assigned_to,alphaUser.rows[0].id,"action owner must be a user from the same hotel");
+  const crossTenantAssignee=await request("/api/admin/revenue-recovery/actions",{
+    method:"POST",body:JSON.stringify({...recoveryPayload,assignedTo:alphaUser.rows[0].id,title:"Invalid cross-tenant assignment"})
+  },betaSession);
+  assert.equal(crossTenantAssignee.status,400,"a hotel cannot assign an action to another hotel's user");
   const incompleteCompletion=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
     method:"PATCH",body:JSON.stringify({status:"completed",outcomeNote:"",dueAt:"2027-01-15"})
   },alphaSession);
@@ -285,6 +289,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const alphaRecovery=(await alphaRecoveryResponse.json());
   assert.equal(alphaRecovery.actions.length,1);
   assert.equal(alphaRecovery.actions[0].status,"completed");
+  assert.equal(alphaRecovery.actions[0].assigned_to,alphaUser.rows[0].id,"action owner must remain visible to the owning hotel");
   assert.equal(alphaRecovery.definitions.not_converted.includes("not a verified lost-revenue amount"),true);
   assert.ok(alphaRecovery.staffResponse,"staff handoff response metrics should be returned with explicit scope");
 

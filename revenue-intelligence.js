@@ -96,7 +96,7 @@ function buildRevenueIntelligence(input) {
   if (input.productionPmsConnected === false) add(
     "connect-revenue-source", "medium", "Connect an approved PMS or finance data source",
     "Use a supported, hotel-authorised integration to reconcile room, booking and payment totals. A sandbox connection must never be labelled live.",
-    "No connected production PMS was recorded for this workspace.",
+    "This prototype does not yet have an approved live PMS or finance connector.",
     "Recorded integration status",
     "Improves data coverage and freshness; no revenue uplift is assumed."
   );
@@ -109,7 +109,8 @@ function buildRevenueIntelligence(input) {
     status: gapMinor > 0 ? "below_target" : "at_or_above_target",
     actualSource, estimateBasis,
     estimateType: "hotel_entered_achievable_revenue_estimate",
-    activeOffers, staleOffers,
+    activeOffers: input.activeOffers === undefined ? null : activeOffers,
+    staleOffers: input.staleOffers === undefined ? null : staleOffers,
     recommendations: Object.freeze(recommendations.map(item => Object.freeze(item))),
     limitations: Object.freeze([
       "The percentage compares hotel-entered actual revenue with a hotel-entered estimate for the same period and currency.",

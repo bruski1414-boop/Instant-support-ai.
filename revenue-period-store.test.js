@@ -7,7 +7,7 @@ const input={period:"2026-12",currency:"THB",actualRevenueMinor:6500000,achievab
 test("validates period, currency, minor units and documented sources",()=>{
  assert.equal(validateRevenuePeriodInput(input).period,"2026-12");
  assert.throws(()=>validateRevenuePeriodInput({...input,period:"2026-13"}),/YYYY-MM/);
- assert.throws(()=>validateRevenuePeriodInput({...input,currency:"THB!"}),/currency/);
+ assert.throws(()=>validateRevenuePeriodInput({...input,currency:"THB!"}),/[Cc]urrency/);
  assert.throws(()=>validateRevenuePeriodInput({...input,actualRevenueMinor:-1}),/Actual revenue/);
  assert.throws(()=>validateRevenuePeriodInput({...input,achievableRevenueMinor:0}),/Achievable revenue/);
  assert.throws(()=>validateRevenuePeriodInput({...input,actualSource:"no"}),/finance\/PMS/);

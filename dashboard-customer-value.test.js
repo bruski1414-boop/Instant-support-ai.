@@ -137,6 +137,12 @@ test("conversation review displays exact knowledge evidence and source verificat
   assert.ok(dashboard.includes("e.quote"));
 });
 
+test("Revenue Intelligence formats each currency using its own minor-unit precision", () => {
+  assert.ok(dashboard.includes("function currencyMinorDigits(currency)"));
+  assert.ok(dashboard.includes("10**digits"));
+  assert.ok(dashboard.includes("maximumFractionDigits:digits"));
+});
+
 test("Revenue Recovery Control Centre tracks actions with owners, due dates and completion evidence", () => {
   assert.ok(dashboard.includes('id="revenueRecoveryActions"'));
   assert.ok(dashboard.includes('data-recovery-create'));

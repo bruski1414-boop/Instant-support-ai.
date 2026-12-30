@@ -501,7 +501,7 @@ async function loadRevenueIntelligence(){
   return '<article class="card" style="margin-bottom:10px"><div style="display:flex;gap:22px;align-items:center;flex-wrap:wrap"><div style="width:132px;height:132px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#7ee0b8 '+ring+'%,#29394d 0);flex:0 0 auto"><div style="width:106px;height:106px;border-radius:50%;background:#101925;display:grid;place-content:center;text-align:center"><strong style="font-size:25px">'+safe(report.progressPercent.toFixed(1))+'%</strong><span class="muted" style="font-size:10px">OF ESTIMATE</span></div></div><div style="flex:1;min-width:220px"><div class="metriclabel">'+safe(report.period)+' · '+safe(report.currency)+'</div><h3 style="margin:4px 0 12px">'+status+'</h3><div class="grid"><div><div class="metriclabel">Actual revenue</div><div class="metric">'+moneyMinor(report.actualRevenueMinor,report.currency)+'</div></div><div><div class="metriclabel">Achievable estimate</div><div class="metric">'+moneyMinor(report.achievableRevenueMinor,report.currency)+'</div></div>'+gap+'</div></div></div><p class="muted" style="font-size:11px;margin:12px 0 0">Actual source: '+safe(report.actualSource)+'<br>Estimate basis: '+safe(report.estimateBasis)+'</p></article>';
  }).join("");
  $("revenueIntelligenceSummary").insertAdjacentHTML("beforeend",'<p class="muted" style="font-size:11px">'+safe(d.notice||"")+'</p>');
- $("revenueIntelligenceRecommendations").innerHTML=reports.flatMap(report=>(report.recommendations||[]).map(item=>({report,item}))).map(({report,item})=>'<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start;flex-wrap:wrap"><div><strong>'+safe(item.title)+'</strong><div class="muted" style="font-size:11px;margin-top:3px">'+safe(report.period)+' · '+safe(report.currency)+'</div></div>'+(item.priority==="high"?'<span class="tag warn">HIGH PRIORITY</span>':'<span class="tag">REVIEW</span>')+'</div><p style="margin:8px 0">'+safe(item.detail)+'</p><div class="muted" style="font-size:11px">Evidence: '+safe(item.evidence)+'</div><div class="muted" style="font-size:11px;margin-top:5px">Impact measurement: '+safe(item.expectedImpact)+'</div></article>').join("")||'<div class="card empty">No recommendations are available yet.</div>';
+ $("revenueIntelligenceRecommendations").innerHTML=reports.flatMap(report=>(report.recommendations||[]).map(item=>({report,item}))).map(({report,item})=>'<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start;flex-wrap:wrap"><div><strong>'+safe(item.title)+'</strong><div class="muted" style="font-size:11px;margin-top:3px">'+safe(report.period)+' · '+safe(report.currency)+'</div></div>'+(item.priority==="high"?'<span class="tag warn">HIGH PRIORITY</span>':'<span class="tag">REVIEW</span>')+'</div><p style="margin:8px 0">'+safe(item.detail)+'</p><div class="muted" style="font-size:11px">Evidence: '+safe(item.evidence)+'</div><div class="muted" style="font-size:11px;margin-top:5px">Impact measurement: '+safe(item.expectedImpact)+'</div><div class="actions" style="margin-top:10px"><button class="btn" type="button" data-recovery-create data-period="'+safe(report.period)+'" data-currency="'+safe(report.currency)+'" data-recommendation-id="'+safe(item.id)+'" data-title="'+safe(item.title)+'" data-detail="'+safe(item.detail)+'" data-evidence="'+safe(item.evidence)+'" data-priority="'+safe(item.priority)+'">＋ Track this action</button></div></article>').join("")||'<div class="card empty">No recommendations are available yet.</div>';
  $("revenueIntelligenceHistory").innerHTML='<table class="table"><thead><tr><th>MONTH</th><th>CURRENCY</th><th>ACTUAL</th><th>ESTIMATE</th><th>PROGRESS</th><th>GAP</th></tr></thead><tbody>'+reports.map(report=>'<tr><td>'+safe(report.period)+'</td><td>'+safe(report.currency)+'</td><td>'+moneyMinor(report.actualRevenueMinor,report.currency)+'</td><td>'+moneyMinor(report.achievableRevenueMinor,report.currency)+'</td><td>'+safe(report.progressPercent.toFixed(1))+'%</td><td>'+moneyMinor(report.gapMinor,report.currency)+'</td></tr>').join("")+'</tbody></table>';
  await loadRevenueRecovery();
 }
@@ -615,6 +615,22 @@ async function enterWorkspace(){
  catch(e){$("login").classList.remove("hidden");$("app").classList.add("hidden");}
 }
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();try{const d=await api("/api/auth/login",{method:"POST",body:JSON.stringify({organizationSlug:$("workspaceSlug").value.trim().toLowerCase(),email:$("email").value,password:$("password").value})});csrfToken=d.csrfToken;await enterWorkspace();}catch(err){loginError(err.message);}});
+$("revenueIntelligenceRecommendations").addEventListener("click",async e=>{
+ const button=e.target.closest("[data-recovery-create]");if(!button)return;
+ button.disabled=true;
+ try{
+  await api("/api/admin/revenue-recovery/actions",{method:"POST",body:JSON.stringify({period:button.dataset.period,currency:button.dataset.currency,recommendationId:button.dataset.recommendationId,title:button.dataset.title,detail:button.dataset.detail,evidence:button.dataset.evidence,priority:button.dataset.priority})});
+  showToast("Recovery action added to the tracker.");await loadRevenueRecovery();
+ }catch(err){notice(err.message,"error");}finally{button.disabled=false;}
+});
+$("revenueRecoveryActions").addEventListener("submit",async e=>{
+ const form=e.target.closest("[data-recovery-action]");if(!form)return;e.preventDefault();
+ const data=new FormData(form);
+ try{
+  await api("/api/admin/revenue-recovery/actions/"+encodeURIComponent(form.dataset.recoveryAction),{method:"PATCH",body:JSON.stringify({status:data.get("status"),outcomeNote:data.get("outcomeNote"),dueAt:data.get("dueAt")})});
+  showToast("Recovery action updated.");await loadRevenueRecovery();
+ }catch(err){notice(err.message,"error");}
+});
 $("revenueIntelligenceForm").addEventListener("submit",async e=>{
  e.preventDefault();
  const button=$("saveRevenueBenchmark");button.disabled=true;

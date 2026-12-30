@@ -91,10 +91,7 @@ BEGIN
     RAISE EXCEPTION 'Revenue opportunity identity is immutable';
   END IF;
   IF NEW.status = OLD.status THEN
-    IF NEW.version <> OLD.version + 1 THEN
-      RAISE EXCEPTION 'Revenue opportunity version must increase by one';
-    END IF;
-    RETURN NEW;
+    RAISE EXCEPTION 'Revenue opportunity updates must use an approved state transition';
   END IF;
   allowed :=
     (OLD.status = 'identified' AND NEW.status IN ('approved','rejected'))

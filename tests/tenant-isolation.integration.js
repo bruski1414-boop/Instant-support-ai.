@@ -311,6 +311,14 @@ try {
   // Revenue Intelligence must use authenticated tenant scope and owner/admin roles.
   const anonymousRevenue = await fetch(baseUrl + "/api/admin/revenue-intelligence");
   assert.equal(anonymousRevenue.status, 401, "revenue intelligence requires authentication");
+  const usdOffer = await pool.query(
+    "INSERT INTO hotel_offers(organization_id,name,description,category,amount_minor,currency,status,availability_status,availability_verified_at,expires_at) VALUES($1,'USD test offer','Currency isolation test','spa',10000,'USD','active','available',now(),now()+interval '1 day') RETURNING id",
+    [tenantAOrg.rows[0].id]
+  );
+  await pool.query(
+    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status) VALUES($1,$2,$3,'enquiry')",
+    [tenantAOrg.rows[0].id, usdOffer.rows[0].id, tenants[0].conversationId]
+  );
   const revenuePeriod = new Date().toISOString().slice(0, 7);
   const revenueSave = await fetch(baseUrl + "/api/admin/revenue-intelligence", {
     method: "PUT",
@@ -333,6 +341,7 @@ try {
   assert.equal(revenueABody.reports[0].progressPercent, 65);
   assert.equal(revenueABody.reports[0].gapMinor, 35000000);
   assert.equal(revenueABody.reports[0].currency, "THB");
+  assert.ok(revenueABody.reports[0].recommendations.some(item => item.evidence.includes("1 confirmed conversion(s) from 1 recorded enquiries")), "offer funnel metrics must exclude enquiries in other currencies");
   assert.ok(revenueABody.reports[0].recommendations.some(item => item.id === "inspect-offer-enquiries"));
   const revenueBEmpty = await fetch(baseUrl + "/api/admin/revenue-intelligence", { headers: { cookie: cookieB } });
   assert.equal(revenueBEmpty.status, 200);

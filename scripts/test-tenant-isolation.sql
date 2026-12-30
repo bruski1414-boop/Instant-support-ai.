@@ -239,9 +239,118 @@ BEGIN
     RAISE EXCEPTION 'tenant B unexpectedly read tenant A privacy approval';
   END IF;
   PERFORM set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
-END $$;
+END $;
 
-DO $$
+-- Revenue Intelligence: exercise real runtime-role tenant isolation, lifecycle
+-- guards, optimistic versions, verification requirements and append-only history.
+INSERT INTO revenue_opportunities (
+  tenant_id,id,title,evidence,owner_user_id,due_date,estimated_impact_minor,currency,created_by_user_id
+) VALUES (
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  '66666666-6666-4666-8666-666666666666',
+  'Recover abandoned enquiries',
+  'Synthetic CI evidence: eligible enquiries have no recorded follow-up.',
+  'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  DATE '2027-02-01', 125000, 'THB',
+  'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+);
+INSERT INTO revenue_opportunity_events (
+  tenant_id,opportunity_id,actor_user_id,event_type,new_status,note
+) VALUES (
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  '66666666-6666-4666-8666-666666666666',
+  'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  'created','identified','Synthetic CI fixture.'
+);
+
+DO $
+DECLARE opportunity_id uuid := '66666666-6666-4666-8666-666666666666';
+BEGIN
+  IF (SELECT count(*) FROM revenue_opportunities) <> 1 THEN
+    RAISE EXCEPTION 'tenant A should see exactly one revenue opportunity';
+  END IF;
+  IF (SELECT count(*) FROM revenue_opportunity_events) <> 1 THEN
+    RAISE EXCEPTION 'tenant A should see exactly one revenue opportunity event';
+  END IF;
+
+  -- The database must reject skipped transitions, same-state edits and bad versions.
+  BEGIN
+    UPDATE revenue_opportunities SET status='in_progress', version=2
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+    RAISE EXCEPTION 'skipped revenue opportunity transition unexpectedly succeeded';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM = 'skipped revenue opportunity transition unexpectedly succeeded' THEN RAISE; END IF;
+  END;
+  BEGIN
+    UPDATE revenue_opportunities SET title='Untracked edit', version=2
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+    RAISE EXCEPTION 'same-state revenue opportunity edit unexpectedly succeeded';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM = 'same-state revenue opportunity edit unexpectedly succeeded' THEN RAISE; END IF;
+  END;
+
+  UPDATE revenue_opportunities SET status='approved', version=2, updated_at=now()
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id AND version=1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'valid identified-to-approved transition failed'; END IF;
+  BEGIN
+    UPDATE revenue_opportunities SET status='in_progress', version=4
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+    RAISE EXCEPTION 'incorrect revenue opportunity version unexpectedly succeeded';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM = 'incorrect revenue opportunity version unexpectedly succeeded' THEN RAISE; END IF;
+  END;
+  UPDATE revenue_opportunities SET status='in_progress', version=3, updated_at=now()
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id AND version=2;
+  UPDATE revenue_opportunities SET status='awaiting_verification', version=4, updated_at=now()
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id AND version=3;
+
+  BEGIN
+    UPDATE revenue_opportunities
+      SET status='verified', version=5, verified_revenue_minor=120000,
+          verification_source='Synthetic PMS export', verified_at=now(), updated_at=now()
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+    RAISE EXCEPTION 'verification without a matching currency unexpectedly succeeded';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM = 'verification without a matching currency unexpectedly succeeded' THEN RAISE; END IF;
+  END;
+
+  UPDATE revenue_opportunities
+    SET status='verified', version=5, verified_revenue_minor=120000,
+        verification_source='Synthetic PMS export', verified_at=now(), updated_at=now()
+    WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id
+      AND currency='THB';
+  IF NOT FOUND THEN RAISE EXCEPTION 'valid verified revenue transition failed'; END IF;
+
+  INSERT INTO revenue_opportunity_events (
+    tenant_id,opportunity_id,actor_user_id,event_type,previous_status,new_status,
+    verified_revenue_minor,verification_source
+  ) VALUES (
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',opportunity_id,
+    'cccccccc-cccc-4ccc-8ccc-cccccccccccc','verified',
+    'awaiting_verification','verified',120000,'Synthetic PMS export'
+  );
+
+  BEGIN
+    UPDATE revenue_opportunity_events SET note='tampered'
+      WHERE opportunity_id=opportunity_id;
+    RAISE EXCEPTION 'revenue opportunity event unexpectedly updated';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM revenue_opportunity_events WHERE opportunity_id=opportunity_id;
+    RAISE EXCEPTION 'revenue opportunity event unexpectedly deleted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  PERFORM set_config('app.tenant_id','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',true);
+  IF (SELECT count(*) FROM revenue_opportunities) <> 0 OR
+     (SELECT count(*) FROM revenue_opportunity_events) <> 0 THEN
+    RAISE EXCEPTION 'tenant B unexpectedly read tenant A revenue records';
+  END IF;
+  PERFORM set_config('app.tenant_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',true);
+END $;
+
+DO $
 DECLARE visible_count integer;
 BEGIN
   SELECT count(*) INTO visible_count FROM conversations;

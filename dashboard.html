@@ -17,7 +17,7 @@
 <aside class="side">
 <a class="brand" href="index.html"><span class="logo">V</span> VEYRA AI</a>
 <div class="workspace"><small>AUTHENTICATED WORKSPACE</small><strong id="workspaceName">Loading…</strong><small id="workspaceRole">Verifying membership</small></div>
-<div class="navlabel">WORKSPACE</div><nav class="nav"><a class="active" href="#overview">◫ Overview</a><a href="#bookings">▤ Bookings</a><a href="#conversations">☷ Conversations</a><a href="#tasks">▣ Staff tasks</a><a href="#knowledge">✧ Knowledge base</a><a href="#handoffs">↗ Human handoffs</a><a href="#settings">⚙ Settings</a></nav>
+<div class="navlabel">WORKSPACE</div><nav class="nav"><a class="active" href="#overview">◫ Overview</a><a href="#bookings">▤ Bookings</a><a href="#conversations">☷ Conversations</a><a href="#tasks">▣ Staff tasks</a><a href="#revenue">◈ Revenue intelligence</a><a href="#knowledge">✧ Knowledge base</a><a href="#handoffs">↗ Human handoffs</a><a href="#settings">⚙ Settings</a></nav>
 <div class="navlabel">ACCOUNT</div><nav class="nav"><a href="index.html">↖ Back to website</a></nav>
 <div class="bottom">Veyra AI · Prototype environment<br><br>Not approved for real hotel guest data.</div>
 </aside>
@@ -42,6 +42,25 @@
 <div class="card"><div class="metriclabel">Live AI</div><div class="metric" id="aiState">Checking…</div><div class="muted" id="aiDetail">Checking provider and approved knowledge</div></div>
 <div class="card"><div class="metriclabel">Approved knowledge</div><div class="metric" id="knowledgeState">Checking…</div><div class="muted" id="knowledgeDetail">Checking server configuration</div></div>
 <div class="card"><div class="metriclabel">Staff alerts</div><div class="metric" id="handoffState">Checking…</div><div class="muted" id="handoffDetail">Checking webhook configuration</div></div>
+</section>
+<div class="sectionrow" id="revenue"><h2>Revenue Intelligence</h2><span>Evidence-led recovery · no automatic revenue claims</span></div>
+<section class="card" aria-labelledby="revenueTitle">
+  <h3 id="revenueTitle">Revenue recovery opportunities</h3>
+  <p class="muted">Track actions that may recover revenue. Estimated impact is not revenue earned. Only amounts verified against a named finance or PMS source count as verified revenue. A true revenue-achievement percentage will appear once an approved monthly revenue and target source is connected; this screen will not invent one.</p>
+  <form id="revenueCreateForm" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0">
+    <label>Opportunity title<input id="revenueTitleInput" maxlength="160" required placeholder="e.g. Follow up eligible missed enquiries" style="width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#080e17;color:white"></label>
+    <label>Due date<input id="revenueDueDate" type="date" required style="width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#080e17;color:white"></label>
+    <label>Estimated impact (minor currency units)<input id="revenueEstimate" type="number" min="0" max="9007199254740991" step="1" required placeholder="e.g. 125000 = 1,250.00" style="width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#080e17;color:white"></label>
+    <label>Currency<input id="revenueCurrency" value="THB" minlength="3" maxlength="3" pattern="[A-Za-z]{3}" required style="width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#080e17;color:white"></label>
+    <label style="grid-column:1/-1">Evidence<textarea id="revenueEvidence" maxlength="2000" rows="2" required placeholder="Describe the real evidence behind this opportunity; do not enter a guess as fact." style="width:100%;margin-top:5px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#080e17;color:white"></textarea></label>
+    <div class="actions" style="grid-column:1/-1"><button class="btn primary" id="revenueCreateButton" type="submit">＋ Add recovery opportunity</button><button class="btn" id="revenueRefresh" type="button">Refresh</button><span id="revenueFeedback" class="muted" role="status" aria-live="polite"></span></div>
+  </form>
+  <div id="revenueSummary" class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0">
+    <div class="card"><div class="metriclabel">Open opportunities</div><div class="metric" id="revenueOpenCount">—</div></div>
+    <div class="card"><div class="metriclabel">Estimated impact · open</div><div class="metric" id="revenueEstimatedTotal">—</div></div>
+    <div class="card"><div class="metriclabel">Verified recovery · verified only</div><div class="metric" id="revenueVerifiedTotal">—</div></div>
+  </div>
+  <div id="revenueOpportunityList" class="muted" aria-live="polite">Select a workspace to load revenue opportunities.</div>
 </section>
 <div class="sectionrow" id="bookings"><h2>Booking operations</h2><span>Workspace-scoped · staff read-only</span></div>
 <section class="card" aria-labelledby="bookingQueueTitle">
@@ -337,9 +356,78 @@ document.getElementById("removeSlackIntegration").addEventListener("click",async
 async function createTaskFromHandoff(handoff,button){button.disabled=true;const feedback=document.getElementById("handoffRefreshStatus");try{const response=await fetch("/api/tasks",{method:"POST",headers:{...apiHeaders(),"Idempotency-Key":crypto.randomUUID()},body:JSON.stringify({category:"other_staff_request",title:"Review "+handoff.channel+" guest handoff",description:"Guest conversation is waiting for staff review. Open the linked conversation for context.",conversationId:handoff.id})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Could not create linked task.");if(feedback)feedback.textContent="Linked staff task created for this handoff.";button.textContent="Task created";taskCursorStack=[null];taskPageIndex=0;await loadTasks();}catch(error){if(feedback)feedback.textContent=String(error.message||"Could not create linked task.");button.disabled=false;}}
 async function loadHandoffs(){const list=document.getElementById("handoffList");list.textContent="Loading handoffs…";const response=await fetch("/api/handoffs",{headers:apiHeaders()});const data=await response.json().catch(()=>({}));if(!response.ok){list.textContent=data.error||"Could not load handoffs";return;}list.replaceChildren();if(!data.handoffs.length){list.textContent="No conversations are currently waiting for staff review.";return;}for(const handoff of data.handoffs){const item=document.createElement("div");item.className="alert";const detail=document.createElement("div");detail.style.flex="1";detail.style.minWidth="0";const heading=document.createElement("h3");heading.textContent=handoff.channel+" · Waiting for staff";const preview=document.createElement("p");preview.textContent=handoff.latest_guest_message||"No guest message preview";detail.append(heading,preview);const open=document.createElement("button");open.className="btn";open.type="button";open.textContent="Open";open.addEventListener("click",()=>{openConversation(handoff.id);document.getElementById("conversations").scrollIntoView({behavior:"smooth"});});const task=document.createElement("button");task.className="btn";task.type="button";task.textContent="Create linked task";task.addEventListener("click",()=>createTaskFromHandoff(handoff,task));item.append(detail,open,task);list.append(item);}}async function loadConversations(){const list=document.getElementById("conversationList");list.textContent="Loading conversations…";const response=await fetch("/api/conversations",{headers:apiHeaders()});if(!response.ok)throw new Error("Could not load conversations");const data=await response.json();list.replaceChildren();if(!data.conversations.length){list.textContent="No conversations have been stored for this workspace.";return;}for(const conversation of data.conversations){const button=document.createElement("button");button.className="btn";button.style.margin="4px";button.textContent=conversation.channel+" · "+conversation.status+" · "+conversation.message_count+" messages";button.addEventListener("click",()=>openConversation(conversation.id));list.append(button);}}
 async function openConversation(id){const panel=document.getElementById("conversationDetail");panel.textContent="Loading conversation…";const response=await fetch("/api/conversations/"+encodeURIComponent(id),{headers:apiHeaders()});const data=await response.json();if(!response.ok){panel.textContent=data.error||"Could not load conversation";return;}panel.innerHTML="<h3>Conversation · "+safeText(data.conversation.status)+"</h3>";const messages=document.createElement("div");for(const msg of data.messages){const p=document.createElement("p");p.textContent=msg.sender_type+": "+msg.body;messages.append(p);}panel.append(messages);const statusButton=document.createElement("button");statusButton.className="btn";statusButton.textContent=data.conversation.status==="resolved"?"Reopen conversation":"Mark resolved";statusButton.addEventListener("click",async()=>{const status=data.conversation.status==="resolved"?"open":"resolved";const changed=await fetch("/api/conversations/"+encodeURIComponent(id)+"/status",{method:"PATCH",headers:apiHeaders(),body:JSON.stringify({status})});if(changed.ok){await openConversation(id);await loadConversations();await loadHandoffs();}});panel.append(statusButton);const form=document.createElement("form");form.innerHTML='<p class="muted">Internal notes are visible only to hotel staff and are not sent to the guest.</p><label>Internal staff note (not sent to guest)</label><textarea name="body" required maxlength="20000" rows="3" style="width:100%;padding:10px;background:#080e17;color:white;border:1px solid #35465b;border-radius:8px"></textarea><button class="btn primary" type="submit">Save internal note</button>';form.addEventListener("submit",async event=>{event.preventDefault();const body=form.elements.body.value;const saved=await fetch("/api/conversations/"+encodeURIComponent(id)+"/messages",{method:"POST",headers:apiHeaders(),body:JSON.stringify({body})});if(saved.ok){await openConversation(id);await loadConversations();await loadHandoffs();}else{const result=await saved.json();alert(result.error||"Could not save message");}});panel.append(form);const deleteButton=document.createElement("button");deleteButton.className="btn";deleteButton.textContent="Permanently delete conversation";deleteButton.style.marginTop="12px";deleteButton.addEventListener("click",async()=>{if(!window.confirm("Permanently delete this conversation and all its messages? This cannot be undone."))return;deleteButton.disabled=true;const removed=await fetch("/api/conversations/"+encodeURIComponent(id),{method:"DELETE",headers:apiHeaders()});const result=await removed.json().catch(()=>({}));if(removed.ok){panel.textContent="Conversation permanently deleted.";await loadConversations();await loadHandoffs();}else{deleteButton.disabled=false;alert(result.error||"Could not delete conversation");}});panel.append(deleteButton);}
-document.getElementById("workspaceSelect").addEventListener("change",async event=>{activeWorkspaceId=event.target.value;const option=event.target.selectedOptions[0];activeWorkspaceRole=option?.dataset.role||"";document.getElementById("guestSupportLink").href=activeWorkspaceId?"/guest.html?workspace="+encodeURIComponent(activeWorkspaceId):"#";document.getElementById("workspaceName").textContent=option?.textContent||"No workspace";await loadWorkspaceData();});
+document.getElementById("workspaceSelect").addEventListener("change",async event=>{activeWorkspaceId=event.target.value;const option=event.target.selectedOptions[0];activeWorkspaceRole=option?.dataset.role||"";document.getElementById("guestSupportLink").href=activeWorkspaceId?"/guest.html?workspace="+encodeURIComponent(activeWorkspaceId):"#";document.getElementById("workspaceName").textContent=option?.textContent||"No workspace";await loadWorkspaceData();await loadRevenueOpportunities();});
 document.getElementById("knowledgeForm").addEventListener("submit",async event=>{event.preventDefault();const status=document.getElementById("knowledgeStatus");status.textContent="Saving draft…";const id=document.getElementById("knowledgeId").value;const version=Number(document.getElementById("knowledgeVersion").value);const response=await fetch(id?"/api/knowledge/"+encodeURIComponent(id):"/api/knowledge",{method:id?"PUT":"POST",headers:apiHeaders(),body:JSON.stringify({title:document.getElementById("knowledgeTitle").value,content:document.getElementById("knowledgeContent").value,...(id?{version}:{})})});const data=await response.json().catch(()=>({}));status.textContent=response.ok?"Draft saved. Approve it before use.":(data.error||"Could not save draft.");if(response.ok){event.target.reset();document.getElementById("knowledgeId").value="";document.getElementById("knowledgeVersion").value="";document.getElementById("knowledgeSave").textContent="Save as draft";document.getElementById("knowledgeCancel").hidden=true;await loadKnowledge();}});
-document.getElementById("refreshBookings").addEventListener("click",loadBookings);
+async function loadRevenueOpportunities(){
+  const list=document.getElementById("revenueOpportunityList"),feedback=document.getElementById("revenueFeedback");
+  if(!activeWorkspaceId){list.textContent="Select a workspace to load revenue opportunities.";return;}
+  list.textContent="Loading tenant-scoped opportunities…";
+  try{
+    const response=await fetch("/api/revenue/opportunities?limit=100",{headers:apiHeaders(),cache:"no-store"});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||"Could not load revenue opportunities.");
+    const rows=Array.isArray(data.opportunities)?data.opportunities:[];
+    const open=rows.filter(item=>!["verified","rejected"].includes(item.status));
+    const currencies=[...new Set(open.map(item=>item.currency))];
+    document.getElementById("revenueOpenCount").textContent=String(open.length);
+    const format=(minor,currency)=>new Intl.NumberFormat(undefined,{style:"currency",currency,maximumFractionDigits:2}).format(Number(minor||0)/100);
+    document.getElementById("revenueEstimatedTotal").textContent=currencies.length===1?format(open.reduce((sum,item)=>sum+Number(item.estimated_impact_minor||0),0),currencies[0]):(currencies.length?"Multiple currencies":"—");
+    const verified=rows.filter(item=>item.status==="verified");
+    const verifiedCurrencies=[...new Set(verified.map(item=>item.currency))];
+    document.getElementById("revenueVerifiedTotal").textContent=verifiedCurrencies.length===1?format(verified.reduce((sum,item)=>sum+Number(item.verified_revenue_minor||0),0),verifiedCurrencies[0]):(verifiedCurrencies.length?"Multiple currencies":"—");
+    list.replaceChildren();
+    if(!rows.length){list.textContent="No recovery opportunities yet. Add one only when you have real evidence.";return;}
+    for(const item of rows){
+      const card=document.createElement("article");card.className="alert";card.style.alignItems="flex-start";
+      const body=document.createElement("div");body.style.flex="1";body.style.minWidth="0";
+      const heading=document.createElement("h3");heading.textContent=item.title;
+      const evidence=document.createElement("p");evidence.textContent=item.evidence;
+      const meta=document.createElement("p");meta.textContent="Status: "+item.status.replaceAll("_"," ")+" · Due: "+String(item.due_date).slice(0,10)+" · Estimated impact: "+format(item.estimated_impact_minor,item.currency);
+      const actual=document.createElement("p");actual.textContent=item.status==="verified"?"Verified revenue: "+format(item.verified_revenue_minor,item.currency)+" · Source: "+item.verification_source:"Verified revenue: not recorded";
+      const owner=document.createElement("p");owner.textContent="Assigned owner: "+item.owner_user_id+" · Version "+item.version;
+      body.append(heading,evidence,meta,actual,owner);
+      const actions=document.createElement("div");actions.className="actions";actions.style.flexDirection="column";
+      const transitions={identified:["approved","rejected"],approved:["in_progress","rejected"],in_progress:["awaiting_verification","rejected"],awaiting_verification:["in_progress","verified"]};
+      for(const next of (transitions[item.status]||[])){
+        const button=document.createElement("button");button.className="btn";button.type="button";button.textContent=next==="awaiting_verification"?"Submit for verification":next.replaceAll("_"," ");
+        button.addEventListener("click",async()=>{
+          let payload={version:Number(item.version),status:next};
+          if(next==="verified"){
+            const amount=window.prompt("Enter the verified amount in minor currency units, e.g. 120000 for THB 1,200.00. Use the finance/PMS-confirmed amount only.");
+            if(amount===null)return;
+            const source=window.prompt("Name the finance or PMS report/source used to verify this revenue.");
+            if(source===null)return;
+            if(!/^\d+$/.test(amount)||!Number.isSafeInteger(Number(amount))||!source.trim()){feedback.textContent="Verification needs a valid non-negative amount and named source.";return;}
+            payload={...payload,verifiedRevenueMinor:Number(amount),currency:item.currency,verificationSource:source.trim()};
+          }
+          button.disabled=true;feedback.textContent="Updating "+item.title+"…";
+          try{const changed=await fetch("/api/revenue/opportunities/"+encodeURIComponent(item.id),{method:"PATCH",headers:apiHeaders(),body:JSON.stringify(payload)});const result=await changed.json().catch(()=>({}));if(!changed.ok)throw new Error(result.error||"Could not update opportunity.");feedback.textContent="Opportunity updated.";await loadRevenueOpportunities();}
+          catch(error){feedback.textContent=String(error.message||"Update failed.");button.disabled=false;}
+        });
+        actions.append(button);
+      }
+      const history=document.createElement("button");history.className="btn";history.type="button";history.textContent="View audit history";
+      history.addEventListener("click",async()=>{history.disabled=true;try{const detail=await fetch("/api/revenue/opportunities/"+encodeURIComponent(item.id),{headers:apiHeaders(),cache:"no-store"});const result=await detail.json().catch(()=>({}));if(!detail.ok)throw new Error(result.error||"Could not load history.");const lines=(result.events||[]).map(event=>new Date(event.created_at).toLocaleString()+" · "+event.event_type+" · "+(event.note||"No note"));window.alert(lines.join("\n")||"No history events.");}catch(error){feedback.textContent=String(error.message||"History unavailable.");}finally{history.disabled=false;}});
+      actions.append(history);card.append(body,actions);list.append(card);
+    }
+  }catch(error){list.textContent=String(error.message||"Could not load revenue opportunities.");}
+}
+document.getElementById("revenueCreateForm").addEventListener("submit",async event=>{
+  event.preventDefault();const button=document.getElementById("revenueCreateButton"),feedback=document.getElementById("revenueFeedback");
+  if(!currentUserId){feedback.textContent="Account identity is not ready; refresh and try again.";return;}
+  const currency=document.getElementById("revenueCurrency").value.trim().toUpperCase();
+  const estimatedImpactMinor=Number(document.getElementById("revenueEstimate").value);
+  if(!/^[A-Z]{3}$/.test(currency)||!Number.isSafeInteger(estimatedImpactMinor)||estimatedImpactMinor<0){feedback.textContent="Enter a valid three-letter currency and non-negative whole minor-unit amount.";return;}
+  button.disabled=true;feedback.textContent="Saving opportunity…";
+  try{
+    const response=await fetch("/api/revenue/opportunities",{method:"POST",headers:apiHeaders(),body:JSON.stringify({title:document.getElementById("revenueTitleInput").value.trim(),evidence:document.getElementById("revenueEvidence").value.trim(),ownerUserId:currentUserId,dueDate:document.getElementById("revenueDueDate").value,estimatedImpactMinor,currency})});
+    const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Could not create opportunity.");
+    event.target.reset();document.getElementById("revenueCurrency").value="THB";feedback.textContent="Opportunity saved and assigned to you.";await loadRevenueOpportunities();
+  }catch(error){feedback.textContent=String(error.message||"Could not save opportunity.");}
+  finally{button.disabled=false;}
+});
+document.getElementById("revenueRefresh").addEventListener("click",loadRevenueOpportunities);
+\ndocument.getElementById("refreshBookings").addEventListener("click",loadBookings);
 document.getElementById("bookingStateFilter").addEventListener("change",()=>{bookingCursorStack=[null];bookingPageIndex=0;document.getElementById("bookingDetail").replaceChildren();loadBookings();});
 document.getElementById("bookingNext").addEventListener("click",()=>{if(!bookingNextCursor)return;bookingCursorStack=bookingCursorStack.slice(0,bookingPageIndex+1);bookingCursorStack.push(bookingNextCursor);bookingPageIndex++;loadBookings();});
 document.getElementById("bookingPrevious").addEventListener("click",()=>{if(bookingPageIndex<1)return;bookingPageIndex--;loadBookings();});

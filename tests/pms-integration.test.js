@@ -66,9 +66,51 @@ test("registry advertises sandbox mode without claiming production readiness", a
     provider: "sandbox", providerName: "Veyra PMS adapter sandbox", mode: "sandbox", ok: true, productionReady: false,
   });
   assert.deepEqual(await registry.getAvailability("sandbox", { checkIn: "2027-01-10", checkOut: "2027-01-11" }), []);
+  assert.equal((await registry.testConnection("sandbox")).productionReady, false);
   await assert.rejects(() => registry.createBooking("sandbox", {
     checkIn: "2027-01-10", checkOut: "2027-01-11", roomTypeId: "deluxe", guestCount: 2, idempotencyKey: "booking_req_12345",
   }), error => error.code === "CAPABILITY_UNAVAILABLE");
+});
+
+test("sandbox can return validated synthetic availability without enabling booking writes", async () => {
+  const registry = createPmsRegistry([createSandboxAdapter({
+    availability: [{
+      roomTypeId: "synthetic-suite",
+      roomTypeName: "Synthetic Suite",
+      currency: "EUR",
+      amountMinor: 24500,
+      availableUnits: 2,
+    }],
+  })]);
+  const rows = await registry.getAvailability("sandbox", {
+    checkIn: "2027-02-10", checkOut: "2027-02-12",
+  });
+  assert.deepEqual(rows, [{
+    roomTypeId: "synthetic-suite",
+    roomTypeName: "Synthetic Suite",
+    currency: "EUR",
+    amountMinor: 24500,
+    availableUnits: 2,
+  }]);
+  assert.equal(registry.list()[0].mode, "sandbox");
+  assert.equal(registry.list()[0].capabilities.booking, false);
+  await assert.rejects(() => registry.createBooking("sandbox", {
+    checkIn: "2027-02-10", checkOut: "2027-02-12",
+    roomTypeId: "synthetic-suite", guestCount: 2, idempotencyKey: "booking_req_12345",
+  }), error => error.code === "CAPABILITY_UNAVAILABLE");
+});
+
+test("sandbox rejects malformed or oversized synthetic availability fixtures", () => {
+  assert.throws(() => createSandboxAdapter({ availability: "not-an-array" }),
+    error => error.code === "INVALID_SANDBOX_CONFIG");
+  assert.throws(() => createSandboxAdapter({ availability: [{
+    roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR",
+    amountMinor: -1, availableUnits: 1,
+  }] }), error => error.code === "INVALID_PROVIDER_RESPONSE");
+  assert.throws(() => createSandboxAdapter({ availability: Array(201).fill({
+    roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR",
+    amountMinor: 1000, availableUnits: 1,
+  }) }), error => error.code === "INVALID_SANDBOX_CONFIG");
 });
 
 test("registry rejects duplicate or incomplete adapters and unknown providers", async () => {

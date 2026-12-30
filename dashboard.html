@@ -387,12 +387,20 @@ function revenueMinorFormat(value,currency){
 async function loadRevenueReport(){
   document.getElementById("revenueReportSave").disabled=!["owner","admin"].includes(activeWorkspaceRole);
   const period=document.getElementById("revenuePeriod").value,feedback=document.getElementById("revenueReportFeedback");
+  for(const id of ["revenueActual","revenueTarget","revenueActualSource","revenueEstimateBasis"])document.getElementById(id).value="";
+  document.getElementById("revenueReportCurrency").value="THB";
+  document.getElementById("revenueProgress").textContent="Loading…";
+  document.getElementById("revenueProgressBar").style.width="0%";
+  document.getElementById("revenueAmountMeta").textContent="";
+  document.getElementById("revenueGap").textContent="Loading saved report…";
+  document.getElementById("revenueSourceMeta").textContent="";
+  document.getElementById("revenueRecommendations").replaceChildren();
   if(!period){feedback.textContent="Choose a reporting month first.";return;}
   feedback.textContent="Loading monthly revenue…";
   try{
     const response=await fetch("/api/revenue/report?period="+encodeURIComponent(period),{headers:apiHeaders(),cache:"no-store"});
     const data=await response.json().catch(()=>({}));
-    if(!response.ok){if(response.status===404){document.getElementById("revenueProgress").textContent="Not configured";document.getElementById("revenueProgressBar").style.width="0%";document.getElementById("revenueGap").textContent=data.error||"No report saved.";document.getElementById("revenueSourceMeta").textContent="";document.getElementById("revenueRecommendations").textContent="Save a report using reconciled figures to calculate the percentage.";feedback.textContent="No saved report for this month.";return;}throw new Error(data.error||"Could not load monthly report.");}
+    if(!response.ok){if(response.status===404){document.getElementById("revenueProgress").textContent="Not configured";document.getElementById("revenueProgressBar").style.width="0%";document.getElementById("revenueAmountMeta").textContent="No actual or target figures saved for this workspace and month.";document.getElementById("revenueGap").textContent=data.error||"No report saved.";document.getElementById("revenueSourceMeta").textContent="";document.getElementById("revenueRecommendations").textContent="Save a report using a named finance/PMS source reference to calculate the percentage.";feedback.textContent="No saved report for this month.";return;}throw new Error(data.error||"Could not load monthly report.");}
     const report=data.report||data;
     document.getElementById("revenueReportCurrency").value=report.currency;
     document.getElementById("revenueActual").value=report.actualRevenueMinor;

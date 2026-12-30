@@ -90,6 +90,7 @@ function buildRevenueIntelligence(input) {
     period, currency, actualRevenueMinor, achievableRevenueMinor, progressPercent, gapMinor, aboveTargetMinor,
     status: gapMinor > 0 ? "below_target" : "at_or_above_target",
     actualSource, estimateBasis, estimateType: "hotel_entered_achievable_revenue_estimate",
+    activeOffers, staleOffers,
     recommendations: Object.freeze(recommendations.map(item => Object.freeze(item))),
     limitations: Object.freeze([
       "The percentage compares hotel-entered actual revenue with a hotel-entered achievable-revenue estimate for the same period and currency.",

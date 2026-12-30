@@ -250,7 +250,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const recoveryPayload={
     period:"2026-12",currency:"EUR",recommendationId:"review-offer-conversion",
     title:"Review Alpha offer conversion",detail:"Review the guest offer journey and staff follow-up.",
-    evidence:"Three conversions from twenty enquiries in this reporting period.",priority:"high",dueAt:"2027-01-15"
+    evidence:"Three conversions from twenty enquiries in this reporting period.",priority:"high",dueAt:"2027-01-15",assignedTo:alphaUser.rows[0].id
   };
   const createdActionResponse=await request("/api/admin/revenue-recovery/actions",{
     method:"POST",body:JSON.stringify(recoveryPayload)
@@ -259,6 +259,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   const createdAction=(await createdActionResponse.json()).action;
   assert.equal(createdAction.status,"pending");
   assert.equal(createdAction.currency,"EUR");
+  assert.equal(createdAction.assigned_to,alphaUser.rows[0].id,"action owner must be a user from the same hotel");
   const incompleteCompletion=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
     method:"PATCH",body:JSON.stringify({status:"completed",outcomeNote:"",dueAt:"2027-01-15"})
   },alphaSession);

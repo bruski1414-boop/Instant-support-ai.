@@ -41,6 +41,12 @@ function buildRevenueIntelligence(input) {
     evidence: "The current gap is " + gapMinor + " minor currency units for " + period + ".",
     expectedImpact: "Not quantified. Measure the result against the same period and comparable demand conditions."
   });
+  if (progressPercent <= 65) recommendations.push({
+    id: "launch-revenue-recovery-plan", priority: "high", title: "Run a focused revenue recovery review",
+    detail: "Work through five checks with the hotel manager: (1) confirm every sellable room and date is accurately available across approved booking channels; (2) compare occupancy and average daily rate by date and channel before changing prices; (3) review unanswered enquiries, abandoned booking steps and response delays; (4) offer relevant upgrades, dining or experiences only where capacity, fulfilment and contribution margin are confirmed; (5) review confirmed bookings and net revenue daily, then keep changes that improve results without harming guest experience.",
+    evidence: "Actual revenue is " + progressPercent + "% of the hotel's documented achievable-revenue estimate for " + period + ".",
+    expectedImpact: "No uplift is assumed. Record a baseline, test one change at a time and verify completed revenue against the finance or PMS source."
+  });
   if (staleOffers > 0) recommendations.push({
     id: "verify-offer-availability", priority: "high", title: "Verify active offers and availability",
     detail: "Review active offers whose availability checks are missing or stale, then update only offers the hotel can fulfil.",

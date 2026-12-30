@@ -62,3 +62,9 @@ test("rejects invalid currencies, periods, targets and unsafe amounts", () => {
   assert.throws(() => buildRevenueIntelligence(input({ estimateBasis: " " })), /estimate/);
   assert.throws(() => buildRevenueIntelligence(input({ activeOffers: 1, staleOffers: 2 })), /Stale offers cannot exceed active offers/);
 });
+
+test("exposes offer health counts without mixing currencies at the caller", () => {
+  const report = buildRevenueIntelligence(input({ activeOffers: 4, staleOffers: 2 }));
+  assert.equal(report.activeOffers, 4);
+  assert.equal(report.staleOffers, 2);
+});

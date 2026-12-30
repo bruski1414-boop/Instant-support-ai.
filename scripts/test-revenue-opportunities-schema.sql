@@ -47,5 +47,17 @@ BEGIN
     RAISE EXCEPTION 'Append-only event policies are missing';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.revenue_opportunities'::regclass
+      AND conname = 'revenue_opportunities_estimated_impact_safe_integer'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.revenue_opportunities'::regclass
+      AND conname = 'revenue_opportunities_verified_revenue_safe_integer'
+  ) THEN
+    RAISE EXCEPTION 'Revenue amounts must be bounded to exact integer minor units';
+  END IF;
+
   RAISE NOTICE 'Revenue opportunity schema verified: forced tenant RLS, tenant policies, transition guard and append-only event policies.';
 END $$;

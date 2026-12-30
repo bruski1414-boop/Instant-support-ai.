@@ -4,7 +4,7 @@ const MANAGERS = new Set(["owner","admin"]);
 function validate(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("Monthly revenue details are required.");
   const period = input.period;
-  if (typeof period !== "string" || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("Period must use YYYY-MM format.");
+  if (typeof period !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("Period must use YYYY-MM format.");
   const currency = input.currency;
   if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) throw new TypeError("Currency must be a three-letter uppercase ISO code.");
   if (!Number.isSafeInteger(input.actualRevenueMinor) || input.actualRevenueMinor < 0) throw new TypeError("Actual revenue must be a non-negative safe integer in minor currency units.");

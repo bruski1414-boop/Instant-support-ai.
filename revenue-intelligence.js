@@ -39,7 +39,7 @@ function buildRevenueIntelligence(input) {
   if (gapMinor > 0) recommendations.push({
     id: "decompose-revenue-gap", priority: "high", title: "Break the revenue gap into measurable drivers",
     detail: "Compare available and sold room nights, average daily rate, channel mix, cancellations, upgrades and paid guest experiences. Identify the largest evidenced constraint, then test a targeted change that protects contribution margin instead of applying blanket discounts.",
-    evidence: "The current gap is " + gapMinor + " minor currency units for " + period + ".",
+    evidence: "The current gap is " + gapMinor + " minor currency units (" + currency + ") for " + period + ".",
     expectedImpact: "Not quantified. Measure the result against the same period and comparable demand conditions."
   });
   if (progressPercent <= 65) recommendations.push({

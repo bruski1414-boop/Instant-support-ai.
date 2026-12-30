@@ -43,6 +43,7 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
   <button data-panel="knowledge">✧ Knowledge base</button>
   <button data-panel="offers" id="offersNav">✦ Revenue offers</button>
   <button data-panel="revenue" id="revenueNav">€ Revenue tracking</button>
+  <button data-panel="revenue-intelligence" id="revenueIntelligenceNav">◉ Revenue intelligence</button>
   <button data-panel="escalations">↗ Staff handoffs</button>
   <button data-panel="team" id="teamNav">♙ Team access</button>
  </nav>
@@ -280,6 +281,29 @@ main{padding:28px clamp(16px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
   <div id="auditList" class="card tablewrap"><div class="empty">Loading activity…</div></div>
  </section>
 
+ <section id="panel-revenue-intelligence" class="panel">
+  <div class="sectionrow"><h2>Revenue Intelligence</h2><span class="muted">Revenue progress · gap analysis · recommended actions</span></div>
+  <p class="muted" style="font-size:12px">Enter the hotel's actual revenue and its documented achievable-revenue estimate for the same month and currency. The percentage is actual revenue divided by the achievable estimate. The estimate is a planning benchmark, not a guaranteed maximum.</p>
+  <div id="revenueIntelligenceSummary" class="card" style="margin:12px 0"><div class="empty">Loading revenue intelligence…</div></div>
+  <div class="sectionrow"><h2>Set monthly revenue benchmark</h2><span class="muted">Owner/admin only · hotel-entered data</span></div>
+  <form id="revenueIntelligenceForm" class="card" style="display:grid;gap:12px">
+   <div class="grid">
+    <label>Reporting month<input id="revenuePeriod" type="month" required></label>
+    <label>Currency (ISO code)<input id="revenueCurrency" maxlength="3" value="EUR" required></label>
+    <label>Actual revenue<input id="revenueActual" type="number" min="0" step="0.01" required placeholder="650000.00"></label>
+    <label>Achievable revenue estimate<input id="revenuePotential" type="number" min="0.01" step="0.01" required placeholder="1000000.00"></label>
+   </div>
+   <label>Actual revenue source<input id="revenueActualSource" maxlength="300" required placeholder="e.g. Reconciled monthly finance report"></label>
+   <label>Basis for achievable estimate<textarea id="revenueEstimateBasis" maxlength="500" rows="3" required placeholder="e.g. Room capacity, expected occupancy, seasonality and approved ancillary revenue assumptions"></textarea></label>
+   <div class="actions"><button class="btn primary" type="submit" id="saveRevenueBenchmark">Save benchmark</button></div>
+   <p class="muted" style="font-size:11px;margin:0">Use the same reporting period and currency for both figures. Veyra stores the notes so managers can review how the figures were prepared.</p>
+  </form>
+  <div class="sectionrow"><h2>Recommended improvement actions</h2><span class="muted">Ranked by operational priority, not invented revenue uplift</span></div>
+  <div id="revenueIntelligenceRecommendations" style="display:grid;gap:10px"><div class="card empty">Recommendations will appear when a benchmark is saved.</div></div>
+  <div class="sectionrow"><h2>Recent revenue progress</h2><span class="muted">Monthly records kept separate by currency</span></div>
+  <div id="revenueIntelligenceHistory" class="card tablewrap"></div>
+ </section>
+
  <section id="panel-revenue" class="panel">
   <div class="sectionrow"><h2>Revenue attribution</h2><span class="muted">Only staff-confirmed sales count as generated revenue</span></div>
   <div class="grid">
@@ -329,7 +353,7 @@ function switchPanel(name){
  document.querySelectorAll(".panel").forEach(x=>x.classList.remove("active"));
  $("panel-"+name).classList.add("active");
  document.querySelectorAll("[data-panel]").forEach(x=>x.classList.toggle("active",x.dataset.panel===name));
- const labels={integrations:["INTEGRATION HEALTH","Integration Health Centre","Review recorded provider connections and recent verification."],storage:["HOTEL STORAGE","Hotel storage","Connect hotel document repositories and choose source documents."],setup:["HOTEL SETUP","Hotel setup","Configure the hotel profile and review the real pre-pilot requirements."],team:["TEAM ACCESS","Team access","Invite employees and manage pending invitations."],overview:["OVERVIEW","Support overview","A live view of conversations and staff attention."],conversations:["CONVERSATIONS","Recent conversations","Review the latest guest interactions."],knowledge:["KNOWLEDGE BASE","Hotel knowledge","Control the facts the assistant is allowed to use."],offers:["REVENUE OFFERS","Revenue offers","Manage hotel-approved extras and verified availability."],revenue:["REVENUE TRACKING","Revenue attribution","Review guest enquiries and confirm actual completed sales."],insights:["CONVERSATION INSIGHTS","Guest conversation intelligence","Understand recurring topics and where staff support is needed."],performance:["PERFORMANCE REPORT","Hotel performance report","Review conversation activity and staff-confirmed offer outcomes."],value:["CUSTOMER VALUE","Customer value report","Compare measured staff response and resolution times with source evidence."],escalations:["STAFF HANDOFFS","Staff handoff queue","Requests that need a member of your team."]};
+ const labels={integrations:["INTEGRATION HEALTH","Integration Health Centre","Review recorded provider connections and recent verification."],storage:["HOTEL STORAGE","Hotel storage","Connect hotel document repositories and choose source documents."],setup:["HOTEL SETUP","Hotel setup","Configure the hotel profile and review the real pre-pilot requirements."],team:["TEAM ACCESS","Team access","Invite employees and manage pending invitations."],overview:["OVERVIEW","Support overview","A live view of conversations and staff attention."],conversations:["CONVERSATIONS","Recent conversations","Review the latest guest interactions."],knowledge:["KNOWLEDGE BASE","Hotel knowledge","Control the facts the assistant is allowed to use."],offers:["REVENUE OFFERS","Revenue offers","Manage hotel-approved extras and verified availability."],revenue:["REVENUE TRACKING","Revenue attribution","Review guest enquiries and confirm actual completed sales."], "revenue-intelligence":["REVENUE INTELLIGENCE","Revenue Intelligence","Compare actual revenue with the hotel’s documented achievable-revenue estimate and review improvement actions."],insights:["CONVERSATION INSIGHTS","Guest conversation intelligence","Understand recurring topics and where staff support is needed."],performance:["PERFORMANCE REPORT","Hotel performance report","Review conversation activity and staff-confirmed offer outcomes."],value:["CUSTOMER VALUE","Customer value report","Compare measured staff response and resolution times with source evidence."],escalations:["STAFF HANDOFFS","Staff handoff queue","Requests that need a member of your team."]};
  $("crumb").textContent="WORKSPACE / "+labels[name][0];$("heading").textContent=labels[name][1];$("subheading").textContent=labels[name][2];
  loadPanel(name);
 }
@@ -449,6 +473,28 @@ async function loadOffers(){
 }
 
 function moneyMinor(amount,currency){return (Number(amount||0)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+" "+safe(currency||"");}
+async function loadRevenueIntelligence(){
+ const d=await api("/api/admin/revenue-intelligence");
+ const reports=d.reports||[];
+ if(!reports.length){
+  $("revenueIntelligenceSummary").innerHTML='<div class="empty">No monthly benchmark has been saved yet. Enter the hotel actual revenue and documented achievable estimate below.</div>';
+  $("revenueIntelligenceRecommendations").innerHTML='<div class="card empty">Save a benchmark to receive recommendations.</div>';
+  $("revenueIntelligenceHistory").innerHTML='<div class="empty">No monthly records yet.</div>';
+  return;
+ }
+ const current=reports[0],ring=Math.max(0,Math.min(100,current.progressPercent));
+ $("revenuePeriod").value=current.period;
+ $("revenueCurrency").value=current.currency;
+ $("revenueActual").value=(current.actualRevenueMinor/100).toFixed(2);
+ $("revenuePotential").value=(current.achievableRevenueMinor/100).toFixed(2);
+ $("revenueActualSource").value=current.actualSource;
+ $("revenueEstimateBasis").value=current.estimateBasis;
+ const status=current.status==="below_target"?"Below estimate":"At or above estimate";
+ const gap=current.gapMinor>0?'<div><div class="metriclabel">Remaining gap</div><div class="metric">'+moneyMinor(current.gapMinor,current.currency)+'</div></div>':'<div><div class="metriclabel">Above estimate</div><div class="metric">'+moneyMinor(current.aboveTargetMinor,current.currency)+'</div></div>';
+ $("revenueIntelligenceSummary").innerHTML='<div style="display:flex;gap:22px;align-items:center;flex-wrap:wrap"><div style="width:154px;height:154px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#7ee0b8 '+ring+'%,#29394d 0);flex:0 0 auto"><div style="width:124px;height:124px;border-radius:50%;background:#101925;display:grid;place-content:center;text-align:center"><strong style="font-size:27px">'+safe(current.progressPercent.toFixed(1))+'%</strong><span class="muted" style="font-size:10px">OF ESTIMATE</span></div></div><div style="flex:1;min-width:220px"><div class="metriclabel">'+safe(current.period)+' · '+safe(current.currency)+'</div><h3 style="margin:4px 0 12px">'+status+'</h3><div class="grid"><div><div class="metriclabel">Actual revenue</div><div class="metric">'+moneyMinor(current.actualRevenueMinor,current.currency)+'</div></div><div><div class="metriclabel">Achievable estimate</div><div class="metric">'+moneyMinor(current.achievableRevenueMinor,current.currency)+'</div></div>'+gap+'</div></div></div><p class="muted" style="font-size:11px;margin:14px 0 0">Actual source: '+safe(current.actualSource)+'<br>Estimate basis: '+safe(current.estimateBasis)+'</p><p class="muted" style="font-size:11px;margin:8px 0 0">'+safe(d.notice||"")+'</p>';
+ $("revenueIntelligenceRecommendations").innerHTML=(current.recommendations||[]).map(x=>'<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start;flex-wrap:wrap"><strong>'+safe(x.title)+'</strong>'+ (x.priority==="high"?'<span class="tag warn">HIGH PRIORITY</span>':'<span class="tag">REVIEW</span>')+'</div><p style="margin:8px 0">'+safe(x.detail)+'</p><div class="muted" style="font-size:11px">Evidence: '+safe(x.evidence)+'</div><div class="muted" style="font-size:11px;margin-top:5px">Impact measurement: '+safe(x.expectedImpact)+'</div></article>').join("")||'<div class="card empty">No recommendations are available yet.</div>';
+ $("revenueIntelligenceHistory").innerHTML='<table class="table"><thead><tr><th>MONTH</th><th>CURRENCY</th><th>ACTUAL</th><th>ESTIMATE</th><th>PROGRESS</th><th>GAP</th></tr></thead><tbody>'+reports.map(x=>'<tr><td>'+safe(x.period)+'</td><td>'+safe(x.currency)+'</td><td>'+moneyMinor(x.actualRevenueMinor,x.currency)+'</td><td>'+moneyMinor(x.achievableRevenueMinor,x.currency)+'</td><td>'+safe(x.progressPercent.toFixed(1))+'%</td><td>'+moneyMinor(x.gapMinor,x.currency)+'</td></tr>').join("")+'</tbody></table>';
+}
 async function loadRevenueAttributions(){
  const d=await api("/api/admin/offer-attributions");
  const rows=d.attributions||[];
@@ -536,14 +582,25 @@ async function loadEscalations(){
  $("escalationRows").innerHTML=rows||'<tr><td colspan="6" class="empty">No handoffs match this filter.</td></tr>';
 }
 async function loadPanel(name){
- try{if(name==="overview"||name==="conversations")await loadOverview();if(name==="overview")await loadNotificationCentre();if(name==="knowledge")await loadKnowledge();if(name==="offers")await loadOffers();if(name==="revenue")await loadRevenueAttributions();if(name==="insights")await loadConversationInsights();if(name==="performance")await loadPerformanceReport();if(name==="value")await loadCustomerValueReport(true);if(name==="escalations")await loadEscalations();if(name==="team")await loadInvitations();if(name==="setup")await loadSetup();if(name==="storage")await loadStorage();if(name==="integrations")await loadIntegrationHealth();$("globalNotice").classList.add("hidden");}
+ try{if(name==="overview"||name==="conversations")await loadOverview();if(name==="overview")await loadNotificationCentre();if(name==="knowledge")await loadKnowledge();if(name==="offers")await loadOffers();if(name==="revenue")await loadRevenueAttributions();if(name==="revenue-intelligence")await loadRevenueIntelligence();if(name==="insights")await loadConversationInsights();if(name==="performance")await loadPerformanceReport();if(name==="value")await loadCustomerValueReport(true);if(name==="escalations")await loadEscalations();if(name==="team")await loadInvitations();if(name==="setup")await loadSetup();if(name==="storage")await loadStorage();if(name==="integrations")await loadIntegrationHealth();$("globalNotice").classList.add("hidden");}
  catch(e){notice(e.message,"error");}
 }
 async function enterWorkspace(){
- try{const c=await api("/api/auth/csrf");csrfToken=c.csrfToken;const d=await api("/api/auth/me");currentRole=d.user.role;$("teamNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("offersNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("revenueNav").classList.toggle("hidden",!["owner","admin","staff"].includes(currentRole));$("valueNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("storageNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("integrationsNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("settingsForm").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("orgName").textContent=d.organization.name;$("userRole").textContent=d.user.role+" · "+d.user.email;$("login").classList.add("hidden");$("app").classList.remove("hidden");switchPanel("overview");}
+ try{const c=await api("/api/auth/csrf");csrfToken=c.csrfToken;const d=await api("/api/auth/me");currentRole=d.user.role;$("teamNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("offersNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("revenueNav").classList.toggle("hidden",!["owner","admin","staff"].includes(currentRole));$("revenueIntelligenceNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("valueNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("storageNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("integrationsNav").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("settingsForm").classList.toggle("hidden",!["owner","admin"].includes(currentRole));$("orgName").textContent=d.organization.name;$("userRole").textContent=d.user.role+" · "+d.user.email;$("login").classList.add("hidden");$("app").classList.remove("hidden");switchPanel("overview");}
  catch(e){$("login").classList.remove("hidden");$("app").classList.add("hidden");}
 }
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();try{const d=await api("/api/auth/login",{method:"POST",body:JSON.stringify({organizationSlug:$("workspaceSlug").value.trim().toLowerCase(),email:$("email").value,password:$("password").value})});csrfToken=d.csrfToken;await enterWorkspace();}catch(err){loginError(err.message);}});
+$("revenueIntelligenceForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const button=$("saveRevenueBenchmark");button.disabled=true;
+ try{
+  const payload={period:$("revenuePeriod").value,currency:$("revenueCurrency").value.trim().toUpperCase(),actualRevenue:$("revenueActual").value,achievableRevenue:$("revenuePotential").value,actualSource:$("revenueActualSource").value,estimateBasis:$("revenueEstimateBasis").value};
+  await api("/api/admin/revenue-intelligence",{method:"PUT",body:JSON.stringify(payload)});
+  showToast("Revenue benchmark saved.");
+  await loadRevenueIntelligence();
+ }catch(err){notice(err.message,"error");}
+ finally{button.disabled=false;}
+});
 $("logout").addEventListener("click",async()=>{try{await api("/api/auth/logout",{method:"POST",body:"{}"});}catch{}csrfToken="";$("app").classList.add("hidden");$("login").classList.remove("hidden");$("password").value="";});
 $("refresh").addEventListener("click",()=>loadPanel(activePanel));
 $("integrationHealthRefresh").addEventListener("click",loadIntegrationHealth);$("valueExportCsv").addEventListener("click",exportValueEvidenceCsv);$("valuePrint").addEventListener("click",()=>window.print());$("valueRefresh").addEventListener("click",()=>loadCustomerValueReport(true));$("valueDays").addEventListener("change",()=>loadCustomerValueReport(true));$("valueEvidencePeriod").addEventListener("change",()=>loadCustomerValueReport(true));$("valuePrevious").addEventListener("click",()=>{valueEvidenceOffset=Math.max(0,valueEvidenceOffset-20);loadCustomerValueReport(false);});$("valueNext").addEventListener("click",()=>{valueEvidenceOffset+=20;loadCustomerValueReport(false);});

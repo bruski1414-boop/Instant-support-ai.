@@ -1,6 +1,7 @@
 "use strict";
 
 const { PmsIntegrationError } = require("./pms-integration");
+const { validProviderTimestamp } = require("./payment-persistence");
 
 const PROVIDER_KEY = /^[a-z][a-z0-9_-]{1,39}$/;
 const TOKEN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -13,7 +14,8 @@ function validateVerifiedEvidence(evidence) {
       typeof evidence.paymentId !== "string" || !evidence.paymentId.trim() || evidence.paymentId.length > 200 ||
       !Number.isSafeInteger(evidence.amountMinor) || evidence.amountMinor <= 0 ||
       typeof evidence.currency !== "string" || !/^[A-Z]{3}$/.test(evidence.currency) ||
-      evidence.status !== "succeeded") {
+      evidence.status !== "succeeded" ||
+      !validProviderTimestamp(evidence.occurredAt)) {
     throw new PmsIntegrationError(
       "INVALID_VERIFIED_PAYMENT_EVENT",
       "The verified payment event is incomplete or is not a successful payment.",

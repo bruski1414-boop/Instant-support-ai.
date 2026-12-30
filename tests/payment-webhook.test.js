@@ -6,6 +6,7 @@ const {
   processPaymentWebhook,
   createPaymentWebhookRequestHandler,
 } = require("../payment-webhook");
+const { validProviderTimestamp } = require("../payment-persistence");
 
 const evidence = () => ({
   signatureVerified: true,
@@ -15,6 +16,7 @@ const evidence = () => ({
   amountMinor: 125000,
   currency: "THB",
   status: "succeeded",
+  occurredAt: "2026-12-30T10:00:00Z",
 });
 
 const request = {
@@ -25,6 +27,31 @@ const request = {
   rawBody: Buffer.from("{}"),
   secret: "test_secret_that_is_long_enough",
 };
+
+test("provider event timestamps accept valid UTC and bounded offsets", () => {
+  for (const value of [
+    "2026-12-30T10:00:00Z",
+    "2026-12-30T10:00:00.123Z",
+    "2026-12-30T10:00:00+05:30",
+    "2026-12-30T10:00:00-14:00",
+  ]) assert.equal(validProviderTimestamp(value), true, value);
+});
+
+test("provider event timestamps reject impossible dates, invalid clocks and malformed offsets", () => {
+  for (const value of [
+    "2026-02-30T10:00:00Z",
+    "2026-12-30T24:00:00Z",
+    "2026-12-30T10:60:00Z",
+    "2026-12-30T10:00:60Z",
+    "2026-12-30T10:00:00+14:01",
+    "2026-12-30T10:00:00+15:00",
+    "2026-12-30T10:00:00+05:60",
+    "0999-12-30T10:00:00Z",
+    "2026-12-30T10:00:00.1234Z",
+    "2026-12-30T10:00:00",
+    "2026-12-30 10:00:00Z",
+  ]) assert.equal(validProviderTimestamp(value), false, value);
+});
 
 test("persists only complete, verified successful payment evidence", async () => {
   let args;
@@ -59,6 +86,8 @@ test("rejects invalid payment amounts and non-success events before persistence"
     { ...evidence(), currency: "THB!" },
     { ...evidence(), status: "pending" },
     { ...evidence(), bookingId: "" },
+    { ...evidence(), occurredAt: "2026-02-30T10:00:00Z" },
+    { ...evidence(), occurredAt: "2026-12-30T10:00:00" },
   ]) {
     let writes = 0;
     await assert.rejects(() => processPaymentWebhook({

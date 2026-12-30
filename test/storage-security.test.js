@@ -119,6 +119,34 @@ test("Microsoft download redirect chains are validated at every hop", async (t) 
   assert.equal(calls[0].redirect, "manual");
 });
 
+test("Microsoft download helper strips credentials when a redirect changes origin", async (t) => {
+  const { mock } = require("node:test");
+  const { fetchMicrosoftDownload } = require("../storage-security");
+  const calls = [];
+  const fetchMock = mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url: String(url), headers: new Headers(options.headers || {}) });
+    if (calls.length === 1) return new Response(null, { status: 302, headers: { location: "https://cdn.1drv.com/file.txt" } });
+    return new Response("safe document", { status: 200 });
+  });
+  t.after(() => fetchMock.mock.restore());
+
+  const response = await fetchMicrosoftDownload("https://tenant.sharepoint.com/document.txt", {
+    headers: {
+      authorization: "Bearer synthetic-token",
+      cookie: "session=synthetic",
+      "x-request-id": "request-123",
+    },
+  });
+
+  assert.equal(await response.text(), "safe document");
+  assert.equal(calls[0].headers.get("authorization"), "Bearer synthetic-token");
+  assert.equal(calls[0].headers.get("cookie"), "session=synthetic");
+  assert.equal(calls[1].headers.has("authorization"), false);
+  assert.equal(calls[1].headers.has("cookie"), false);
+  assert.equal(calls[1].headers.has("proxy-authorization"), false);
+  assert.equal(calls[1].headers.get("x-request-id"), "request-123");
+});
+
 test("Microsoft download helper follows a bounded approved redirect", async (t) => {
   const { mock } = require("node:test");
   const { fetchMicrosoftDownload } = require("../storage-security");

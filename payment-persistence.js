@@ -37,6 +37,7 @@ const PAYMENT_SCHEMA = [
     amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
     currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     payload_sha256 CHAR(64) NOT NULL,
+    provider_occurred_at TIMESTAMPTZ,
     received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (organization_id, booking_id)
       REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
@@ -45,6 +46,31 @@ const PAYMENT_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS payment_events_org_time_idx
     ON payment_events(organization_id, received_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS payment_events_org_booking_provider_payment_key
+    ON payment_events(organization_id, booking_id, provider, payment_id)`,
+  `CREATE TABLE IF NOT EXISTS payment_refund_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    booking_id UUID NOT NULL,
+    provider TEXT NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_-]{1,39}$'),
+    external_event_id TEXT NOT NULL CHECK (char_length(external_event_id) BETWEEN 1 AND 200),
+    refund_id TEXT NOT NULL CHECK (char_length(refund_id) BETWEEN 1 AND 200),
+    payment_id TEXT NOT NULL CHECK (char_length(payment_id) BETWEEN 1 AND 200),
+    amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
+    currency CHAR(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    payload_sha256 CHAR(64) NOT NULL CHECK (payload_sha256 ~ '^[a-f0-9]{64}$'),
+    provider_occurred_at TIMESTAMPTZ NOT NULL,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (organization_id, booking_id)
+      REFERENCES booking_intents(organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, booking_id, provider, payment_id)
+      REFERENCES payment_events(organization_id, booking_id, provider, payment_id) ON DELETE CASCADE,
+    UNIQUE (organization_id, provider, external_event_id),
+    UNIQUE (organization_id, provider, refund_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS payment_refund_events_org_booking_time_idx
+    ON payment_refund_events(organization_id, booking_id, provider_occurred_at DESC)`,
+  `ALTER TABLE payment_events ADD COLUMN IF NOT EXISTS provider_occurred_at TIMESTAMPTZ`,
   `CREATE TABLE IF NOT EXISTS payment_webhook_connections (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -84,6 +110,25 @@ const PAYMENT_SCHEMA = [
 function requiredText(value, min, max) {
   return typeof value === "string" && value.trim().length >= min &&
     value.trim().length <= max && !/[\u0000-\u001f]/.test(value);
+}
+
+function validProviderTimestamp(value) {
+  if (typeof value !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return false;
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  const [hour, minute, second] = value.slice(11, 19).split(":").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1000 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return false;
+  const zone = value.slice(-6);
+  if (/^[+-]/.test(zone)) {
+    const offsetHour = Number(zone.slice(1, 3));
+    const offsetMinute = Number(zone.slice(4, 6));
+    if (offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute !== 0)) return false;
+  }
+  return true;
 }
 
 async function ensurePaymentSchema(db) {
@@ -169,7 +214,8 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
       !evidence || evidence.signatureVerified !== true || evidence.status !== "succeeded" ||
       !requiredText(evidence.eventId,1,200) || !requiredText(evidence.bookingId,1,160) ||
       !requiredText(evidence.paymentId,1,200) || !Number.isSafeInteger(evidence.amountMinor) ||
-      evidence.amountMinor <= 0 || !/^[A-Z]{3}$/.test(evidence.currency || "")) {
+      evidence.amountMinor <= 0 || !/^[A-Z]{3}$/.test(evidence.currency || "") ||
+      !validProviderTimestamp(evidence.occurredAt)) {
     throw new PmsIntegrationError("INVALID_VERIFIED_PAYMENT_EVENT", "Verified payment evidence is incomplete.", 400);
   }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(evidence.bookingId)) {
@@ -179,6 +225,7 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   const payloadHash = crypto.createHash("sha256").update(JSON.stringify({
     eventId:evidence.eventId,bookingId:evidence.bookingId,paymentId:evidence.paymentId,
     amountMinor:evidence.amountMinor,currency:evidence.currency,status:evidence.status,
+    occurredAt:evidence.occurredAt,
   })).digest("hex");
   try {
     await client.query("BEGIN");
@@ -197,7 +244,7 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
         throw new PmsIntegrationError("WEBHOOK_EVENT_ID_COLLISION", "The provider reused an event ID with different payment data.", 409);
       }
       await client.query("COMMIT");
-      return { accepted:false,duplicate:true,state:"payment_verified" };
+      return { accepted:false,duplicate:true,state:row.state };
     }
     if (Number(row.deposit_amount_minor) !== evidence.amountMinor || row.currency.trim() !== evidence.currency) {
       throw new PmsIntegrationError("PAYMENT_AMOUNT_MISMATCH", "The verified payment does not match the booking deposit.", 409);
@@ -207,11 +254,11 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
     }
     const inserted = await client.query(
       `INSERT INTO payment_events
-        (organization_id,booking_id,provider,external_event_id,payment_id,amount_minor,currency,payload_sha256,received_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        (organization_id,booking_id,provider,external_event_id,payment_id,amount_minor,currency,payload_sha256,provider_occurred_at,received_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        ON CONFLICT (organization_id,provider,external_event_id) DO NOTHING
        RETURNING id`,
-      [organizationId,evidence.bookingId,provider,evidence.eventId,evidence.paymentId,evidence.amountMinor,evidence.currency,payloadHash,receivedAt],
+      [organizationId,evidence.bookingId,provider,evidence.eventId,evidence.paymentId,evidence.amountMinor,evidence.currency,payloadHash,evidence.occurredAt,receivedAt],
     );
     if (inserted.rowCount === 0) {
       const prior = await client.query(
@@ -222,7 +269,7 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
         throw new PmsIntegrationError("WEBHOOK_EVENT_ID_COLLISION", "The provider reused an event ID with different payment data.", 409);
       }
       await client.query("COMMIT");
-      return { accepted:false,duplicate:true,state:"payment_verified" };
+      return { accepted:false,duplicate:true,state:row.state };
     }
     await client.query(
       "UPDATE booking_intents SET state='payment_verified',updated_at=now() WHERE id=$1 AND organization_id=$2 AND state='payment_pending'",
@@ -239,6 +286,184 @@ async function recordVerifiedDeposit(db, organizationId, provider, evidence, rec
   } finally {
     client.release();
   }
+}
+
+async function recordVerifiedRefund(db, organizationId, provider, evidence, receivedAt = new Date()) {
+  if (!db || typeof db.connect !== "function" || typeof organizationId !== "string" ||
+      !organizationId.trim() || !/^[a-z][a-z0-9_-]{1,39}$/.test(provider || "") ||
+      !evidence || evidence.signatureVerified !== true || evidence.status !== "succeeded" ||
+      !requiredText(evidence.eventId,1,200) || !requiredText(evidence.refundId,1,200) ||
+      !requiredText(evidence.paymentId,1,200) || !requiredText(evidence.bookingId,1,160) ||
+      !Number.isSafeInteger(evidence.amountMinor) || evidence.amountMinor <= 0 ||
+      !/^[A-Z]{3}$/.test(evidence.currency || "") || !validProviderTimestamp(evidence.occurredAt)) {
+    throw new PmsIntegrationError("INVALID_VERIFIED_REFUND_EVENT", "Verified refund evidence is incomplete.", 400);
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(evidence.bookingId)) {
+    throw new PmsIntegrationError("BOOKING_NOT_FOUND", "The booking could not be found for this hotel.", 404);
+  }
+  // A refund ID is the financial operation identity. Webhook delivery IDs may
+  // differ across retries or event types, so keep them out of this identity hash.
+  // The event ID remains independently unique and is checked against this hash.
+  const payloadHash = crypto.createHash("sha256").update(JSON.stringify({
+    refundId:evidence.refundId,paymentId:evidence.paymentId,
+    bookingId:evidence.bookingId,amountMinor:evidence.amountMinor,currency:evidence.currency,
+    status:evidence.status,occurredAt:evidence.occurredAt,
+  })).digest("hex");
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const original = await client.query(
+      `SELECT id,amount_minor,currency FROM payment_events
+       WHERE organization_id=$1 AND booking_id=$2 AND provider=$3 AND payment_id=$4
+         AND provider_occurred_at IS NOT NULL FOR UPDATE`,
+      [organizationId,evidence.bookingId,provider,evidence.paymentId],
+    );
+    if (!original.rowCount) {
+      throw new PmsIntegrationError("ORIGINAL_PAYMENT_NOT_FOUND", "The original verified payment could not be found for this hotel and booking.", 404);
+    }
+    if (original.rows[0].currency.trim() !== evidence.currency) {
+      throw new PmsIntegrationError("REFUND_CURRENCY_MISMATCH", "The refund currency does not match the original payment.", 409);
+    }
+    const prior = await client.query(
+      "SELECT payload_sha256 FROM payment_refund_events WHERE organization_id=$1 AND provider=$2 AND external_event_id=$3",
+      [organizationId,provider,evidence.eventId],
+    );
+    if (prior.rowCount) {
+      if (prior.rows[0].payload_sha256 !== payloadHash) {
+        throw new PmsIntegrationError("REFUND_EVENT_ID_COLLISION", "The provider reused a refund event ID with different data.", 409);
+      }
+      await client.query("COMMIT");
+      return { accepted:false,duplicate:true };
+    }
+    const priorRefund = await client.query(
+      "SELECT payload_sha256 FROM payment_refund_events WHERE organization_id=$1 AND provider=$2 AND refund_id=$3",
+      [organizationId,provider,evidence.refundId],
+    );
+    if (priorRefund.rowCount) {
+      if (priorRefund.rows[0].payload_sha256 !== payloadHash) {
+        throw new PmsIntegrationError("REFUND_REFERENCE_ALREADY_USED", "The provider reused a refund reference with different data.", 409);
+      }
+      await client.query("COMMIT");
+      return { accepted:false,duplicate:true };
+    }
+    const totals = await client.query(
+      `SELECT COALESCE(SUM(amount_minor),0)::text AS refunded_minor
+       FROM payment_refund_events
+       WHERE organization_id=$1 AND provider=$2 AND payment_id=$3`,
+      [organizationId,provider,evidence.paymentId],
+    );
+    const alreadyRefunded = Number(totals.rows[0].refunded_minor);
+    const originalAmount = Number(original.rows[0].amount_minor);
+    if (!Number.isSafeInteger(alreadyRefunded) || !Number.isSafeInteger(originalAmount) ||
+        !Number.isSafeInteger(alreadyRefunded + evidence.amountMinor) ||
+        alreadyRefunded + evidence.amountMinor > originalAmount) {
+      throw new PmsIntegrationError("REFUND_EXCEEDS_ORIGINAL_PAYMENT", "The refund exceeds the remaining amount of the original payment.", 409);
+    }
+    await client.query(
+      `INSERT INTO payment_refund_events
+        (organization_id,booking_id,provider,external_event_id,refund_id,payment_id,amount_minor,currency,payload_sha256,provider_occurred_at,received_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [organizationId,evidence.bookingId,provider,evidence.eventId,evidence.refundId,evidence.paymentId,
+        evidence.amountMinor,evidence.currency,payloadHash,evidence.occurredAt,receivedAt],
+    );
+    await client.query("COMMIT");
+    return { accepted:true,duplicate:false };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (error && error.code === "23505") {
+      throw new PmsIntegrationError("REFUND_REFERENCE_ALREADY_USED", "This refund reference has already been recorded.", 409);
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function getPaymentReconciliation(db, organizationId, bookingId) {
+  if (!db || typeof db.query !== "function" ||
+      typeof organizationId !== "string" || !organizationId.trim() ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId || "")) {
+    throw new PmsIntegrationError("INVALID_BOOKING_CONTEXT", "A valid hotel and booking are required.", 400);
+  }
+  const result = await db.query(
+    `SELECT b.id,b.state,b.total_amount_minor,b.deposit_amount_minor,b.currency,
+            p.provider,p.external_event_id,p.payment_id,p.amount_minor,p.currency AS payment_currency,
+            p.provider_occurred_at,p.received_at
+       FROM booking_intents b
+       LEFT JOIN payment_events p
+         ON p.organization_id=b.organization_id AND p.booking_id=b.id
+      WHERE b.organization_id=$1 AND b.id=$2
+      ORDER BY p.provider_occurred_at ASC NULLS LAST,p.id ASC`,
+    [organizationId, bookingId],
+  );
+  if (!result.rowCount) return null;
+  const booking = result.rows[0];
+  const events = result.rows.filter(row => row.external_event_id !== null).map(row => ({
+    provider: row.provider,
+    eventId: row.external_event_id,
+    paymentId: row.payment_id,
+    amountMinor: Number(row.amount_minor),
+    currency: row.payment_currency.trim(),
+    occurredAt: row.provider_occurred_at ? new Date(row.provider_occurred_at).toISOString() : null,
+    receivedAt: new Date(row.received_at).toISOString(),
+    evidenceStatus: row.provider_occurred_at ? "provider_timestamped" : "historical_unverified",
+  }));
+  const totalAmountMinor = Number(booking.total_amount_minor);
+  const depositAmountMinor = Number(booking.deposit_amount_minor);
+  const verifiedDepositMinor = events.reduce((sum, event) => {
+    if (event.evidenceStatus !== "provider_timestamped") return sum;
+    if (!Number.isSafeInteger(event.amountMinor) || !Number.isSafeInteger(sum + event.amountMinor)) {
+      throw new PmsIntegrationError("PAYMENT_TOTAL_OUT_OF_RANGE", "The verified payment total exceeds the supported reporting range.", 500);
+    }
+    return sum + event.amountMinor;
+  }, 0);
+  if (!Number.isSafeInteger(totalAmountMinor) || !Number.isSafeInteger(depositAmountMinor)) {
+    throw new PmsIntegrationError("PAYMENT_TOTAL_OUT_OF_RANGE", "The booking amount exceeds the supported reporting range.", 500);
+  }
+  const refundResult = await db.query(
+    `SELECT provider,external_event_id,refund_id,payment_id,amount_minor,currency,
+            provider_occurred_at,received_at
+       FROM payment_refund_events
+      WHERE organization_id=$1 AND booking_id=$2
+      ORDER BY provider_occurred_at ASC,id ASC`,
+    [organizationId,bookingId],
+  );
+  const refunds = refundResult.rows.map(row => ({
+    provider:row.provider,
+    eventId:row.external_event_id,
+    refundId:row.refund_id,
+    paymentId:row.payment_id,
+    amountMinor:Number(row.amount_minor),
+    currency:row.currency.trim(),
+    occurredAt:new Date(row.provider_occurred_at).toISOString(),
+    receivedAt:new Date(row.received_at).toISOString(),
+  }));
+  const refundedMinor = refunds.reduce((sum, refund) => {
+    if (!Number.isSafeInteger(refund.amountMinor) || !Number.isSafeInteger(sum + refund.amountMinor)) {
+      throw new PmsIntegrationError("REFUND_TOTAL_OUT_OF_RANGE", "The refund total exceeds the supported reporting range.", 500);
+    }
+    return sum + refund.amountMinor;
+  },0);
+  if (refundedMinor > verifiedDepositMinor) {
+    throw new PmsIntegrationError("REFUND_TOTAL_OUT_OF_RANGE", "Refund evidence exceeds verified payment evidence.", 500);
+  }
+  const netPaidMinor = verifiedDepositMinor - refundedMinor;
+  return {
+    bookingId: booking.id,
+    bookingState: booking.state,
+    currency: booking.currency.trim(),
+    totalAmountMinor,
+    depositAmountMinor,
+    verifiedDepositMinor,
+    depositStatus: verifiedDepositMinor > 0 ? "verified" : events.length ? "historical_unverified" : "not_recorded",
+    events,
+    refunds,
+    refundedMinor,
+    netPaidMinor,
+    balanceDueMinor: Math.max(0, totalAmountMinor - netPaidMinor),
+    payoutStatus: "not_tracked",
+    refundsStatus: refunds.length ? "recorded" : "not_recorded",
+  };
 }
 
 async function claimBookingFulfilment(db, organizationId, bookingId) {
@@ -374,6 +599,10 @@ module.exports = {
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  recordVerifiedRefund,
+  recordVerifiedRefund,
+  getPaymentReconciliation,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
+  validProviderTimestamp,
 };

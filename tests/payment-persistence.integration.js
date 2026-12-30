@@ -8,6 +8,8 @@ const {
   createBookingIntent,
   markBookingPaymentPending,
   recordVerifiedDeposit,
+  recordVerifiedRefund,
+  getPaymentReconciliation,
   claimBookingFulfilment,
   recordBookingFulfilmentOutcome,
 } = require("../payment-persistence");
@@ -56,6 +58,7 @@ function evidence(bookingId, overrides = {}) {
     amountMinor: 150001,
     currency: "THB",
     status: "succeeded",
+    occurredAt: "2026-12-30T10:00:00Z",
     ...overrides,
   };
 }
@@ -89,13 +92,122 @@ async function run() {
   await markBookingPaymentPending(pool, organizationA, created.id);
   const recorded = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
   assert.deepEqual(recorded, { accepted: true, duplicate: false, state: "payment_verified" });
+  const reconciliation = await getPaymentReconciliation(pool, organizationA, created.id);
+  assert.equal(reconciliation.bookingState, "payment_verified");
+  assert.equal(reconciliation.totalAmountMinor, 300001);
+  assert.equal(reconciliation.depositAmountMinor, 150001);
+  assert.equal(reconciliation.verifiedDepositMinor, 150001);
+  assert.equal(reconciliation.balanceDueMinor, 150000);
+  assert.equal(reconciliation.depositStatus, "verified");
+  assert.equal(reconciliation.payoutStatus, "not_tracked");
+  assert.equal(reconciliation.refundsStatus, "not_recorded");
+  assert.equal(reconciliation.events.length, 1);
+  assert.equal(reconciliation.events[0].eventId, "evt_" + tag);
+  assert.equal(reconciliation.events[0].occurredAt, "2026-12-30T10:00:00.000Z");
+  assert.equal(reconciliation.events[0].evidenceStatus, "provider_timestamped");
+  assert.equal(await getPaymentReconciliation(pool, organizationB, created.id), null);
+  const refundEvidence = {
+    signatureVerified:true,
+    eventId:"evt_refund_" + tag,
+    refundId:"re_" + tag,
+    paymentId:"pay_" + tag,
+    bookingId:created.id,
+    amountMinor:50000,
+    currency:"THB",
+    status:"succeeded",
+    occurredAt:"2026-12-30T11:00:00Z",
+  };
+  assert.deepEqual(
+    await recordVerifiedRefund(pool,organizationA,"testpay",refundEvidence),
+    { accepted:true,duplicate:false },
+  );
+  assert.deepEqual(
+    await recordVerifiedRefund(pool,organizationA,"testpay",refundEvidence),
+    { accepted:false,duplicate:true },
+  );
+  // A provider may redeliver the same financial refund under a new webhook
+  // delivery ID. The stable refund ID and identical financial details remain idempotent.
+  assert.deepEqual(
+    await recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_retry_delivery_" + tag,
+    }),
+    { accepted:false,duplicate:true },
+  );
+  const afterRefund = await getPaymentReconciliation(pool,organizationA,created.id);
+  assert.equal(afterRefund.refunds.length,1);
+  assert.equal(afterRefund.refundedMinor,50000);
+  assert.equal(afterRefund.netPaidMinor,100001);
+  assert.equal(afterRefund.balanceDueMinor,200000);
+  assert.equal(afterRefund.refundsStatus,"recorded");
+  await assert.rejects(
+    () => recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_over_" + tag,refundId:"re_over_" + tag,amountMinor:100002,
+    }),
+    error => error.code === "REFUND_EXCEEDS_ORIGINAL_PAYMENT",
+  );
+  const concurrentRefunds = await Promise.allSettled([
+    recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_race_a_" + tag,refundId:"re_race_a_" + tag,amountMinor:60000,
+    }),
+    recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_race_b_" + tag,refundId:"re_race_b_" + tag,amountMinor:60000,
+    }),
+  ]);
+  assert.equal(concurrentRefunds.filter(result => result.status === "fulfilled" && result.value.accepted).length,1);
+  assert.equal(concurrentRefunds.filter(result => result.status === "rejected" &&
+    result.reason.code === "REFUND_EXCEEDS_ORIGINAL_PAYMENT").length,1);
+  const concurrentRefundReconciliation = await getPaymentReconciliation(pool,organizationA,created.id);
+  assert.equal(concurrentRefundReconciliation.refundedMinor,110000);
+  assert.equal(concurrentRefundReconciliation.netPaidMinor,40001);
+  await assert.rejects(
+    () => recordVerifiedRefund(pool,organizationB,"testpay",refundEvidence),
+    error => error.code === "ORIGINAL_PAYMENT_NOT_FOUND",
+  );
+  await assert.rejects(
+    () => recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_currency_" + tag,refundId:"re_currency_" + tag,currency:"USD",
+    }),
+    error => error.code === "REFUND_CURRENCY_MISMATCH",
+  );
+  const legacyBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_legacy_" + tag),
+  );
+  await pool.query(
+    "UPDATE booking_intents SET state='payment_verified' WHERE id=$1 AND organization_id=$2",
+    [legacyBooking.id, organizationA],
+  );
+  await pool.query(
+    `INSERT INTO payment_events
+      (organization_id,booking_id,provider,external_event_id,payment_id,amount_minor,currency,payload_sha256)
+     VALUES ($1,$2,'testpay',$3,$4,150001,'THB',$5)`,
+    [organizationA, legacyBooking.id, "evt_legacy_" + tag, "pay_legacy_" + tag, "a".repeat(64)],
+  );
+  const legacyReconciliation = await getPaymentReconciliation(pool, organizationA, legacyBooking.id);
+  assert.equal(legacyReconciliation.verifiedDepositMinor, 0);
+  assert.equal(legacyReconciliation.depositStatus, "historical_unverified");
+  assert.equal(legacyReconciliation.events[0].occurredAt, null);
+  assert.equal(legacyReconciliation.events[0].evidenceStatus, "historical_unverified");
+  assert.equal(legacyReconciliation.balanceDueMinor, 300001);
+  await assert.rejects(
+    () => pool.query(
+      `INSERT INTO payment_refund_events
+        (organization_id,booking_id,provider,external_event_id,refund_id,payment_id,
+         amount_minor,currency,payload_sha256,provider_occurred_at)
+       VALUES ($1,$2,'testpay',$3,$4,$5,1,'THB',$6,'2026-12-30T12:00:00Z')`,
+      [organizationA,legacyBooking.id,"evt_wrong_booking_"+tag,"re_wrong_booking_"+tag,
+       "pay_"+tag,"b".repeat(64)],
+    ),
+    error => error.code === "23503",
+  );
+
+
 
   await pool.query(
     "UPDATE booking_intents SET state='booking_pending' WHERE id=$1 AND organization_id=$2",
     [created.id,organizationA],
   );
   const duplicate = await recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id));
-  assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "payment_verified" });
+  assert.deepEqual(duplicate, { accepted: false, duplicate: true, state: "booking_pending" });
 
   await assert.rejects(
     () => recordVerifiedDeposit(pool, organizationB, "testpay", evidence(created.id)),
@@ -106,6 +218,24 @@ async function run() {
     () => recordVerifiedDeposit(pool, organizationA, "testpay", evidence(created.id, { paymentId: "different-payment" })),
     error => error.code === "WEBHOOK_EVENT_ID_COLLISION",
   );
+
+  const invalidTimestampBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_badtime_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, invalidTimestampBooking.id);
+  await assert.rejects(
+    () => recordVerifiedDeposit(pool, organizationA, "testpay", evidence(invalidTimestampBooking.id, {
+      eventId: "evt_badtime_" + tag,
+      paymentId: "pay_badtime_" + tag,
+      occurredAt: "2026-02-30T10:00:00Z",
+    })),
+    error => error.code === "INVALID_VERIFIED_PAYMENT_EVENT",
+  );
+  const invalidTimestampState = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [invalidTimestampBooking.id, organizationA],
+  );
+  assert.equal(invalidTimestampState.rows[0].state, "payment_pending");
 
   const mismatchBooking = await createBookingIntent(
     pool, organizationA, bookingInput("booking_req_mismatch_" + tag),
@@ -121,6 +251,23 @@ async function run() {
     [mismatchBooking.id, organizationA],
   );
   assert.equal(untouched.rows[0].state, "payment_pending");
+
+  const reusedReferenceBooking = await createBookingIntent(
+    pool, organizationA, bookingInput("booking_req_reusedref_" + tag),
+  );
+  await markBookingPaymentPending(pool, organizationA, reusedReferenceBooking.id);
+  await assert.rejects(
+    () => recordVerifiedDeposit(pool, organizationA, "testpay", evidence(reusedReferenceBooking.id, {
+      eventId: "evt_reusedref_" + tag,
+      paymentId: "pay_" + tag,
+    })),
+    error => error.code === "PAYMENT_REFERENCE_ALREADY_USED",
+  );
+  const reusedReferenceState = await pool.query(
+    "SELECT state FROM booking_intents WHERE id=$1 AND organization_id=$2",
+    [reusedReferenceBooking.id, organizationA],
+  );
+  assert.equal(reusedReferenceState.rows[0].state, "payment_pending");
 
   const paymentVault = createPaymentWebhookSecretVault(randomBytes(32).toString("base64"));
   const firstConnection = await createPaymentWebhookConnection(pool, paymentVault, {
@@ -282,7 +429,7 @@ async function run() {
     "SELECT count(*)::int AS count FROM payment_events WHERE organization_id=$1",
     [organizationA],
   );
-  assert.equal(savedEvents.rows[0].count, 5);
+  assert.equal(savedEvents.rows[0].count, 6);
 }
 
 run()

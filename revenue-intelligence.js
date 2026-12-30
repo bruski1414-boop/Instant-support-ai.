@@ -27,14 +27,16 @@ function buildRevenueIntelligence(input) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("period must use YYYY-MM format.");
   const actualSource = text(input.actualSource, "actualSource", 5, 300);
   const estimateBasis = text(input.estimateBasis, "estimateBasis", 5, 500);
-  const offerMetrics = input.offerMetrics === undefined ? {} : input.offerMetrics;
-  if (!offerMetrics || typeof offerMetrics !== "object" || Array.isArray(offerMetrics)) throw new TypeError("offerMetrics must be an object.");
-  const enquiries = integer(offerMetrics.enquiries === undefined ? 0 : offerMetrics.enquiries, "offerMetrics.enquiries", { max: 100000000 });
-  const conversions = integer(offerMetrics.conversions === undefined ? 0 : offerMetrics.conversions, "offerMetrics.conversions", { max: 100000000 });
-  const activeOffers = integer(input.activeOffers === undefined ? 0 : input.activeOffers, "activeOffers", { max: 100000000 });
-  const staleOffers = integer(input.staleOffers === undefined ? 0 : input.staleOffers, "staleOffers", { max: 100000000 });
-  if (conversions > enquiries) throw new RangeError("Offer conversions cannot exceed enquiries.");
-  if (staleOffers > activeOffers) throw new RangeError("Stale offers cannot exceed active offers.");
+  const offerMetrics = input.offerMetrics === undefined ? null : input.offerMetrics;
+  if (offerMetrics !== null && (!offerMetrics || typeof offerMetrics !== "object" || Array.isArray(offerMetrics))) throw new TypeError("offerMetrics must be an object.");
+  const enquiries = offerMetrics && offerMetrics.enquiries !== undefined
+    ? integer(offerMetrics.enquiries, "offerMetrics.enquiries", { max: 100000000 }) : null;
+  const conversions = offerMetrics && offerMetrics.conversions !== undefined
+    ? integer(offerMetrics.conversions, "offerMetrics.conversions", { max: 100000000 }) : null;
+  const activeOffers = input.activeOffers === undefined ? null : integer(input.activeOffers, "activeOffers", { max: 100000000 });
+  const staleOffers = input.staleOffers === undefined ? null : integer(input.staleOffers, "staleOffers", { max: 100000000 });
+  if (enquiries !== null && conversions !== null && conversions > enquiries) throw new RangeError("Offer conversions cannot exceed enquiries.");
+  if (activeOffers !== null && staleOffers !== null && staleOffers > activeOffers) throw new RangeError("Stale offers cannot exceed active offers.");
 
   const progressPercent = Number((actualRevenueMinor / achievableRevenueMinor * 100).toFixed(1));
   if (!Number.isFinite(progressPercent)) throw new RangeError("Revenue progress is outside the supported numeric range.");
@@ -51,35 +53,35 @@ function buildRevenueIntelligence(input) {
     "Hotel-entered benchmark signal",
     "Not quantified. Compare the result with the same period and comparable demand conditions."
   );
-  if (progressPercent <= 65) add(
+  if (gapMinor > 0) add(
     "launch-revenue-recovery-plan", "high", "Run a focused revenue recovery review",
     "Confirm sellable inventory and channel accuracy; compare occupancy and average daily rate by date; review unanswered enquiries and booking friction; check that upgrades and extras are fulfilable and margin-positive; then measure confirmed net revenue daily. Change one factor at a time.",
     "Actual revenue is " + progressPercent + "% of the hotel's documented achievable-revenue estimate for " + period + ".",
     "Hotel-entered benchmark signal",
     "Not quantified. Record a baseline and verify completed revenue against the finance or PMS source."
   );
-  if (staleOffers > 0) add(
+  if (staleOffers !== null && staleOffers > 0) add(
     "verify-offer-availability", "high", "Verify active offers and availability",
     "Review offers with missing or stale availability checks, then update only offers the hotel can fulfil.",
     staleOffers + " active offer(s) need a fresh availability check.",
     "Direct offer-system evidence",
     "Not quantified. Measure confirmed sales after the checks."
   );
-  if (enquiries >= 5 && conversions / enquiries < 0.25) add(
+  if (enquiries !== null && conversions !== null && enquiries >= 5 && conversions / enquiries < 0.25) add(
     "review-offer-conversion", "high", "Review the guest offer conversion journey",
     "Sample recent offer enquiries that did not convert. Check relevance, response speed, price clarity and whether staff follow-up was completed.",
     conversions + " confirmed conversion(s) from " + enquiries + " recorded enquiries.",
     "Recorded enquiry and conversion counts",
     "Not quantified. Test one change at a time and compare later periods."
   );
-  else if (enquiries > 0) add(
+  else if (enquiries !== null && conversions !== null && enquiries > 0) add(
     "inspect-offer-enquiries", "medium", "Inspect offer enquiries by category",
     "Review which extras guests ask about and compare those requests with confirmed sales before changing the offer mix.",
     conversions + " confirmed conversion(s) from " + enquiries + " recorded enquiries.",
     "Recorded enquiry and conversion counts",
     "Not quantified. Use confirmed sales, not enquiry counts, to measure results."
   );
-  if (input.activeOffers !== undefined && activeOffers === 0) add(
+  if (activeOffers !== null && activeOffers === 0) add(
     "review-add-on-offers", "medium", "Review the hotel's additional-service catalogue",
     "If the hotel sells dining, spa, transfers or experiences, add only hotel-approved offers with accurate prices and availability.",
     "No currently active offers were found in this workspace.",
@@ -109,8 +111,8 @@ function buildRevenueIntelligence(input) {
     status: gapMinor > 0 ? "below_target" : "at_or_above_target",
     actualSource, estimateBasis,
     estimateType: "hotel_entered_achievable_revenue_estimate",
-    activeOffers: input.activeOffers === undefined ? null : activeOffers,
-    staleOffers: input.staleOffers === undefined ? null : staleOffers,
+    activeOffers,
+    staleOffers,
     recommendations: Object.freeze(recommendations.map(item => Object.freeze(item))),
     limitations: Object.freeze([
       "The percentage compares hotel-entered actual revenue with a hotel-entered estimate for the same period and currency.",

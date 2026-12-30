@@ -370,7 +370,7 @@ async function loadRevenueOpportunities(){
     const open=rows.filter(item=>!["verified","rejected"].includes(item.status));
     const currencies=[...new Set(open.map(item=>item.currency))];
     document.getElementById("revenueOpenCount").textContent=String(open.length);
-    const format=(minor,currency)=>new Intl.NumberFormat(undefined,{style:"currency",currency,maximumFractionDigits:2}).format(Number(minor||0)/100);
+    const format=(minor,currency)=>{const formatter=new Intl.NumberFormat(undefined,{style:"currency",currency});const digits=formatter.resolvedOptions().maximumFractionDigits;return formatter.format(Number(minor||0)/Math.pow(10,digits));};
     document.getElementById("revenueEstimatedTotal").textContent=currencies.length===1?format(open.reduce((sum,item)=>sum+Number(item.estimated_impact_minor||0),0),currencies[0]):(currencies.length?"Multiple currencies":"—");
     const verified=rows.filter(item=>item.status==="verified");
     const verifiedCurrencies=[...new Set(verified.map(item=>item.currency))];

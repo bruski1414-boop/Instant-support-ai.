@@ -481,6 +481,7 @@ function moneyMinor(amount,currency){return (Number(amount||0)/100).toLocaleStri
 async function loadRevenueIntelligence(){
  const d=await api("/api/admin/revenue-intelligence");
  const reports=d.reports||[];
+ await loadRevenueRecovery();
  if(!reports.length){
   $("revenueIntelligenceSummary").innerHTML='<div class="empty">No monthly benchmark has been saved yet. Enter the hotel actual revenue and documented achievable estimate below.</div>';
   $("revenueIntelligenceRecommendations").innerHTML='<div class="card empty">Save a benchmark to receive recommendations.</div>';
@@ -503,7 +504,6 @@ async function loadRevenueIntelligence(){
  $("revenueIntelligenceSummary").insertAdjacentHTML("beforeend",'<p class="muted" style="font-size:11px">'+safe(d.notice||"")+'</p>');
  $("revenueIntelligenceRecommendations").innerHTML=reports.flatMap(report=>(report.recommendations||[]).map(item=>({report,item}))).map(({report,item})=>'<article class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start;flex-wrap:wrap"><div><strong>'+safe(item.title)+'</strong><div class="muted" style="font-size:11px;margin-top:3px">'+safe(report.period)+' · '+safe(report.currency)+'</div></div>'+(item.priority==="high"?'<span class="tag warn">HIGH PRIORITY</span>':'<span class="tag">REVIEW</span>')+'</div><p style="margin:8px 0">'+safe(item.detail)+'</p><div class="muted" style="font-size:11px">Evidence: '+safe(item.evidence)+'</div><div class="muted" style="font-size:11px;margin-top:5px">Impact measurement: '+safe(item.expectedImpact)+'</div><div class="actions" style="margin-top:10px"><button class="btn" type="button" data-recovery-create data-period="'+safe(report.period)+'" data-currency="'+safe(report.currency)+'" data-recommendation-id="'+safe(item.id)+'" data-title="'+safe(item.title)+'" data-detail="'+safe(item.detail)+'" data-evidence="'+safe(item.evidence)+'" data-priority="'+safe(item.priority)+'">＋ Track this action</button></div></article>').join("")||'<div class="card empty">No recommendations are available yet.</div>';
  $("revenueIntelligenceHistory").innerHTML='<table class="table"><thead><tr><th>MONTH</th><th>CURRENCY</th><th>ACTUAL</th><th>ESTIMATE</th><th>PROGRESS</th><th>GAP</th></tr></thead><tbody>'+reports.map(report=>'<tr><td>'+safe(report.period)+'</td><td>'+safe(report.currency)+'</td><td>'+moneyMinor(report.actualRevenueMinor,report.currency)+'</td><td>'+moneyMinor(report.achievableRevenueMinor,report.currency)+'</td><td>'+safe(report.progressPercent.toFixed(1))+'%</td><td>'+moneyMinor(report.gapMinor,report.currency)+'</td></tr>').join("")+'</tbody></table>';
- await loadRevenueRecovery();
 }
 async function loadRevenueRecovery(){
  const d=await api("/api/admin/revenue-recovery");

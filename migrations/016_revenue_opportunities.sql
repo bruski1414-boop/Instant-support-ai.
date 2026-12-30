@@ -11,8 +11,8 @@ CREATE TABLE revenue_opportunities (
   due_date date NOT NULL,
   status text NOT NULL DEFAULT 'identified'
     CHECK (status IN ('identified','approved','in_progress','awaiting_verification','verified','rejected')),
-  estimated_impact_minor bigint NOT NULL DEFAULT 0 CHECK (estimated_impact_minor >= 0),
-  verified_revenue_minor bigint CHECK (verified_revenue_minor IS NULL OR verified_revenue_minor >= 0),
+  estimated_impact_minor bigint NOT NULL DEFAULT 0 CHECK (estimated_impact_minor BETWEEN 0 AND 9007199254740991),
+  verified_revenue_minor bigint CHECK (verified_revenue_minor IS NULL OR verified_revenue_minor BETWEEN 0 AND 9007199254740991),
   currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
   verification_source text CHECK (verification_source IS NULL OR length(trim(verification_source)) BETWEEN 5 AND 300),
   verified_at timestamptz,

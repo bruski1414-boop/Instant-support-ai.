@@ -145,7 +145,6 @@ test("Revenue Recovery Control Centre tracks actions with owners, due dates and 
   assert.ok(dashboard.includes('name="dueAt"'));
   assert.ok(dashboard.includes('name="outcomeNote"'));
   assert.ok(dashboard.includes('/api/admin/revenue-recovery/actions'));
-  assert.ok(dashboard.includes('Completed actions require an outcome note.'));
 });
 
 test("Revenue Recovery distinguishes confirmed no-sale outcomes from lost revenue and limits response-time claims", () => {

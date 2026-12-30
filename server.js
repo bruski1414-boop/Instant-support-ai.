@@ -373,14 +373,24 @@ const knowledgeCoverage=intents.rows.map(row=>{
 });
 r.json({periodDays:30,metrics:metrics.rows[0],topics:intents.rows,handoffTopics:handoffs.rows,daily:daily.rows,knowledgeCoverage,responseLatency:responseLatency.rows[0],staffResponseLatency:staffResponseLatency.rows[0],staffWorkload:staffWorkload.rows});}catch(e){n(e);}});
 
-function parseRevenueMajorToMinor(value) {
+function currencyMinorDigits(currency) {
+ try {
+  const code=typeof currency==="string"?currency.trim().toUpperCase():"";
+  if(!/^[A-Z]{3}$/.test(code))return null;
+  return new Intl.NumberFormat("en-US",{style:"currency",currency:code}).resolvedOptions().maximumFractionDigits;
+ } catch { return null; }
+}
+function parseRevenueMajorToMinor(value,currency) {
  if (typeof value !== "string" && typeof value !== "number") return null;
+ const digits=currencyMinorDigits(currency);
+ if(digits===null)return null;
  const raw=String(value).trim();
- if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(raw)) return null;
+ const pattern=digits===0?/^\d{1,12}$/:new RegExp("^\\d{1,12}(?:\\.\\d{1,"+digits+"})?$");
+ if(!pattern.test(raw))return null;
  const parts=raw.split(".");
  const whole=Number(parts[0]);
- const fraction=Number((parts[1]||"").padEnd(2,"0"));
- const minor=whole*100+fraction;
+ const fraction=Number((parts[1]||"").padEnd(digits,"0"));
+ const minor=whole*(10**digits)+fraction;
  return Number.isSafeInteger(minor)?minor:null;
 }
 function validRevenuePeriod(value) {
@@ -453,8 +463,8 @@ app.patch("/api/admin/revenue-recovery/actions/:id",requireDb,auth,role("owner",
 app.put("/api/admin/revenue-intelligence",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
  try {
   const b=q.body||{},periodStart=validRevenuePeriod(b.period),currency=typeof b.currency==="string"?b.currency.trim().toUpperCase():"";
-  const actualRevenueMinor=parseRevenueMajorToMinor(b.actualRevenue);
-  const achievableRevenueMinor=parseRevenueMajorToMinor(b.achievableRevenue);
+  const actualRevenueMinor=parseRevenueMajorToMinor(b.actualRevenue,currency);
+  const achievableRevenueMinor=parseRevenueMajorToMinor(b.achievableRevenue,currency);
   const actualSource=typeof b.actualSource==="string"?b.actualSource.trim():"";
   const estimateBasis=typeof b.estimateBasis==="string"?b.estimateBasis.trim():"";
   if(!periodStart||!/^[A-Z]{3}$/.test(currency)||actualRevenueMinor===null||achievableRevenueMinor===null||achievableRevenueMinor<=0||actualSource.length<5||actualSource.length>300||estimateBasis.length<5||estimateBasis.length>500) {

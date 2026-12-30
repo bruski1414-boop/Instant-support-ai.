@@ -90,5 +90,5 @@ This API does not connect to a hotel's PMS or accounting platform, automatically
 
 - `GET /api/revenue/report?period=YYYY-MM` returns a saved month for the selected authenticated workspace.
 - `PUT /api/revenue/report` is owner/admin only. It records actual revenue in minor units, currency, a named finance/PMS source reference, and a documented achievable-revenue estimate with its basis.
-- The API records the authenticated manager and timestamp in the tenant audit log. The named source is a manager-entered reference; this prototype does not independently validate the report or connect to a live PMS/accounting provider.
+- The API records the authenticated manager, figures, source reference and timestamp in the tenant audit log. PostgreSQL also enforces owner/admin-only inserts and updates, tenant isolation, and blocks deletion. The named source is a manager-entered reference; this prototype does not independently validate the report or connect to a live PMS/accounting provider.
 - The percentage is actual revenue divided by the hotel's documented achievable estimate. It is not a guaranteed maximum or a prediction. The dashboard must label the source as manager-entered until an approved integration independently reconciles it.

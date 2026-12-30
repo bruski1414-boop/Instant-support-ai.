@@ -22,6 +22,8 @@ test("calculates progress and gap using integer minor currency units", () => {
   assert.equal(report.gapMinor, 35000000);
   assert.equal(report.aboveTargetMinor, 0);
   assert.equal(report.status, "below_target");
+  assert.equal(report.enquiries, 20);
+  assert.equal(report.conversions, 3);
 });
 test("handles zero revenue and targets exceeded without capping progress", () => {
   const zero = buildRevenueIntelligence(input({ actualRevenueMinor: 0 }));
@@ -70,6 +72,8 @@ test("rejects invalid period, currency, amounts and undocumented estimates", () 
   assert.throws(() => buildRevenueIntelligence(input({ actualRevenueMinor: Number.MAX_SAFE_INTEGER + 1 })), /actualRevenueMinor/);
   assert.throws(() => buildRevenueIntelligence(input({ estimateBasis: " " })), /estimateBasis/);
   assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: [] })), /offerMetrics/);
+  assert.throws(() => buildRevenueIntelligence(input({ productionPmsConnected: "yes" })), /productionPmsConnected/);
+  assert.throws(() => buildRevenueIntelligence(input({ productionPmsConnected: 1 })), /productionPmsConnected/);
 });
 
 test("does not invent offer-catalogue or PMS connection findings when those metrics are unavailable", () => {
@@ -82,6 +86,8 @@ test("does not invent offer-catalogue or PMS connection findings when those metr
   assert.ok(!report.recommendations.some(x => x.id === "inspect-offer-enquiries"));
   assert.equal(report.activeOffers, null);
   assert.equal(report.staleOffers, null);
+  assert.equal(report.enquiries, null);
+  assert.equal(report.conversions, null);
 });
 
 test("reports unavailable offer counts as unknown rather than zero", () => {

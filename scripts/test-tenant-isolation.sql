@@ -239,7 +239,7 @@ BEGIN
     RAISE EXCEPTION 'tenant B unexpectedly read tenant A privacy approval';
   END IF;
   PERFORM set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
-END $;
+END $veyra$;
 
 -- Revenue Intelligence: exercise real runtime-role tenant isolation, lifecycle
 -- guards, optimistic versions, verification requirements and append-only history.
@@ -263,7 +263,7 @@ INSERT INTO revenue_opportunity_events (
   'created','identified','Synthetic CI fixture.'
 );
 
-DO $
+DO $veyra$
 DECLARE v_opportunity_id uuid := '66666666-6666-4666-8666-666666666666';
 BEGIN
   IF (SELECT count(*) FROM revenue_opportunities) <> 1 THEN
@@ -343,9 +343,9 @@ BEGIN
     RAISE EXCEPTION 'tenant B unexpectedly read tenant A revenue records';
   END IF;
   PERFORM set_config('app.tenant_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',true);
-END $;
+END $veyra$;
 
-DO $
+DO $veyra$
 DECLARE visible_count integer;
 BEGIN
   SELECT count(*) INTO visible_count FROM conversations;

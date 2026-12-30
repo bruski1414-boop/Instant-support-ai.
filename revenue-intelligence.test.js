@@ -1,0 +1,69 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { buildRevenueIntelligence } = require("./revenue-intelligence");
+
+function input(overrides = {}) {
+  return {
+    period: "2026-12", currency: "EUR",
+    actualRevenueMinor: 65000000, achievableRevenueMinor: 100000000,
+    actualSource: "Reconciled hotel finance report",
+    estimateBasis: "Seasonally adjusted budget and sellable capacity",
+    activeOffers: 3, staleOffers: 1,
+    offerMetrics: { enquiries: 20, conversions: 3 },
+    productionPmsConnected: false,
+    ...overrides
+  };
+}
+
+test("calculates progress and gap using integer minor currency units", () => {
+  const report = buildRevenueIntelligence(input());
+  assert.equal(report.progressPercent, 65);
+  assert.equal(report.gapMinor, 35000000);
+  assert.equal(report.aboveTargetMinor, 0);
+  assert.equal(report.status, "below_target");
+});
+test("handles zero revenue and targets exceeded without capping progress", () => {
+  const zero = buildRevenueIntelligence(input({ actualRevenueMinor: 0 }));
+  assert.equal(zero.progressPercent, 0);
+  assert.equal(zero.gapMinor, 100000000);
+  const above = buildRevenueIntelligence(input({ actualRevenueMinor: 125000000 }));
+  assert.equal(above.progressPercent, 125);
+  assert.equal(above.gapMinor, 0);
+  assert.equal(above.aboveTargetMinor, 25000000);
+  assert.equal(above.status, "at_or_above_target");
+});
+test("adds a recovery plan at or below 65 percent only", () => {
+  const at = buildRevenueIntelligence(input({ actualRevenueMinor: 65000000 }));
+  const above = buildRevenueIntelligence(input({ actualRevenueMinor: 65100000 }));
+  assert.ok(at.recommendations.some(x => x.id === "launch-revenue-recovery-plan"));
+  assert.ok(!above.recommendations.some(x => x.id === "launch-revenue-recovery-plan"));
+});
+test("ranks evidence-backed actions and never invents uplift", () => {
+  const report = buildRevenueIntelligence(input());
+  assert.equal(report.recommendations[0].id, "decompose-revenue-gap");
+  assert.equal(report.recommendations[1].id, "launch-revenue-recovery-plan");
+  assert.equal(report.recommendations[2].id, "review-offer-conversion");
+  assert.ok(report.recommendations.every(x => /Not quantified|Improves/.test(x.expectedImpact)));
+  assert.ok(report.limitations.some(x => x.includes("not an absolute maximum")));
+});
+test("does not count enquiries as sales or stale offers as valid inventory", () => {
+  assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: { enquiries: 2, conversions: 3 } })), /cannot exceed/);
+  assert.throws(() => buildRevenueIntelligence(input({ activeOffers: 1, staleOffers: 2 })), /Stale offers/);
+});
+test("handles clean offer data and a connected production PMS", () => {
+  const report = buildRevenueIntelligence(input({
+    staleOffers: 0, offerMetrics: { enquiries: 20, conversions: 8 },
+    productionPmsConnected: true
+  }));
+  assert.ok(report.recommendations.some(x => x.id === "inspect-offer-enquiries"));
+  assert.ok(!report.recommendations.some(x => x.id === "connect-revenue-source"));
+});
+test("rejects invalid period, currency, amounts and undocumented estimates", () => {
+  assert.throws(() => buildRevenueIntelligence(input({ currency: "EURO" })), /currency/);
+  assert.throws(() => buildRevenueIntelligence(input({ period: "2026-13" })), /period/);
+  assert.throws(() => buildRevenueIntelligence(input({ achievableRevenueMinor: 0 })), /achievableRevenueMinor/);
+  assert.throws(() => buildRevenueIntelligence(input({ actualRevenueMinor: Number.MAX_SAFE_INTEGER + 1 })), /actualRevenueMinor/);
+  assert.throws(() => buildRevenueIntelligence(input({ estimateBasis: " " })), /estimateBasis/);
+  assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: [] })), /offerMetrics/);
+});

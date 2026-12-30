@@ -25,7 +25,6 @@ async function getRevenueReport(client, tenantId, period) {
     actualRevenueMinor: Number(row.actual_revenue_minor),
     achievableRevenueMinor: Number(row.achievable_revenue_minor),
     actualSource: row.actual_source, estimateBasis: row.estimate_basis,
-    activeOffers: 0, staleOffers: 0, offerMetrics: { enquiries: 0, conversions: 0 },
     productionPmsConnected: false,
   });
   return { ...report, sourceCheckedAt: row.source_checked_at, updatedAt: row.updated_at };

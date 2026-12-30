@@ -85,3 +85,10 @@ The server supplies the verification timestamp. A verified transition requires a
 ## Not yet included
 
 This API does not connect to a hotel's PMS or accounting platform, automatically discover missed revenue, or prove a claimed recovery. A named source is recorded when an authorised staff member submits a verification; independent connector authentication and reconciliation remain separate integration work. The current endpoints are an application API foundation, not a completed dashboard experience or production certification.
+
+## Monthly report API
+
+- `GET /api/revenue/report?period=YYYY-MM` returns a saved month for the selected authenticated workspace.
+- `PUT /api/revenue/report` is owner/admin only. It records actual revenue in minor units, currency, a named finance/PMS source reference, and a documented achievable-revenue estimate with its basis.
+- The API records the authenticated manager and timestamp in the tenant audit log. The named source is a manager-entered reference; this prototype does not independently validate the report or connect to a live PMS/accounting provider.
+- The percentage is actual revenue divided by the hotel's documented achievable estimate. It is not a guaranteed maximum or a prediction. The dashboard must label the source as manager-entered until an approved integration independently reconciles it.

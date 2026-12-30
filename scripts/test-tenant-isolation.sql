@@ -97,7 +97,7 @@ INSERT INTO booking_recovery_leases (
 
 -- A duplicate in the same tenant/provider namespace must fail, while another
 -- provider namespace may legitimately reuse the same opaque event ID.
-DO $$
+DO $veyra$
 BEGIN
   BEGIN
     INSERT INTO booking_events (
@@ -153,7 +153,7 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     NULL;
   END;
-END $$;
+END $veyra$;
 
 INSERT INTO tenant_integrations (tenant_id, provider, secret_ciphertext, secret_iv, secret_auth_tag) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'slack', 'ciphertext', '1234567890123456', '123456789012345678901234');
@@ -164,7 +164,7 @@ INSERT INTO tenant_widget_settings (tenant_id, allowed_origins) VALUES
 
 SET ROLE veyra_runtime_test;
 
-DO $$
+DO $veyra$
 DECLARE visible_count integer;
 BEGIN
   IF (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) THEN
@@ -174,15 +174,15 @@ BEGIN
   IF visible_count <> 0 THEN
     RAISE EXCEPTION 'tenant context missing but % conversations visible', visible_count;
   END IF;
-END $$;
+END $veyra$;
 
 SELECT set_config('app.login_email', 'owner@example.test', true);
-DO $$
+DO $veyra$
 BEGIN
   IF (SELECT count(*) FROM auth_credentials) <> 1 THEN
     RAISE EXCEPTION 'email-scoped credential lookup should return exactly one row';
   END IF;
-END $$;
+END $veyra$;
 SELECT set_config('app.login_email', '', true);
 SELECT set_config('app.user_id', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
 SELECT set_config('app.tenant_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
@@ -194,7 +194,7 @@ VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'guest_conversation_processing',
    'v1', repeat('a', 64), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
 
-DO $$
+DO $veyra$
 DECLARE approval_id uuid;
 BEGIN
   SELECT id INTO approval_id FROM tenant_privacy_approvals
@@ -519,7 +519,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL; -- Expected: RLS WITH CHECK rejected tenant B.
   END;
-END $$;
+END $veyra$;
 ROLLBACK;
 
 RESET ROLE;

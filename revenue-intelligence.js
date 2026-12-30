@@ -35,6 +35,9 @@ function buildRevenueIntelligence(input) {
     ? integer(offerMetrics.conversions, "offerMetrics.conversions", { max: 100000000 }) : null;
   const activeOffers = input.activeOffers === undefined ? null : integer(input.activeOffers, "activeOffers", { max: 100000000 });
   const staleOffers = input.staleOffers === undefined ? null : integer(input.staleOffers, "staleOffers", { max: 100000000 });
+  if (input.productionPmsConnected !== undefined && typeof input.productionPmsConnected !== "boolean") {
+    throw new TypeError("productionPmsConnected must be a boolean when provided.");
+  }
   if (enquiries !== null && conversions !== null && conversions > enquiries) throw new RangeError("Offer conversions cannot exceed enquiries.");
   if (activeOffers !== null && staleOffers !== null && staleOffers > activeOffers) throw new RangeError("Stale offers cannot exceed active offers.");
 
@@ -111,6 +114,8 @@ function buildRevenueIntelligence(input) {
     status: gapMinor > 0 ? "below_target" : "at_or_above_target",
     actualSource, estimateBasis,
     estimateType: "hotel_entered_achievable_revenue_estimate",
+    enquiries,
+    conversions,
     activeOffers,
     staleOffers,
     recommendations: Object.freeze(recommendations.map(item => Object.freeze(item))),

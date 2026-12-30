@@ -1,6 +1,6 @@
 # PMS provider onboarding decision
 
-Last reviewed: 15 November 2026
+Last reviewed: 30 December 2026
 
 ## Decision
 
@@ -30,6 +30,28 @@ The provider-independent adapter contract, normalized availability/booking types
 There is **no production vendor adapter connected**. The built-in sandbox adapter is an interface test only. It does not return live room availability or create reservations. No hotel PMS credentials have been collected or stored.
 
 The PMS connections table stores only encrypted credential material plus non-secret connection metadata. The dashboard status API does not return credential ciphertext or raw provider error strings. A separate PMS_CREDENTIAL_ENCRYPTION_KEY (base64-encoded 32-byte key) must be provisioned by an authorised adult/operator before a real provider connection is configured. Never commit this key or paste it into chat.
+
+
+## Read-only sandbox behavior
+
+The built-in `sandbox` adapter can now be initialized with explicitly synthetic availability fixtures for deterministic integration tests. Each fixture is validated by the same availability normalizer used for provider responses. Fixtures are never fetched from a hotel system, do not contain guest data, and must not be presented as live availability. The adapter advertises no booking-write or webhook capability; booking creation remains unavailable in sandbox mode.
+
+A synthetic fixture test proves that Veyra can pass a normalized availability response through the adapter registry while rejecting malformed fixtures and keeping booking writes disabled. This is a contract test, not a vendor integration or a production connection.
+
+## Pilot provider decision record
+
+Before implementing a vendor-specific adapter, record and approve:
+
+- PMS product and edition, plus whether the hotel's environment is cloud-hosted.
+- Hotel property/environment identifier and the vendor-approved sandbox endpoint.
+- Named hotel IT/PMS administrator who authorises the integration.
+- Vendor application registration and exact minimum read-only scopes.
+- Authentication method, token expiry/refresh rules, rate limits and vendor support contact.
+- Availability semantics: room type, sellable inventory, rate plan, occupancy, currency, tax/fee treatment and business timezone.
+- Vendor sandbox test evidence, including revoked credentials, timeouts, rate limiting, stale data and malformed responses.
+- Data minimisation review confirming that guest profiles, payment details and reservation-write scopes are not requested for the first read-only milestone.
+
+Do not start a real adapter against guessed endpoints or credentials. The pilot hotel and its authorised administrator must identify the actual PMS and sponsor the vendor sandbox first.
 
 ## Official references
 

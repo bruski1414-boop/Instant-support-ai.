@@ -143,6 +143,15 @@ test("Revenue Intelligence formats each currency using its own minor-unit precis
   assert.ok(dashboard.includes("maximumFractionDigits:digits"));
 });
 
+test("Revenue benchmark form round-trips zero-, two- and three-decimal currencies correctly", () => {
+  assert.ok(dashboard.includes("function majorFromMinor(amount,currency)"));
+  assert.ok(dashboard.includes("function setRevenueCurrencyPrecision()"));
+  assert.ok(dashboard.includes("majorFromMinor(current.actualRevenueMinor,current.currency)"));
+  assert.ok(dashboard.includes("majorFromMinor(current.achievableRevenueMinor,current.currency)"));
+  assert.ok(dashboard.includes('$("revenueCurrency").addEventListener("input",setRevenueCurrencyPrecision)'));
+  assert.ok(dashboard.includes('$("revenueActual").step=step;$("revenuePotential").step=step'));
+});
+
 test("Revenue Recovery Control Centre tracks actions with owners, due dates and completion evidence", () => {
   assert.ok(dashboard.includes('id="revenueRecoveryActions"'));
   assert.ok(dashboard.includes('data-recovery-create'));

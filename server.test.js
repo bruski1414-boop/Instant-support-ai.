@@ -60,7 +60,7 @@ function mockReadyDatabasePool(options = {}) {
   const tables = [
     "organizations", "users", "memberships", "user_sessions", "auth_credentials",
     "knowledge_documents", "conversations", "messages", "audit_events",
-    "tenant_integrations", "tenant_widget_settings", "tasks", "task_events", "booking_operations", "booking_events", "booking_payment_sessions", "hotel_deposit_policies", "tenant_privacy_approvals", "revenue_opportunities", "revenue_opportunity_events",
+    "tenant_integrations", "tenant_widget_settings", "tasks", "task_events", "booking_operations", "booking_events", "booking_payment_sessions", "hotel_deposit_policies", "tenant_privacy_approvals", "revenue_opportunities", "revenue_opportunity_events", "revenue_periods",
   ];
   return {
     async query(sql) {

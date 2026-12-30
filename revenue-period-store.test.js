@@ -20,10 +20,22 @@ test("reads only the requested tenant and month and calculates 65 percent",async
  assert.equal(result.progressPercent,65);assert.equal(result.gapMinor,3500000);
  assert.deepEqual(client.calls[0].values,[tenantId,"2026-12"]);
 });
-test("rejects invalid tenant and reporting month before querying",async()=>{\n const client=mock([]);\n await assert.rejects(()=>getRevenueReport(client,"not-a-uuid","2026-12"),/Tenant ID/);\n await assert.rejects(()=>getRevenueReport(client,tenantId,"2026-13"),/YYYY-MM/);\n assert.equal(client.calls.length,0);\n});\ntest("returns null when no monthly source record exists",async()=>{
+test("rejects invalid tenant and reporting month before querying",async()=>{
+ const client=mock([]);
+ await assert.rejects(()=>getRevenueReport(client,"not-a-uuid","2026-12"),/Tenant ID/);
+ await assert.rejects(()=>getRevenueReport(client,tenantId,"2026-13"),/YYYY-MM/);
+ assert.equal(client.calls.length,0);
+});
+test("returns null when no monthly source record exists",async()=>{
  const client=mock([{rows:[]}]);assert.equal(await getRevenueReport(client,tenantId,"2026-12"),null);
 });
-test("rejects invalid actor and source-check timestamps before writing",async()=>{\n const client=mock([]);\n await assert.rejects(()=>saveRevenuePeriod(client,{tenantId,actorUserId:"bad",role:"owner",input,sourceCheckedAt:"2026-12-30T10:00:00.000Z"}),/Actor user ID/);\n await assert.rejects(()=>saveRevenuePeriod(client,{tenantId,actorUserId,role:"owner",input,sourceCheckedAt:"not-a-time"}),/UTC ISO timestamp/);\n assert.equal(client.calls.length,0);\n});\ntest("only managers can save and save writes audit in the same transaction",async()=>{
+test("rejects invalid actor and source-check timestamps before writing",async()=>{
+ const client=mock([]);
+ await assert.rejects(()=>saveRevenuePeriod(client,{tenantId,actorUserId:"bad",role:"owner",input,sourceCheckedAt:"2026-12-30T10:00:00.000Z"}),/Actor user ID/);
+ await assert.rejects(()=>saveRevenuePeriod(client,{tenantId,actorUserId,role:"owner",input,sourceCheckedAt:"not-a-time"}),/UTC ISO timestamp/);
+ assert.equal(client.calls.length,0);
+});
+test("only managers can save and save writes report plus audit records",async()=>{
  const denied=mock([]);assert.deepEqual(await saveRevenuePeriod(denied,{tenantId:tenantId,actorUserId:actorUserId,role:"staff",input,sourceCheckedAt:"2026-12-30T10:00:00Z"}),{forbiddenRole:true});assert.equal(denied.calls.length,0);
  const row={period:"2026-12",currency:"THB",actual_revenue_minor:"6500000",achievable_revenue_minor:"10000000",actual_source:input.actualSource,estimate_basis:input.estimateBasis,source_checked_at:"2026-12-30T10:00:00Z"};
  const client=mock([{rows:[row]},{rows:[]}]);const result=await saveRevenuePeriod(client,{tenantId:tenantId,actorUserId:actorUserId,role:"owner",input,sourceCheckedAt:"2026-12-30T10:00:00.000Z"});

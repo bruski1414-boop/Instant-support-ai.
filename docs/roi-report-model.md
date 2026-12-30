@@ -36,3 +36,7 @@
 ## Integration blockers
 
 Before this model can feed an owner dashboard, a named PMS/payment adapter must authenticate provider events, map stable event IDs and reservation/payment references, distinguish booking confirmation from settled payment, handle cancellation/refund/reversal lifecycle events, and persist evidence with organization-scoped deduplication and audit records. Database transaction and tenant-isolation integration tests are still required. The current repository does not have a verified live provider connection, and this change intentionally creates none.
+
+### Refund identity and webhook redelivery
+
+Refund idempotency is keyed by the provider refund reference and its immutable financial details, not solely by a webhook delivery ID. If the same refund is redelivered under a different event ID with identical booking, payment, amount, currency, status and provider timestamp, it is treated as an already-recorded refund. Reuse of an event ID or refund reference with conflicting financial details is rejected. This prevents a harmless provider redelivery from becoming a second refund while preserving collision detection.

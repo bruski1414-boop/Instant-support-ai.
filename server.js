@@ -15,6 +15,7 @@ const { amountToMinorUnits, calculateDeposit, validateDepositPolicyInput } = req
 const { validateBookingIntake } = require("./booking-operation-input");
 const { checkTenantPrivacyApproval, validatePrivacyApprovalRequest, validatePrivacyRevocationRequest } = require("./tenant-privacy-approval");
 const { listOpportunities, createOpportunity, transitionOpportunity, getOpportunity } = require("./revenue-opportunity-store");
+const { getRevenueReport, saveRevenuePeriod } = require("./revenue-period-store");
 
 function shouldEscalate(text) {
   const value = String(text || "");
@@ -663,6 +664,38 @@ function createApp(options = {}) {
       if (scoped.result.notFound) return res.status(404).json({ error: "Booking not found." });
       return res.json(scoped.result);
     } catch (error) { return workspaceFailure(res, error, "Veyra booking detail failed:"); }
+  });
+
+  // Monthly revenue report: actuals with named source, hotel-entered achievable target.
+  app.get("/api/revenue/report", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const period = typeof req.query.period === "string" ? req.query.period : "";
+    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) return res.status(400).json({ error: "Provide a reporting month in YYYY-MM format." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        return getRevenueReport(client, tenantId, period);
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result?.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view revenue reports." });
+      if (!scoped.result) return res.status(404).json({ error: "No monthly revenue record exists for this period. An owner or admin must enter a reconciled source and documented target." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra monthly revenue report failed:"); }
+  });
+
+  app.put("/api/revenue/report", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const body = req.body || {};
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) =>
+        saveRevenuePeriod(client, { tenantId, actorUserId: req.auth.user.id, role, input: body, sourceCheckedAt: new Date().toISOString() }));
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Only workspace owners and admins can update monthly revenue reports." });
+      return res.json(scoped.result);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return res.status(400).json({ error: error.message });
+      return workspaceFailure(res, error, "Veyra monthly revenue report save failed:");
+    }
   });
 
   // Revenue Intelligence: authenticated, tenant-scoped opportunities and auditable recovery workflow.

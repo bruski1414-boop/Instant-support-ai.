@@ -99,7 +99,7 @@ test("reports unavailable offer counts as unknown rather than zero", () => {
   assert.equal(report.staleOffers, null);
   assert.ok(report.recommendations.some(x => x.id === "connect-revenue-source"));
 });
-test("rounds progress to one decimal without capping above-target results", () => {
+test("rounds progress to one decimal and keeps the exact integer gap", () => {
   const report = buildRevenueIntelligence(input({
     actualRevenueMinor: 33333,
     achievableRevenueMinor: 100000,

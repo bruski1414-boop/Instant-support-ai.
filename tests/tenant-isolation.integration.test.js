@@ -229,6 +229,21 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     const saved=await saveRevenueTarget(session,currency);
     assert.equal(saved.status,200,"valid currency-specific revenue targets should save");
   }
+  const savePrecisionTarget=(currency,actualRevenue,achievableRevenue)=>request("/api/admin/revenue-intelligence",{
+    method:"PUT",body:JSON.stringify({period:"2026-12",currency,actualRevenue,achievableRevenue,actualSource:"Integration test finance report",estimateBasis:"Integration test currency precision check"})
+  },alphaSession);
+  const jpyTargetResponse=await savePrecisionTarget("JPY","1200","2000");
+  assert.equal(jpyTargetResponse.status,200,"zero-decimal currencies should accept whole-unit revenue");
+  const jpyTarget=(await jpyTargetResponse.json()).record;
+  assert.equal(jpyTarget.actual_revenue_minor,"1200","JPY should store zero-decimal minor units");
+  const jpyFractionRejected=await savePrecisionTarget("JPY","1200.50","2000");
+  assert.equal(jpyFractionRejected.status,400,"JPY should reject fractional minor units");
+  const kwdTargetResponse=await savePrecisionTarget("KWD","1.234","2.000");
+  assert.equal(kwdTargetResponse.status,200,"three-decimal currencies should preserve thousandths");
+  const kwdTarget=(await kwdTargetResponse.json()).record;
+  assert.equal(kwdTarget.actual_revenue_minor,"1234","KWD should store three-decimal minor units");
+  const kwdExcessPrecision=await savePrecisionTarget("KWD","1.2345","2.000");
+  assert.equal(kwdExcessPrecision.status,400,"KWD should reject more than three fractional digits");
   const alphaRevenueResponse=await request("/api/admin/revenue-intelligence",{},alphaSession);
   assert.equal(alphaRevenueResponse.status,200);
   const alphaRevenue=await alphaRevenueResponse.json();

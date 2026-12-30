@@ -92,6 +92,18 @@ test("sandbox can return validated synthetic availability without enabling booki
     amountMinor: 24500,
     availableUnits: 2,
   }]);
+  // A caller must not be able to mutate the fixture held by the adapter.
+  rows[0].availableUnits = 999;
+  rows.push({ roomTypeId: "injected", roomTypeName: "Injected", currency: "EUR", amountMinor: 1, availableUnits: 1 });
+  assert.deepEqual(await registry.getAvailability("sandbox", {
+    checkIn: "2027-02-10", checkOut: "2027-02-12",
+  }), [{
+    roomTypeId: "synthetic-suite",
+    roomTypeName: "Synthetic Suite",
+    currency: "EUR",
+    amountMinor: 24500,
+    availableUnits: 2,
+  }]);
   assert.equal(registry.list()[0].mode, "sandbox");
   assert.equal(registry.list()[0].capabilities.booking, false);
   await assert.rejects(() => registry.createBooking("sandbox", {

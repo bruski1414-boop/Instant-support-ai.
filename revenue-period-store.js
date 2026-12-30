@@ -39,14 +39,14 @@ async function saveRevenuePeriod(client, { tenantId, actorUserId, role, input, s
   );
   await client.query(
     "INSERT INTO audit_events (tenant_id,actor_user_id,action,resource_type,metadata) VALUES ($1,$2,'revenue_period.saved','revenue_period',$3::jsonb)",
-    [tenantId,actorUserId,JSON.stringify({period:value.period,currency:value.currency,source_checked_at:sourceCheckedAt})],
+    [tenantId,actorUserId,JSON.stringify({period:value.period,currency:value.currency,actual_revenue_minor:value.actualRevenueMinor,achievable_revenue_minor:value.achievableRevenueMinor,actual_source:value.actualSource,estimate_basis:value.estimateBasis,recorded_at:sourceCheckedAt})],
   );
   const row=saved.rows[0];
   return { report: buildRevenueIntelligence({
     period:String(row.period).trim(),currency:row.currency.trim(),
     actualRevenueMinor:Number(row.actual_revenue_minor),achievableRevenueMinor:Number(row.achievable_revenue_minor),
     actualSource:row.actual_source,estimateBasis:row.estimate_basis,
-    activeOffers:0,staleOffers:0,offerMetrics:{enquiries:0,conversions:0},productionPmsConnected:false,
+    
   }), sourceCheckedAt:row.source_checked_at,updatedAt:row.updated_at };
 }
 module.exports={getRevenueReport,saveRevenuePeriod,validateRevenuePeriodInput:validate};

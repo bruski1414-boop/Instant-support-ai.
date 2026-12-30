@@ -125,6 +125,14 @@ async function run() {
     await recordVerifiedRefund(pool,organizationA,"testpay",refundEvidence),
     { accepted:false,duplicate:true },
   );
+  // A provider may redeliver the same financial refund under a new webhook
+  // delivery ID. The stable refund ID and identical financial details remain idempotent.
+  assert.deepEqual(
+    await recordVerifiedRefund(pool,organizationA,"testpay",{
+      ...refundEvidence,eventId:"evt_refund_retry_delivery_" + tag,
+    }),
+    { accepted:false,duplicate:true },
+  );
   const afterRefund = await getPaymentReconciliation(pool,organizationA,created.id);
   assert.equal(afterRefund.refunds.length,1);
   assert.equal(afterRefund.refundedMinor,50000);

@@ -6,7 +6,7 @@ function requireUuid(value, label) {
   if (typeof value !== "string" || !UUID.test(value)) throw new TypeError(`${label} must be a valid UUID.`);
 }
 function requireTimestamp(value) {
-  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value) {
     throw new TypeError("Source check time must be a valid UTC ISO timestamp.");
   }
 }
@@ -24,7 +24,7 @@ function validate(input) {
 }
 async function getRevenueReport(client, tenantId, period) {
   requireUuid(tenantId, "Tenant ID");
-  if (typeof period !== "string" || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("Period must use YYYY-MM format.");
+  if (typeof period !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("Period must use YYYY-MM format.");
   const result = await client.query(
     "SELECT period,currency,actual_revenue_minor,achievable_revenue_minor,actual_source,estimate_basis,source_checked_at,updated_at FROM revenue_periods WHERE tenant_id=$1 AND period=$2",
     [tenantId, period],

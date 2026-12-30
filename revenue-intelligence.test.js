@@ -99,3 +99,23 @@ test("reports unavailable offer counts as unknown rather than zero", () => {
   assert.equal(report.staleOffers, null);
   assert.ok(report.recommendations.some(x => x.id === "connect-revenue-source"));
 });
+test("rounds progress to one decimal without capping above-target results", () => {
+  const report = buildRevenueIntelligence(input({
+    actualRevenueMinor: 33333,
+    achievableRevenueMinor: 100000,
+    activeOffers: 0,
+    staleOffers: 0,
+    offerMetrics: { enquiries: 0, conversions: 0 },
+    productionPmsConnected: true
+  }));
+  assert.equal(report.progressPercent, 33.3);
+  assert.equal(report.gapMinor, 66667);
+});
+
+test("returns immutable report and recommendation collections", () => {
+  const report = buildRevenueIntelligence(input());
+  assert.ok(Object.isFrozen(report));
+  assert.ok(Object.isFrozen(report.recommendations));
+  assert.ok(report.recommendations.every(Object.isFrozen));
+  assert.ok(Object.isFrozen(report.limitations));
+});

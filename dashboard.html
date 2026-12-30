@@ -418,7 +418,8 @@ document.getElementById("revenueReportForm").addEventListener("submit",async eve
   catch(error){feedback.textContent=String(error.message||"Could not save report.");}
   finally{button.disabled=false;}
 });
-\nasync function loadRevenueOpportunities(){
+
+async function loadRevenueOpportunities(){
   const list=document.getElementById("revenueOpportunityList"),feedback=document.getElementById("revenueFeedback");
   if(!activeWorkspaceId){list.textContent="Select a workspace to load revenue opportunities.";return;}
   list.textContent="Loading tenant-scoped opportunities…";
@@ -487,7 +488,8 @@ document.getElementById("revenueCreateForm").addEventListener("submit",async eve
   finally{button.disabled=false;}
 });
 document.getElementById("revenueRefresh").addEventListener("click",loadRevenueOpportunities);
-\ndocument.getElementById("refreshBookings").addEventListener("click",loadBookings);
+
+document.getElementById("refreshBookings").addEventListener("click",loadBookings);
 document.getElementById("bookingStateFilter").addEventListener("change",()=>{bookingCursorStack=[null];bookingPageIndex=0;document.getElementById("bookingDetail").replaceChildren();loadBookings();});
 document.getElementById("bookingNext").addEventListener("click",()=>{if(!bookingNextCursor)return;bookingCursorStack=bookingCursorStack.slice(0,bookingPageIndex+1);bookingCursorStack.push(bookingNextCursor);bookingPageIndex++;loadBookings();});
 document.getElementById("bookingPrevious").addEventListener("click",()=>{if(bookingPageIndex<1)return;bookingPageIndex--;loadBookings();});

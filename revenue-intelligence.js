@@ -35,6 +35,12 @@ function buildRevenueIntelligence(input) {
     ? integer(offerMetrics.conversions, "offerMetrics.conversions", { max: 100000000 }) : null;
   const activeOffers = input.activeOffers === undefined ? null : integer(input.activeOffers, "activeOffers", { max: 100000000 });
   const staleOffers = input.staleOffers === undefined ? null : integer(input.staleOffers, "staleOffers", { max: 100000000 });
+  if ((enquiries === null) !== (conversions === null)) {
+    throw new TypeError("Enquiries and conversions must be provided together.");
+  }
+  if ((activeOffers === null) !== (staleOffers === null)) {
+    throw new TypeError("Active and stale offer counts must be provided together.");
+  }
   if (input.productionPmsConnected !== undefined && typeof input.productionPmsConnected !== "boolean") {
     throw new TypeError("productionPmsConnected must be a boolean when provided.");
   }

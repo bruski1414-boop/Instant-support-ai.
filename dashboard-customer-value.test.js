@@ -144,6 +144,8 @@ test("Revenue Recovery Control Centre tracks actions with owners, due dates and 
   assert.ok(dashboard.includes('name="assignedTo"'));
   assert.ok(dashboard.includes('name="dueAt"'));
   assert.ok(dashboard.includes('name="outcomeNote"'));
+  assert.ok(dashboard.includes('data-evidence-strength'));
+  assert.ok(dashboard.includes('Evidence strength: '));
   assert.ok(dashboard.includes('/api/admin/revenue-recovery/actions'));
 });
 

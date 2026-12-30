@@ -52,7 +52,7 @@ Do not label a figure “live”, “verified” or “reconciled” unless the 
 
 ## Revenue Recovery Control Centre
 
-The recovery layer turns a recommendation into a tenant-scoped staff action with a period, currency, priority, due date, status and evidence snapshot. An action can be pending, in progress, completed or dismissed. Marking it completed requires an outcome note. Completion means the follow-up was recorded; it does not mean revenue was recovered.
+The recovery layer turns a recommendation into a tenant-scoped staff action with a period, currency, priority, assigned active hotel-team member, due date, status and evidence snapshot. An action can be pending, in progress, completed or dismissed. Marking it completed requires an outcome note. Completion means the follow-up was recorded; it does not mean revenue was recovered.
 
 ### Enquiry outcome definitions
 
@@ -70,6 +70,6 @@ The recovery view reports median and 95th-percentile time from staff-handoff cre
 
 - GET `/api/admin/revenue-recovery` — tenant-scoped tracked actions, enquiry outcomes and staff-handoff response evidence.
 - POST `/api/admin/revenue-recovery/actions` — create a tracked action from a recommendation.
-- PATCH `/api/admin/revenue-recovery/actions/:id` — update status, due date and outcome note. Completion requires a note.
+- PATCH `/api/admin/revenue-recovery/actions/:id` — update status, assigned team member, due date and outcome note. Completion requires a note.
 
 The authenticated organisation is always taken from the session. The action endpoints are owner/admin only, and every read/update filters by the authenticated organisation. There is no automatic price, inventory, booking or payment action.

@@ -25,8 +25,8 @@ function validateCreateInput(input) {
 async function listOpportunities(client, tenantId, { status = "", ownerUserId = "", limit = 50 } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new TypeError("Limit must be between 1 and 100.");
   const result = await client.query(
-    "SELECT id,title,evidence,owner_user_id,due_date,status,estimated_impact_minor,verified_revenue_minor,currency,verification_source,verified_at,version,created_at,updated_at FROM revenue_opportunities WHERE tenant_id=$1 AND ($2='' OR status=$2) AND ($3='' OR owner_user_id=$3::uuid) ORDER BY CASE WHEN status IN ('identified','approved','in_progress','awaiting_verification') THEN 0 ELSE 1 END,due_date ASC,updated_at DESC,id DESC LIMIT $4",
-    [tenantId, status, ownerUserId, limit],
+    "SELECT id,title,evidence,owner_user_id,due_date,status,estimated_impact_minor,verified_revenue_minor,currency,verification_source,verified_at,version,created_at,updated_at FROM revenue_opportunities WHERE tenant_id=$1 AND ($2='' OR status=$2) AND ($3::uuid IS NULL OR owner_user_id=$3::uuid) ORDER BY CASE WHEN status IN ('identified','approved','in_progress','awaiting_verification') THEN 0 ELSE 1 END,due_date ASC,updated_at DESC,id DESC LIMIT $4",
+    [tenantId, status, ownerUserId || null, limit],
   );
   return result.rows;
 }

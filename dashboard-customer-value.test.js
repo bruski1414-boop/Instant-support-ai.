@@ -151,6 +151,8 @@ test("Revenue Recovery Control Centre tracks actions with owners, due dates and 
 
 test("Revenue Recovery distinguishes confirmed no-sale outcomes from lost revenue and limits response-time claims", () => {
   assert.ok(dashboard.includes('id="revenueRecoveryEvidence"'));
+  assert.ok(dashboard.includes("Additional-service offer outcomes by category"));
+  assert.ok(dashboard.includes("Room bookings and booking-channel revenue require an authorised PMS/finance source"));
   assert.ok(dashboard.includes('Closed · no sale'));
   assert.ok(dashboard.includes('not a verified lost-revenue amount'));
   assert.ok(dashboard.includes('These timings cover staff handoffs only, not all guest enquiries.'));

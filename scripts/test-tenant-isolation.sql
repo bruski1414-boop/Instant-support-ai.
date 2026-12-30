@@ -264,7 +264,7 @@ INSERT INTO revenue_opportunity_events (
 );
 
 DO $
-DECLARE opportunity_id uuid := '66666666-6666-4666-8666-666666666666';
+DECLARE v_opportunity_id uuid := '66666666-6666-4666-8666-666666666666';
 BEGIN
   IF (SELECT count(*) FROM revenue_opportunities) <> 1 THEN
     RAISE EXCEPTION 'tenant A should see exactly one revenue opportunity';
@@ -276,7 +276,7 @@ BEGIN
   -- The database must reject skipped transitions, same-state edits and bad versions.
   BEGIN
     UPDATE revenue_opportunities SET status='in_progress', version=2
-      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
+      WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=v_opportunity_id;
     RAISE EXCEPTION 'skipped revenue opportunity transition unexpectedly succeeded';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM = 'skipped revenue opportunity transition unexpectedly succeeded' THEN RAISE; END IF;
@@ -306,7 +306,7 @@ BEGIN
 
   BEGIN
     UPDATE revenue_opportunities
-      SET status='verified', version=5, verified_revenue_minor=120000,
+      SET status='verified', version=5, currency='USD', verified_revenue_minor=120000,
           verification_source='Synthetic PMS export', verified_at=now(), updated_at=now()
       WHERE tenant_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND id=opportunity_id;
     RAISE EXCEPTION 'verification without a matching currency unexpectedly succeeded';
@@ -332,12 +332,12 @@ BEGIN
 
   BEGIN
     UPDATE revenue_opportunity_events SET note='tampered'
-      WHERE opportunity_id=opportunity_id;
+      WHERE revenue_opportunity_events.opportunity_id=v_opportunity_id;
     RAISE EXCEPTION 'revenue opportunity event unexpectedly updated';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
-    DELETE FROM revenue_opportunity_events WHERE opportunity_id=opportunity_id;
+    DELETE FROM revenue_opportunity_events WHERE revenue_opportunity_events.opportunity_id=v_opportunity_id;
     RAISE EXCEPTION 'revenue opportunity event unexpectedly deleted';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;

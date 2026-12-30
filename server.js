@@ -372,7 +372,7 @@ r.json({periodDays:30,metrics:metrics.rows[0],topics:intents.rows,handoffTopics:
 function parseRevenueMajorToMinor(value) {
  if (typeof value !== "string" && typeof value !== "number") return null;
  const raw=String(value).trim();
- if (!/^\\d{1,12}(?:\\.\\d{1,2})?$/.test(raw)) return null;
+ if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(raw)) return null;
  const parts=raw.split(".");
  const whole=Number(parts[0]);
  const fraction=Number((parts[1]||"").padEnd(2,"0"));
@@ -380,23 +380,20 @@ function parseRevenueMajorToMinor(value) {
  return Number.isSafeInteger(minor)?minor:null;
 }
 function validRevenuePeriod(value) {
- if(typeof value!=="string"||!/^\\d{4}-(0[1-9]|1[0-2])$/.test(value))return null;
+ if(typeof value!=="string"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))return null;
  return value+"-01";
 }
 app.get("/api/admin/revenue-intelligence",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
  try {
-  const records=await db.query("SELECT to_char(period_start,'YYYY-MM') AS period,currency,actual_revenue_minor::text,achievable_revenue_minor::text,actual_source,estimate_basis,updated_at FROM organization_revenue_targets WHERE organization_id=$1 ORDER BY period_start DESC,currency ASC LIMIT 12",[q.actor.organization_id]);
-  const [offers,offerMetrics,pms]=await Promise.all([
+  const records=await db.query("SELECT to_char(t.period_start,'YYYY-MM') AS period,t.currency,t.actual_revenue_minor::text,t.achievable_revenue_minor::text,t.actual_source,t.estimate_basis,t.updated_at,(SELECT count(*)::int FROM hotel_offer_attributions a WHERE a.organization_id=t.organization_id AND a.created_at>=t.period_start AND a.created_at<t.period_start+interval '1 month') AS enquiry_count,(SELECT count(*)::int FROM hotel_offer_attributions a WHERE a.organization_id=t.organization_id AND a.status='converted' AND a.created_at>=t.period_start AND a.created_at<t.period_start+interval '1 month') AS conversions FROM organization_revenue_targets t WHERE t.organization_id=$1 ORDER BY t.period_start DESC,t.currency ASC LIMIT 12",[q.actor.organization_id]);
    db.query("SELECT count(*) FILTER(WHERE status='active' AND expires_at>now())::int AS active_offers,count(*) FILTER(WHERE status='active' AND expires_at>now() AND (availability_status<>'available' OR availability_verified_at IS NULL OR availability_verified_at<now()-interval '15 minutes'))::int AS stale_offers FROM hotel_offers WHERE organization_id=$1",[q.actor.organization_id]),
-   db.query("SELECT count(*)::int AS enquiries,count(*) FILTER(WHERE status='converted')::int AS conversions FROM hotel_offer_attributions WHERE organization_id=$1 AND created_at>=date_trunc('month',now()) AND created_at<date_trunc('month',now())+interval '1 month'",[q.actor.organization_id]),
    db.query("SELECT EXISTS(SELECT 1 FROM pms_connections WHERE organization_id=$1 AND mode='production' AND status='connected') AS connected",[q.actor.organization_id])
   ]);
   const {buildRevenueIntelligence}=require("./revenue-intelligence");
-  const metrics={enquiries:offerMetrics.rows[0].enquiries,conversions:offerMetrics.rows[0].conversions};
   const reports=records.rows.map(row=>buildRevenueIntelligence({
    period:row.period,currency:row.currency,actualRevenueMinor:Number(row.actual_revenue_minor),achievableRevenueMinor:Number(row.achievable_revenue_minor),
    actualSource:row.actual_source,estimateBasis:row.estimate_basis,activeOffers:offers.rows[0].active_offers,staleOffers:offers.rows[0].stale_offers,
-   offerMetrics:metrics,productionPmsConnected:pms.rows[0].connected
+   offerMetrics:{enquiries:row.enquiry_count,conversions:row.conversions},productionPmsConnected:pms.rows[0].connected
   }));
   r.json({reports,notice:"Actual revenue and achievable revenue are hotel-entered figures. Reconcile them with the hotel's finance or PMS records; recommendations do not predict financial uplift."});
  } catch(e) { n(e); }

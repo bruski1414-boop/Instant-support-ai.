@@ -136,3 +136,22 @@ test("conversation review displays exact knowledge evidence and source verificat
   assert.ok(dashboard.includes("e.sourceReference"));
   assert.ok(dashboard.includes("e.quote"));
 });
+
+test("Revenue Recovery Control Centre tracks actions with owners, due dates and completion evidence", () => {
+  assert.ok(dashboard.includes('id="revenueRecoveryActions"'));
+  assert.ok(dashboard.includes('data-recovery-create'));
+  assert.ok(dashboard.includes('data-recovery-action'));
+  assert.ok(dashboard.includes('name="assignedTo"'));
+  assert.ok(dashboard.includes('name="dueAt"'));
+  assert.ok(dashboard.includes('name="outcomeNote"'));
+  assert.ok(dashboard.includes('/api/admin/revenue-recovery/actions'));
+  assert.ok(dashboard.includes('Completed actions require an outcome note.'));
+});
+
+test("Revenue Recovery distinguishes confirmed no-sale outcomes from lost revenue and limits response-time claims", () => {
+  assert.ok(dashboard.includes('id="revenueRecoveryEvidence"'));
+  assert.ok(dashboard.includes('Closed · no sale'));
+  assert.ok(dashboard.includes('not a verified lost-revenue amount'));
+  assert.ok(dashboard.includes('These timings cover staff handoffs only, not all guest enquiries.'));
+  assert.ok(dashboard.includes('/api/admin/revenue-recovery'));
+});

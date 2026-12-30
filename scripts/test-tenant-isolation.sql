@@ -255,7 +255,7 @@ INSERT INTO revenue_opportunities (
   'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 );
 INSERT INTO revenue_opportunity_events (
-  tenant_id,v_opportunity_id,actor_user_id,event_type,new_status,note
+  tenant_id,opportunity_id,actor_user_id,event_type,new_status,note
 ) VALUES (
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   '66666666-6666-4666-8666-666666666666',
@@ -322,7 +322,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'valid verified revenue transition failed'; END IF;
 
   INSERT INTO revenue_opportunity_events (
-    tenant_id,v_opportunity_id,actor_user_id,event_type,previous_status,new_status,
+    tenant_id,opportunity_id,actor_user_id,event_type,previous_status,new_status,
     verified_revenue_minor,verification_source
   ) VALUES (
     'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',v_opportunity_id,

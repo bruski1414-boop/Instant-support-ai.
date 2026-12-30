@@ -477,7 +477,8 @@ async function loadOffers(){
  }).join("")||'<div class="card empty">No offers yet. Add a hotel-approved offer above.</div>';
 }
 
-function moneyMinor(amount,currency){return (Number(amount||0)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+" "+safe(currency||"");}
+function currencyMinorDigits(currency){try{return new Intl.NumberFormat(undefined,{style:"currency",currency:String(currency||"").trim().toUpperCase()}).resolvedOptions().maximumFractionDigits;}catch{return 2;}}
+function moneyMinor(amount,currency){const digits=currencyMinorDigits(currency);return (Number(amount||0)/(10**digits)).toLocaleString(undefined,{minimumFractionDigits:digits,maximumFractionDigits:digits})+" "+safe(currency||"");}
 async function loadRevenueIntelligence(){
  const d=await api("/api/admin/revenue-intelligence");
  const reports=d.reports||[];

@@ -76,3 +76,13 @@ test("does not invent offer-catalogue or PMS connection findings when those metr
   assert.ok(!report.recommendations.some(x => x.id === "review-add-on-offers"));
   assert.ok(!report.recommendations.some(x => x.id === "connect-revenue-source"));
 });
+
+test("reports unavailable offer counts as unknown rather than zero", () => {
+  const report = buildRevenueIntelligence(input({
+    activeOffers: undefined, staleOffers: undefined, offerMetrics: undefined,
+    productionPmsConnected: false
+  }));
+  assert.equal(report.activeOffers, null);
+  assert.equal(report.staleOffers, null);
+  assert.ok(report.recommendations.some(x => x.id === "connect-revenue-source"));
+});

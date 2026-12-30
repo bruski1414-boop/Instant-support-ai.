@@ -14,6 +14,7 @@ const { encryptionKeyFromEnv, encryptSecret, decryptSecret } = require("./integr
 const { amountToMinorUnits, calculateDeposit, validateDepositPolicyInput } = require("./hotel-deposit-policy");
 const { validateBookingIntake } = require("./booking-operation-input");
 const { checkTenantPrivacyApproval, validatePrivacyApprovalRequest, validatePrivacyRevocationRequest } = require("./tenant-privacy-approval");
+const { listOpportunities, createOpportunity, transitionOpportunity, getOpportunity } = require("./revenue-opportunity-store");
 
 function shouldEscalate(text) {
   const value = String(text || "");
@@ -662,6 +663,98 @@ function createApp(options = {}) {
       if (scoped.result.notFound) return res.status(404).json({ error: "Booking not found." });
       return res.json(scoped.result);
     } catch (error) { return workspaceFailure(res, error, "Veyra booking detail failed:"); }
+  });
+
+  // Revenue Intelligence: authenticated, tenant-scoped opportunities and auditable recovery workflow.
+  app.get("/api/revenue/opportunities", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const status = typeof req.query.status === "string" ? req.query.status : "";
+    const ownerUserId = typeof req.query.ownerUserId === "string" ? req.query.ownerUserId : "";
+    const limitRaw = req.query.limit === undefined ? "50" : String(req.query.limit);
+    const limit = Number(limitRaw);
+    if ((status && !["identified","approved","in_progress","awaiting_verification","verified","rejected"].includes(status)) ||
+        (ownerUserId && !validUuid(ownerUserId)) || !/^(?:[1-9]|[1-9][0-9]|100)$/.test(limitRaw)) {
+      return res.status(400).json({ error: "Use a supported status, workspace member ID, and limit from 1 to 100." });
+    }
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        return { opportunities: await listOpportunities(client, tenantId, { status, ownerUserId, limit }) };
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view revenue opportunities." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra revenue opportunity list failed:"); }
+  });
+
+  app.post("/api/revenue/opportunities", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    const body = req.body || {};
+    if (!validUuid(body.ownerUserId)) return res.status(400).json({ error: "Assign the opportunity to a valid workspace member." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) =>
+        createOpportunity(client, { tenantId, actorUserId: req.auth.user.id, role, input: body }));
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot create revenue opportunities." });
+      if (scoped.result.invalidOwner) return res.status(400).json({ error: "The assigned owner is not a member of this workspace." });
+      return res.status(201).json(scoped.result);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return res.status(400).json({ error: error.message });
+      return workspaceFailure(res, error, "Veyra revenue opportunity create failed:");
+    }
+  });
+
+  app.get("/api/revenue/opportunities/:id", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    if (!validUuid(req.params.id)) return res.status(400).json({ error: "Invalid revenue opportunity ID." });
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) => {
+        if (!["owner","admin","staff"].includes(role)) return { forbiddenRole: true };
+        return getOpportunity(client, tenantId, req.params.id);
+      });
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result?.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot view revenue opportunities." });
+      if (!scoped.result) return res.status(404).json({ error: "Revenue opportunity not found." });
+      return res.json(scoped.result);
+    } catch (error) { return workspaceFailure(res, error, "Veyra revenue opportunity detail failed:"); }
+  });
+
+  app.patch("/api/revenue/opportunities/:id", requireAuth, async (req, res) => {
+    const tenantId = selectedTenant(req, res); if (!tenantId) return;
+    if (!validUuid(req.params.id)) return res.status(400).json({ error: "Invalid revenue opportunity ID." });
+    const body = req.body || {};
+    if (!Number.isInteger(body.version) || body.version < 1 ||
+        !["approved","in_progress","awaiting_verification","verified","rejected"].includes(body.status)) {
+      return res.status(400).json({ error: "Provide the current version and a supported next status." });
+    }
+    if (body.status === "verified" && (!Number.isSafeInteger(body.verifiedRevenueMinor) || body.verifiedRevenueMinor < 0 ||
+        typeof body.currency !== "string" || !/^[A-Z]{3}$/.test(body.currency) ||
+        typeof body.verificationSource !== "string" || body.verificationSource.trim().length < 5 || body.verificationSource.trim().length > 300)) {
+      return res.status(400).json({ error: "Verification requires a non-negative amount in minor units, currency, and named finance/PMS source." });
+    }
+    try {
+      const scoped = await withTenantTransaction(req.auth.user.id, tenantId, async (client, role) =>
+        transitionOpportunity(client, {
+          tenantId, actorUserId: req.auth.user.id, role, opportunityId: req.params.id,
+          version: body.version, status: body.status, note: body.note,
+          ...(body.status === "verified" ? {
+            verifiedRevenueMinor: body.verifiedRevenueMinor,
+            currency: body.currency,
+            verificationSource: body.verificationSource,
+            verifiedAt: new Date().toISOString(),
+          } : {}),
+        }));
+      if (scoped.forbidden) return res.status(403).json({ error: "You do not have access to this workspace." });
+      if (scoped.result.forbiddenRole) return res.status(403).json({ error: "Your workspace role cannot update revenue opportunities." });
+      if (scoped.result.notFound) return res.status(404).json({ error: "Revenue opportunity not found." });
+      if (scoped.result.conflict) return res.status(409).json({ error: "Opportunity changed. Refresh and try again." });
+      return res.json(scoped.result);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return res.status(400).json({ error: error.message });
+      if (/Only the assigned owner or an authorised manager/.test(error.message)) return res.status(403).json({ error: error.message });
+      if (/Invalid opportunity status transition/.test(error.message)) return res.status(409).json({ error: error.message });
+      return workspaceFailure(res, error, "Veyra revenue opportunity transition failed:");
+    }
   });
 
   // Veyra Operations: authenticated, tenant-scoped internal work queue.

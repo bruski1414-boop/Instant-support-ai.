@@ -28,8 +28,9 @@ test("does not cap progress when actual revenue exceeds the estimate", () => {
 });
 test("ranks evidence-backed actions without inventing uplift", () => {
   const report = buildRevenueIntelligence(input());
-  assert.equal(report.recommendations[0].id, "verify-offer-availability");
-  assert.equal(report.recommendations[1].id, "review-offer-conversion");
+  assert.equal(report.recommendations[0].id, "decompose-revenue-gap");
+  assert.equal(report.recommendations[1].id, "verify-offer-availability");
+  assert.equal(report.recommendations[2].id, "review-offer-conversion");
   assert.ok(report.recommendations.every(item => item.expectedImpact.includes("Not quantified") || item.expectedImpact.includes("Improves")));
   assert.ok(report.limitations.some(item => item.includes("not an absolute maximum")));
 });

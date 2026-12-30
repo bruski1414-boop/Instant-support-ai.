@@ -79,7 +79,7 @@ function buildRevenueIntelligence(input) {
     "Recorded enquiry and conversion counts",
     "Not quantified. Use confirmed sales, not enquiry counts, to measure results."
   );
-  if (activeOffers === 0) add(
+  if (input.activeOffers !== undefined && activeOffers === 0) add(
     "review-add-on-offers", "medium", "Review the hotel's additional-service catalogue",
     "If the hotel sells dining, spa, transfers or experiences, add only hotel-approved offers with accurate prices and availability.",
     "No currently active offers were found in this workspace.",
@@ -93,7 +93,7 @@ function buildRevenueIntelligence(input) {
     "Hotel-entered assumptions",
     "Improves the benchmark; it does not itself create revenue."
   );
-  if (input.productionPmsConnected !== true) add(
+  if (input.productionPmsConnected === false) add(
     "connect-revenue-source", "medium", "Connect an approved PMS or finance data source",
     "Use a supported, hotel-authorised integration to reconcile room, booking and payment totals. A sandbox connection must never be labelled live.",
     "No connected production PMS was recorded for this workspace.",

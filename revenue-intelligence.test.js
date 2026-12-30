@@ -57,6 +57,12 @@ test("does not count enquiries as sales or stale offers as valid inventory", () 
   assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: { enquiries: 2, conversions: 3 } })), /cannot exceed/);
   assert.throws(() => buildRevenueIntelligence(input({ activeOffers: 1, staleOffers: 2 })), /Stale offers/);
 });
+test("rejects partial enquiry or offer metrics instead of silently treating them as complete", () => {
+  assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: { enquiries: 12 } })), /provided together/);
+  assert.throws(() => buildRevenueIntelligence(input({ offerMetrics: { conversions: 2 } })), /provided together/);
+  assert.throws(() => buildRevenueIntelligence(input({ activeOffers: 4, staleOffers: undefined })), /provided together/);
+  assert.throws(() => buildRevenueIntelligence(input({ activeOffers: undefined, staleOffers: 1 })), /provided together/);
+});
 test("handles clean offer data and a connected production PMS", () => {
   const report = buildRevenueIntelligence(input({
     staleOffers: 0, offerMetrics: { enquiries: 20, conversions: 8 },

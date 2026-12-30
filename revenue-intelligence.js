@@ -24,7 +24,7 @@ function buildRevenueIntelligence(input) {
   const currency = text(input.currency, "currency", 3, 3).toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new TypeError("currency must be a three-letter ISO currency code.");
   const period = text(input.period, "period", 7, 7);
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("period must use YYYY-MM format.");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new TypeError("period must use YYYY-MM format.");
   const actualSource = text(input.actualSource, "actualSource", 5, 300);
   const estimateBasis = text(input.estimateBasis, "estimateBasis", 5, 500);
   const offerMetrics = input.offerMetrics === undefined ? {} : input.offerMetrics;

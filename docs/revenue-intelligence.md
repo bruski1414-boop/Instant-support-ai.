@@ -7,6 +7,7 @@ Revenue Intelligence compares a hotel's entered actual revenue with its document
 - Revenue progress as actual revenue / achievable-revenue estimate × 100.
 - Remaining gap when actual revenue is below the estimate, or the amount above estimate when it is exceeded.
 - A monthly history by currency.
+- A focused recovery-plan recommendation when progress is at or below 65%, covering sellable inventory, rate and occupancy review, enquiry/booking friction, margin-aware add-ons and daily measurement.
 - Ranked operational recommendations based on recorded offer availability, offer enquiry/conversion counts and production PMS connection status.
 
 ## Data and evidence rules

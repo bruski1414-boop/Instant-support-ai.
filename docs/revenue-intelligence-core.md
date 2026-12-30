@@ -12,7 +12,7 @@ This module is the deterministic calculation layer for Revenue Intelligence. It 
 
 ## Recommendation rules
 
-The module returns ranked operational recommendations based on the benchmark gap, a 65% recovery-review threshold, offer availability freshness, recorded enquiry/conversion counts, active offer count and production PMS connection status.
+The module returns ranked operational recommendations based on the actual benchmark gap, offer availability freshness, recorded enquiry/conversion counts, active offer count and production PMS connection status. A recovery review is recommended whenever the actual revenue is below the documented achievable estimate; there is no fixed percentage trigger. Unprovided offer metrics remain unknown and do not generate zero-value findings.
 
 Recommendations are evidence-labelled. They never convert enquiries into sales, infer lost revenue from non-conversion, predict financial uplift, or execute price, inventory, booking, staffing or payment changes. A recommendation's completion must not be represented as recovered revenue without a separately reconciled outcome.
 

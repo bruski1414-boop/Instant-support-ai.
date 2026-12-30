@@ -202,6 +202,43 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
 
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
+
+  // Revenue Intelligence offer health must be isolated by currency and hotel.
+  const offerExpiry = "2027-12-31T00:00:00.000Z";
+  const offerSeed = async (organizationId, name, currency, availabilityStatus, verifiedAt) => pool.query(
+    "INSERT INTO hotel_offers(organization_id,name,description,category,amount_minor,currency,status,availability_status,availability_verified_at,expires_at) VALUES($1,$2,'Integration test offer','experience',10000,$3,'active',$4,$5,$6) RETURNING id",
+    [organizationId,name,currency,availabilityStatus,verifiedAt,offerExpiry]
+  );
+  await offerSeed(alphaId,"Alpha EUR stale","EUR","unknown",null);
+  await offerSeed(alphaId,"Alpha EUR fresh","EUR","available",new Date());
+  await offerSeed(alphaId,"Alpha GBP fresh","GBP","available",new Date());
+  await offerSeed(betaId,"Beta EUR stale","EUR","unknown",null);
+  const saveRevenueTarget = (session,currency) => request("/api/admin/revenue-intelligence", {
+    method:"PUT",
+    body:JSON.stringify({period:"2026-12",currency,actualRevenue:"65000",achievableRevenue:"100000",actualSource:"Integration test finance report",estimateBasis:"Integration test capacity estimate"})
+  },session);
+  for (const [session,currency] of [[alphaSession,"EUR"],[alphaSession,"GBP"],[betaSession,"EUR"]]) {
+    const saved=await saveRevenueTarget(session,currency);
+    assert.equal(saved.status,200,"valid currency-specific revenue targets should save");
+  }
+  const alphaRevenueResponse=await request("/api/admin/revenue-intelligence",{},alphaSession);
+  assert.equal(alphaRevenueResponse.status,200);
+  const alphaRevenue=await alphaRevenueResponse.json();
+  const alphaEuro=alphaRevenue.reports.find(report=>report.currency==="EUR");
+  const alphaPound=alphaRevenue.reports.find(report=>report.currency==="GBP");
+  assert.ok(alphaEuro&&alphaPound,"Alpha should receive separate EUR and GBP reports");
+  assert.equal(alphaEuro.activeOffers,2,"EUR report must count only Alpha's active EUR offers");
+  assert.equal(alphaEuro.staleOffers,1,"EUR report must count only Alpha's stale EUR offers");
+  assert.equal(alphaPound.activeOffers,1,"GBP report must not inherit EUR offer counts");
+  assert.equal(alphaPound.staleOffers,0,"GBP report must not inherit EUR stale offers");
+  const betaRevenueResponse=await request("/api/admin/revenue-intelligence",{},betaSession);
+  assert.equal(betaRevenueResponse.status,200);
+  const betaRevenue=await betaRevenueResponse.json();
+  assert.equal(betaRevenue.reports.length,1,"Beta must not see Alpha's revenue currencies");
+  assert.equal(betaRevenue.reports[0].currency,"EUR");
+  assert.equal(betaRevenue.reports[0].activeOffers,1,"Beta's offer health must remain tenant-scoped");
+  assert.equal(betaRevenue.reports[0].staleOffers,1,"Beta's stale offers must not be combined with Alpha's");
+
   const alphaTranscriptResponse = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, alphaSession);
   assert.equal(alphaTranscriptResponse.status, 200);
   const alphaEvidenceTranscript = await alphaTranscriptResponse.json();

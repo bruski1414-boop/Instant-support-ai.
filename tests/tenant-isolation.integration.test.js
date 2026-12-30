@@ -218,7 +218,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     [alphaId,alphaConversation.rows[0].id]
   );
   await pool.query(
-    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status) SELECT $1,o.id,$2,'enquiry' FROM hotel_offers o WHERE o.organization_id=$1 AND o.name='Beta EUR stale'",
+    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status,created_at) SELECT $1,o.id,$2,'enquiry',now()-interval '25 hours' FROM hotel_offers o WHERE o.organization_id=$1 AND o.name='Beta EUR stale'",
     [betaId,betaConversation.rows[0].id]
   );
   const saveRevenueTarget = (session,currency) => request("/api/admin/revenue-intelligence", {
@@ -282,6 +282,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   assert.equal(betaRecovery.actions.length,0,"Beta must not see Alpha recovery actions");
   assert.equal(betaRecovery.outcomes.length,1,"Beta should see only its own currency outcome summary");
   assert.equal(betaRecovery.categoryOutcomes.length,1,"Beta category outcomes must remain tenant-scoped");
+  assert.equal(betaRecovery.outcomes[0].awaiting_over_24h,1,"aged unresolved enquiry should be flagged without being called lost revenue");
   const betaCannotUpdateAlphaAction=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
     method:"PATCH",body:JSON.stringify({status:"dismissed",outcomeNote:"Not applicable",dueAt:null})
   },betaSession);

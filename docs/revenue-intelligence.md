@@ -52,7 +52,7 @@ Do not label a figure “live”, “verified” or “reconciled” unless the 
 
 ## Revenue Recovery Control Centre
 
-The recovery layer turns a recommendation into a tenant-scoped staff action with a period, currency, priority, assigned active hotel-team member, due date, status and evidence snapshot. An action can be pending, in progress, completed or dismissed. Marking it completed requires an outcome note. Completion means the follow-up was recorded; it does not mean revenue was recovered.
+The recovery layer turns a recommendation into a tenant-scoped staff action with a period, currency, priority, assigned active hotel-team member, due date, status and evidence snapshot. Each recommendation also carries a plain-language evidence-strength label (for example, a hotel-entered benchmark signal or recorded enquiry counts); this describes the source type, not a statistical probability or guarantee. An action can be pending, in progress, completed or dismissed. Marking it completed requires an outcome note. Completion means the follow-up was recorded; it does not mean revenue was recovered.
 
 ### Enquiry outcome definitions
 

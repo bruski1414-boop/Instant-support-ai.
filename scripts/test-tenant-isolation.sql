@@ -363,6 +363,20 @@ BEGIN
   IF (SELECT actual_revenue_minor FROM revenue_periods WHERE period='2026-12') <> 6500000 THEN
     RAISE EXCEPTION 'tenant A monthly actual revenue does not match its own record';
   END IF;
+  PERFORM set_config('app.user_id','dddddddd-dddd-4ddd-8ddd-dddddddddddd',true);
+  BEGIN
+    INSERT INTO revenue_periods (
+      tenant_id,period,currency,actual_revenue_minor,achievable_revenue_minor,
+      actual_source,estimate_basis,updated_by_user_id,source_checked_at
+    ) VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','2027-01','THB',1,2,
+      'Synthetic staff source','Synthetic staff estimate',
+      'dddddddd-dddd-4ddd-8ddd-dddddddddddd',now()
+    );
+    RAISE EXCEPTION 'ordinary staff unexpectedly wrote a monthly revenue benchmark';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM set_config('app.user_id','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
   PERFORM set_config('app.tenant_id','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',true);
   IF (SELECT count(*) FROM revenue_periods) <> 0 THEN
     RAISE EXCEPTION 'tenant B unexpectedly read tenant A monthly revenue';

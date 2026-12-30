@@ -363,7 +363,7 @@ try {
     const staffRevenueRead = await fetch(baseUrl + "/api/admin/revenue-intelligence", { headers: { cookie: cookieB } });
     assert.equal(staffRevenueRead.status, 403, "staff must not access hotel financial benchmarks");
   } finally {
-    await pool.query("UPDATE users SET role='owner' WHERE organization_id=$1 AND email=$2", [tenantBOrg.rows[0].id, tenants[1].email]);
+    await pool.query("UPDATE users SET role='owner' WHERE organization_id=$1 AND email=$2", [revenueOrgB.rows[0].id, tenants[1].email]);
   }
   const storedRevenue = await pool.query("SELECT actual_revenue_minor,achievable_revenue_minor FROM organization_revenue_targets WHERE organization_id=$1", [revenueOrgB.rows[0].id]);
   assert.equal(storedRevenue.rowCount, 0, "client-supplied organization ID must not redirect revenue writes to another tenant");

@@ -41,6 +41,8 @@ test("ranks evidence-backed actions without inventing uplift", () => {
   assert.equal(report.recommendations[3].id, "review-offer-conversion");
   assert.ok(report.recommendations.every(item => item.expectedImpact.includes("Not quantified") || item.expectedImpact.includes("Improves")));
   assert.ok(report.limitations.some(item => item.includes("not an absolute maximum")));
+  assert.equal(report.recommendations[0].evidenceStrength,"Hotel-entered benchmark signal");
+  assert.ok(report.recommendations.some(item=>item.evidenceStrength==="Recorded enquiry and conversion counts"));
 });
 test("adds the focused recovery plan at or below 65 percent, but not above it", () => {
   const atThreshold = buildRevenueIntelligence(input({ actualRevenueMinor: 65000000 }));

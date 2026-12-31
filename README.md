@@ -2,6 +2,10 @@
 
 Veyra AI is a hotel customer-support platform prototype. It is designed to answer guest questions using hotel-approved information and route uncertain or sensitive requests to staff.
 
+## Unified platform direction
+
+Veyra is being designed as one shared multi-tenant AI platform with specialised Hospitality, Enterprise, Security and Intelligence modules. Hospitality remains the existing foundation; the other modules are planned and are not represented as production-ready features. The authenticated `GET /api/admin/modules` endpoint returns each tenant's own module catalogue, distinguishing entitlements from capabilities that are actually available. See the [unified platform architecture](docs/unified-platform-architecture.md), the [product blueprint](docs/veyra-product-blueprint.md) for the Command Centre, Opportunity Engine, Simulation Lab, governed AI workers and Marketplace, and the [module entitlement registry](platform-modules.js), and the [evidence-based customer value reporting design](docs/customer-value-reporting.md).
+
 ## Live project
 
 - Public demo site: https://veyra-ai-prototype.onrender.com
@@ -11,14 +15,16 @@ Veyra AI is a hotel customer-support platform prototype. It is designed to answe
 
 ## Current deployment
 
-The Render web service is connected to PostgreSQL. GitHub Actions CI runs on Node.js 20 with a temporary PostgreSQL 16 service and executes the complete test suite, including a live two-hotel API isolation test. A successful deployment or CI run is useful evidence, but neither certifies the product for real guest data or a hotel launch.
+The prototype web service is on Render's free plan and is configured to deploy from the main branch. At the latest account check on 29 December 2026, the Render workspace listed no managed Postgres instances. The service's secret environment values were not inspected, so its active database connection and backup state are not verified. Do not put real hotel or guest data into this environment until the database, retention, backup and restore arrangements have been checked. A parent or guardian must manage hosting accounts, any paid upgrades, database credentials and provider billing. See [the database backup and restore runbook](docs/database-backup-restore.md).
 
-The web service and database are currently on Render's free plans. The database is scheduled to expire on 11 December 2026. Render Free Postgres has no managed backups, logical exports, or point-in-time recovery; its data can be deleted after the expiry grace period. External database connections are currently blocked by an empty IP allowlist. Do not put real hotel or guest data into this environment. A parent or guardian must manage hosting accounts, any paid upgrades, database credentials, and provider billing. See [the database backup and restore runbook](docs/database-backup-restore.md).
+GitHub Actions is configured to run the Node.js 20 test suite against temporary PostgreSQL 16 for pushes to main and pull requests targeting main. CI results must be checked on the relevant commit; a successful test run or deployment does not certify the product for real guest data or a hotel launch.
 
 ## Implemented foundation
 
 - Express API and PostgreSQL multi-tenant schema.
 - Organisation, user, session, approved-knowledge, conversation, message, escalation and audit-log tables.
+- Shared validated audit-event writer that takes tenant and actor scope only from authenticated server-side context, validates event identifiers, uses parameterised SQL and fails visibly if the audit write fails.
+- Reusable role-authorization middleware that requires authenticated server-side actor and tenant context, validates role policies at startup and denies roles not explicitly allowed.
 - Tenant-scoped dashboard APIs for overview, knowledge and staff handoffs.
 - Owner/admin/staff/viewer roles; scrypt password hashing; opaque session tokens; HttpOnly/SameSite cookies; CSRF checks; and session expiry.
 - One-time first-owner bootstrap endpoint and setup page.
@@ -29,6 +35,7 @@ The web service and database are currently on Render's free plans. The database 
 - Hotel workspace profile and pre-pilot readiness checklist for website origin, approved knowledge, AI configuration, staff notification and privacy/storage gate. Each hotel's saved HTTPS website origin is dynamically allowed by CORS without adding every hotel to a global allowlist.
 - Per-hotel staff notification endpoints: each hotel owner/admin configures its own HTTPS receiver and signing secret. Endpoint and secret are encrypted at rest with a dedicated AES-256-GCM key, never returned by dashboard APIs, verified by a signed test event, and removed independently per hotel. Webhook DNS is checked against private/reserved IP ranges and the outbound HTTPS request pins the validated public IP and refuses redirects.
 - Knowledge source references and review dates, with overdue documents automatically excluded from guest-answer context until reviewed.
+- Tenant-scoped knowledge quality summary for overdue and upcoming reviews, missing source references and possible duplicate-title candidates; duplicate candidates are advisory and are never merged automatically.
 - Owner dashboard for conversations, knowledge approval and escalation status.
 - Embeddable guest chat widget with multi-turn conversation continuity, bounded history and a per-conversation access token stored only as a hash server-side.
 - Public file allowlist so source files, tests and internal documentation are not served as website assets.
@@ -154,3 +161,8 @@ Never promise a booking, refund, room availability, completed notification, staf
 
 
 Knowledge documents retain a version history. The dashboard can review saved versions, and history access is restricted to the document's hotel workspace. Content edits automatically revoke approval until reverified.
+
+## Additional engineering documentation
+
+- [Governed AI worker policy foundation](docs/worker-governance.md) — allowlisted worker actions, tenant and role checks, independent approval gates, and integration requirements.
+- [Knowledge conflict review](docs/knowledge-conflict-review.md) — manager-only side-by-side comparison of possible duplicate knowledge, source provenance and approval state.

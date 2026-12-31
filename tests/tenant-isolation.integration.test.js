@@ -27,6 +27,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
 
   async function request(path, options = {}, session) {
     const headers = { ...(options.headers || {}) };
+    if (options.body !== undefined && !Object.keys(headers).some(key => key.toLowerCase() === "content-type")) headers["content-type"] = "application/json";
     if (session) {
       headers.cookie = session.cookie;
       if (options.method && !["GET", "HEAD"].includes(options.method)) {
@@ -87,6 +88,12 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.ok(ready, "database-backed server should initialize its schema");
+  const valueReportIndex = await pool.query(
+    "SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='escalations_org_created_idx'"
+  );
+  assert.equal(valueReportIndex.rowCount, 1, "schema bootstrap should create the tenant/time index used by value reports");
+  assert.match(valueReportIndex.rows[0].indexdef, /organization_id, created_at DESC/i);
+
 
   const firstSetup = await request("/api/setup/organization", {
     method: "POST",
@@ -139,6 +146,10 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,updated_by) VALUES($1,'Beta breakfast','food','Beta serves breakfast at 8am.',true,$2) RETURNING id",
     [betaId, betaUser.rows[0].id]
   );
+  const alphaRelatedDoc = await pool.query(
+    "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference,updated_by) VALUES($1,'Alpha dining policy','food','Alpha dining policy details.',true,'Alpha handbook',$2) RETURNING id",
+    [alphaId, alphaUser.rows[0].id]
+  );
   await pool.query(
     "INSERT INTO knowledge_document_versions(organization_id,document_id,title,category,content,approved,changed_by) VALUES($1,$2,'Alpha breakfast','food','Alpha serves breakfast at 7am.',true,$3)",
     [alphaId, alphaDoc.rows[0].id, alphaUser.rows[0].id]
@@ -158,6 +169,14 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
   await pool.query(
     "INSERT INTO messages(conversation_id,role,content) VALUES($1,'guest','Private Alpha guest message'),($2,'guest','Private Beta guest message')",
     [alphaConversation.rows[0].id, betaConversation.rows[0].id]
+  );
+  const alphaAssistantMessage = await pool.query(
+    "INSERT INTO messages(conversation_id,role,content) VALUES($1,'assistant','Breakfast is served at 7am.') RETURNING id",
+    [alphaConversation.rows[0].id]
+  );
+  await pool.query(
+    "INSERT INTO message_knowledge_evidence(organization_id,message_id,knowledge_document_id,document_title,document_category,effective_from,effective_until,source_reference,evidence_quote) VALUES($1,$2,$3,'Alpha breakfast','food','2026-12-01','2027-12-31','Alpha handbook','Alpha serves breakfast at 7am.')",
+    [alphaId, alphaAssistantMessage.rows[0].id, alphaDoc.rows[0].id]
   );
   const alphaEscalation = await pool.query(
     "INSERT INTO escalations(organization_id,conversation_id,reason) VALUES($1,$2,'Alpha private escalation') RETURNING id",
@@ -180,8 +199,248 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     [alphaId, betaId]
   );
 
+
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
+  const alphaTranscriptResponse = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, alphaSession);
+  assert.equal(alphaTranscriptResponse.status, 200);
+  const alphaEvidenceTranscript = await alphaTranscriptResponse.json();
+  const assistantTranscriptMessage = alphaEvidenceTranscript.messages.find(message => message.role === "assistant");
+  assert.equal(assistantTranscriptMessage.knowledge_evidence.length, 1);
+  assert.equal(assistantTranscriptMessage.knowledge_evidence[0].title, "Alpha breakfast");
+  assert.equal(assistantTranscriptMessage.knowledge_evidence[0].sourceReference, "Alpha handbook");
+  assert.equal(String(assistantTranscriptMessage.knowledge_evidence[0].effectiveFrom).slice(0, 10), "2026-12-01");
+  assert.equal(String(assistantTranscriptMessage.knowledge_evidence[0].effectiveUntil).slice(0, 10), "2027-12-31");
+  const betaCannotReadAlphaTranscript = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, betaSession);
+  assert.equal(betaCannotReadAlphaTranscript.status, 404, "conversation evidence must remain tenant-scoped");
+
+  await pool.query(
+    "INSERT INTO integration_health_events(organization_id,provider,event_type,status,error_code) VALUES($1,'google','file_list','success',''),($2,'microsoft','file_list','failure','provider_request_failed')",
+    [alphaId, betaId]
+  );
+  await pool.query("UPDATE storage_connections SET last_sync_at=now()-interval '8 days' WHERE organization_id=$1 AND provider='google'", [alphaId]);
+  await pool.query(
+    "INSERT INTO knowledge_documents(organization_id,title,category,content,approved,source_reference) VALUES($1,'Breakfast Hours','dining','Breakfast is served in the restaurant.',false,''),($1,' breakfast   hours ','Dining','Manager review required.',false,''),($2,'Breakfast Hours','dining','Private beta content.',false,'Beta handbook')",
+    [alphaId, betaId]
+  );
+  const anonymousKnowledgeSummary = await request("/api/admin/knowledge/review-summary");
+  assert.equal(anonymousKnowledgeSummary.status, 401);
+  const alphaKnowledgeSummaryResponse = await request("/api/admin/knowledge/review-summary", {}, alphaSession);
+  assert.equal(alphaKnowledgeSummaryResponse.status, 200);
+  const alphaKnowledgeSummary = (await alphaKnowledgeSummaryResponse.json()).summary;
+  assert.equal(alphaKnowledgeSummary.possibleDuplicateGroups, 1);
+  assert.equal(alphaKnowledgeSummary.missingSource, 3, "includes the earlier Alpha breakfast document, which also has no source reference");
+  assert.ok(!JSON.stringify(alphaKnowledgeSummary).includes("Manager review required."));
+  const betaKnowledgeSummaryResponse = await request("/api/admin/knowledge/review-summary", {}, betaSession);
+  assert.equal(betaKnowledgeSummaryResponse.status, 200);
+  const betaKnowledgeSummary = (await betaKnowledgeSummaryResponse.json()).summary;
+  assert.ok(!JSON.stringify(betaKnowledgeSummary).includes("Alpha breakfast"), "Beta review summary must not expose Alpha document titles");
+  assert.ok(betaKnowledgeSummary.possibleDuplicates.every(group => !group.documentIds.includes(alphaDoc.rows[0].id)), "Beta duplicate candidates must not include Alpha document IDs");
+  assert.equal(betaKnowledgeSummary.missingSource, 1, "only Beta's own document without a source is counted");
+  const alphaImpactResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/impact", {}, alphaSession);
+  assert.equal(alphaImpactResponse.status, 200);
+  const alphaImpact = await alphaImpactResponse.json();
+  assert.equal(alphaImpact.candidates.length, 1, "same-category policy review should return the Alpha candidate");
+  assert.equal(alphaImpact.candidates[0].id, alphaRelatedDoc.rows[0].id);
+  assert.ok(!JSON.stringify(alphaImpact).includes("Beta breakfast"), "policy impact candidates must remain tenant-scoped");
+  const betaImpactResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/impact", {}, betaSession);
+  assert.equal(betaImpactResponse.status, 404, "other tenants cannot inspect a document's policy impact");
+  const alphaConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, alphaSession);
+  assert.equal(alphaConflictsResponse.status, 200);
+  const alphaConflicts = await alphaConflictsResponse.json();
+  assert.equal(alphaConflicts.conflicts.length, 1);
+  assert.ok(!JSON.stringify(alphaConflicts).includes("Manager review required."), "conflict comparison must not expose document content");
+  const betaConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, betaSession);
+  assert.equal(betaConflictsResponse.status, 200);
+  const betaConflicts = await betaConflictsResponse.json();
+  assert.ok(!JSON.stringify(betaConflicts).includes("Alpha breakfast"), "conflict comparison must remain tenant-scoped");
+  assert.ok(betaConflicts.conflicts.every(group => group.documents.every(doc => ![alphaDoc.rows[0].id, alphaDoc.rows[1].id].includes(doc.id))), "Beta conflict candidates must not include Alpha document IDs");
+  const effectiveDateUpdate = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ effective_from: "2026-12-01", effective_until: "2027-12-31" }) }, alphaSession);
+  assert.equal(effectiveDateUpdate.status, 200);
+  const effectiveDateDocument = (await effectiveDateUpdate.json()).document;
+  assert.equal(effectiveDateDocument.approved, false, "changing effective dates must revoke prior approval");
+  assert.equal(String(effectiveDateDocument.effective_from).slice(0, 10), "2026-12-01");
+  assert.equal(String(effectiveDateDocument.effective_until).slice(0, 10), "2027-12-31");
+  const invalidEffectiveRange = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ effective_from: "2027-12-31", effective_until: "2027-01-01" }) }, alphaSession);
+  assert.equal(invalidEffectiveRange.status, 400, "reversed effective date ranges must be rejected");
+
+  const anonymousSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" });
+  assert.equal(anonymousSourceVerification.status, 401, "source verification must require authentication");
+  const betaCannotVerifyAlphaSource = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, betaSession);
+  assert.equal(betaCannotVerifyAlphaSource.status, 404, "source verification must be tenant-scoped");
+  const missingSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(missingSourceVerification.status, 400, "a source reference is required before verification");
+  await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ source_reference: "Alpha operations handbook v3" }) }, alphaSession);
+  const approveForSourceCheck = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ approved: true }) }, alphaSession);
+  assert.equal(approveForSourceCheck.status, 200);
+  const verifiedSourceResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(verifiedSourceResponse.status, 200);
+  const verifiedSource = (await verifiedSourceResponse.json()).verification;
+  assert.ok(verifiedSource.source_verified_at, "source verification timestamp must be recorded");
+  assert.equal(verifiedSource.source_verified_by, alphaUser.rows[0].id, "verifier must be the authenticated manager");
+  const sourceVerificationAudit = await pool.query("SELECT action,target_type,target_id FROM audit_logs WHERE organization_id=$1 AND actor_user_id=$2 AND action='knowledge.source_verified' AND target_id=$3", [alphaId, alphaUser.rows[0].id, alphaDoc.rows[0].id]);
+  assert.equal(sourceVerificationAudit.rowCount, 1, "source verification must be audit logged");
+  const sourceChange = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ source_reference: "Alpha operations handbook v4" }) }, alphaSession);
+  assert.equal(sourceChange.status, 200);
+  const changedSourceDocument = (await sourceChange.json()).document;
+  assert.equal(changedSourceDocument.approved, false, "source changes must revoke approval");
+  assert.equal(changedSourceDocument.source_verified_at, null, "source changes must invalidate prior verification");
+  assert.equal(changedSourceDocument.source_verified_by, null, "source changes must clear the prior verifier");
+  await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ source_reference: "Alpha operations handbook v5", review_due_at: "2020-01-01" }) }, alphaSession);
+  const overdueSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(overdueSourceVerification.status, 409, "overdue knowledge must be reviewed before source verification");
+  await request("/api/admin/knowledge/" + alphaDoc.rows[0].id, { method: "PATCH", body: JSON.stringify({ review_due_at: "2027-12-31", approved: true }) }, alphaSession);
+  const reverifiedSourceResponse = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+  assert.equal(reverifiedSourceResponse.status, 200, "a reviewed document can be source-verified again");
+
+
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  try {
+    const staffConflictsResponse = await request("/api/admin/knowledge/conflicts", {}, alphaSession);
+    assert.equal(staffConflictsResponse.status, 403, "staff must not access manager-only knowledge conflict comparisons");
+    const staffSourceVerification = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/verify-source", { method: "POST" }, alphaSession);
+    assert.equal(staffSourceVerification.status, 403, "staff must not verify knowledge sources");
+    const staffImpactReview = await request("/api/admin/knowledge/" + alphaDoc.rows[0].id + "/impact", {}, alphaSession);
+    assert.equal(staffImpactReview.status, 403, "staff must not access manager-only policy impact review");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  }
+  const anonymousHealth = await request("/api/admin/integration-health");
+  assert.equal(anonymousHealth.status, 401, "integration health must require authentication");
+  const alphaHealthResponse = await request("/api/admin/integration-health", {}, alphaSession);
+  assert.equal(alphaHealthResponse.status, 200);
+  const alphaHealth = await alphaHealthResponse.json();
+  assert.ok(alphaHealth.items.some((x) => x.id === "staff_webhook" && x.status === "needs_verification"));
+  assert.ok(alphaHealth.items.some((x) => x.id === "storage_google_drive" && x.status === "check_overdue"));
+  assert.ok(!JSON.stringify(alphaHealth).includes("beta-sharepoint"));
+  assert.equal(alphaHealth.recentEvents.length, 1);
+  assert.equal(alphaHealth.recentEvents[0].provider, "google");
+  assert.equal(alphaHealth.recentEvents[0].status, "success");
+  const betaHealthResponse = await request("/api/admin/integration-health", {}, betaSession);
+  assert.equal(betaHealthResponse.status, 200);
+  const betaHealth = await betaHealthResponse.json();
+  assert.ok(betaHealth.items.some((x) => x.id === "storage_microsoft_sharepoint"));
+  assert.ok(!betaHealth.items.some((x) => x.id === "storage_google_drive"));
+  assert.ok(!JSON.stringify(betaHealth).includes("alpha-drive"));
+  assert.equal(betaHealth.recentEvents.length, 1);
+  assert.equal(betaHealth.recentEvents[0].provider, "microsoft");
+  assert.equal(betaHealth.recentEvents[0].status, "failure");
+  assert.equal(betaHealth.recentEvents[0].errorCode, "provider_request_failed");
+
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1", [alphaUser.rows[0].id]);
+  try {
+    const staffHealth = await request("/api/admin/integration-health", {}, alphaSession);
+    assert.equal(staffHealth.status, 403, "staff must not access owner/admin integration health");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1", [alphaUser.rows[0].id]);
+  }
+
+
+  // Value reporting must enforce authentication, role policy and tenant isolation.
+  const anonymousValueReport = await request("/api/admin/value-report?days=7");
+  assert.equal(anonymousValueReport.status, 401);
+  const invalidValuePeriod = await request("/api/admin/value-report?days=6", {}, alphaSession);
+  assert.equal(invalidValuePeriod.status, 400);
+  const invalidValuePeriodUpper = await request("/api/admin/value-report?days=91", {}, alphaSession);
+  assert.equal(invalidValuePeriodUpper.status, 400);
+
+  const reportSeeds = [
+    [alphaId, alphaConversation.rows[0].id, -2, 12, 90],
+    [alphaId, alphaConversation.rows[0].id, -3, 18, 120],
+    [alphaId, alphaConversation.rows[0].id, -9, 24, 150],
+    [alphaId, alphaConversation.rows[0].id, -10, 30, 180]
+  ];
+  for (const [orgId, conversationId, daysAgo, responseMinutes, resolutionMinutes] of reportSeeds) {
+    await pool.query(
+      "INSERT INTO escalations(organization_id,conversation_id,reason,created_at,first_staff_response_at,resolved_at,status) VALUES($1,$2,'Value report test handoff',now()+($3::int*interval '1 day'),now()+($3::int*interval '1 day')+($4::int*interval '1 minute'),now()+($3::int*interval '1 day')+($5::int*interval '1 minute'),'resolved')",
+      [orgId, conversationId, daysAgo, responseMinutes, resolutionMinutes]
+    );
+  }
+  await pool.query(
+    "INSERT INTO escalations(organization_id,conversation_id,reason,created_at,first_staff_response_at,resolved_at,status) VALUES($1,$2,'Invalid timing test handoff',now()-interval '4 days',now()-interval '4 days 1 minute',now()-interval '4 days 2 minutes','resolved')",
+    [alphaId, alphaConversation.rows[0].id]
+  );
+  const alphaValueReportResponse = await request("/api/admin/value-report?days=7", {}, alphaSession);
+  assert.equal(alphaValueReportResponse.status, 200);
+  const alphaValueReport = await alphaValueReportResponse.json();
+  assert.equal(alphaValueReport.periodDays, 7);
+  assert.equal(alphaValueReport.status, "evidence_attached");
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.currentMeasuredResponses, 2);
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.currentResolvedHandoffs, 2);
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.baselineMeasuredResponses, 2);
+  assert.equal(alphaValueReport.metricDefinitions.sampleCounts.baselineResolvedHandoffs, 2);
+  assert.ok(alphaValueReport.evidenceRefs.every(ref => ref.includes(alphaId)));
+  assert.equal(JSON.stringify(alphaValueReport).includes("Beta private escalation"), false);
+
+  const alphaCurrentEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current", {}, alphaSession);
+  assert.equal(alphaCurrentEvidenceResponse.status, 200);
+  const alphaCurrentEvidence = await alphaCurrentEvidenceResponse.json();
+  assert.equal(alphaCurrentEvidence.records.length, 4, "evidence includes handoffs with incomplete or invalid measurements as well as measured records");
+  assert.ok(alphaCurrentEvidence.records.every(record => typeof record.evidenceId === "string"));
+  assert.equal(alphaCurrentEvidence.records.filter(record => Number.isFinite(record.firstResponseMinutes)).length, 2);
+  assert.equal(alphaCurrentEvidence.records.filter(record => Number.isFinite(record.resolutionMinutes)).length, 2);
+  assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Private Alpha guest message"), false);
+  assert.equal(JSON.stringify(alphaCurrentEvidence).includes("Alpha private escalation"), false);
+  const evidenceAudit = await pool.query(
+    "SELECT action,target_type,target_id FROM audit_logs WHERE organization_id=$1 AND actor_user_id=$2 AND action='value_report.evidence_viewed' ORDER BY created_at DESC LIMIT 1",
+    [alphaId, alphaUser.rows[0].id]
+  );
+  assert.equal(evidenceAudit.rowCount, 1, "evidence access must be audited within the requesting tenant");
+  assert.equal(evidenceAudit.rows[0].target_type, "value_report");
+  assert.equal(evidenceAudit.rows[0].target_id, "current:7d");
+
+  assert.equal(alphaCurrentEvidence.totalCount, 4);
+  assert.equal(alphaCurrentEvidence.hasMore, false);
+  const pagedEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current&limit=1&offset=0", {}, alphaSession);
+  assert.equal(pagedEvidenceResponse.status, 200);
+  const pagedEvidence = await pagedEvidenceResponse.json();
+  assert.equal(pagedEvidence.records.length, 1);
+  assert.equal(pagedEvidence.totalCount, 4);
+  assert.equal(pagedEvidence.hasMore, true);
+
+  const emptyPageResponse = await request("/api/admin/value-report/evidence?days=7&period=current&limit=1&offset=10000", {}, alphaSession);
+  assert.equal(emptyPageResponse.status, 200);
+  const emptyPage = await emptyPageResponse.json();
+  assert.equal(emptyPage.records.length, 0);
+  assert.equal(emptyPage.totalCount, 4);
+  assert.equal(emptyPage.hasMore, false);
+
+  const alphaBaselineEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=baseline", {}, alphaSession);
+  assert.equal(alphaBaselineEvidenceResponse.status, 200);
+  assert.equal((await alphaBaselineEvidenceResponse.json()).records.length, 2);
+  const betaEvidenceResponse = await request("/api/admin/value-report/evidence?days=7&period=current", {}, betaSession);
+  assert.equal(betaEvidenceResponse.status, 200);
+  const betaEvidence = await betaEvidenceResponse.json();
+  assert.equal(betaEvidence.records.length, 1);
+  assert.equal(JSON.stringify(betaEvidence).includes(alphaId), false);
+
+  for (const query of ["days=6&period=current", "days=7&period=unknown", "days=7&period=current&limit=101", "days=7&period=current&offset=-1"]) {
+    const invalidEvidence = await request("/api/admin/value-report/evidence?" + query, {}, alphaSession);
+    assert.equal(invalidEvidence.status, 400);
+  }
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  try {
+    const staffEvidence = await request("/api/admin/value-report/evidence?days=7&period=current", {}, alphaSession);
+    assert.equal(staffEvidence.status, 403, "staff must not access owner/admin evidence records");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  }
+
+  const betaValueReportResponse = await request("/api/admin/value-report?days=7", {}, betaSession);
+  assert.equal(betaValueReportResponse.status, 200);
+  const betaValueReport = await betaValueReportResponse.json();
+  assert.equal(betaValueReport.status, "insufficient_data");
+  assert.equal(betaValueReport.sample.currentHandoffs, 1);
+  assert.equal(JSON.stringify(betaValueReport).includes("Alpha private escalation"), false);
+
+  await pool.query("UPDATE users SET role='staff' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  try {
+    const staffValueReport = await request("/api/admin/value-report?days=7", {}, alphaSession);
+    assert.equal(staffValueReport.status, 403, "staff must not access owner/admin value reports");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE id=$1 AND organization_id=$2", [alphaUser.rows[0].id, alphaId]);
+  }
+
 
   const normalizedAlphaSettings = await request("/api/admin/settings", {
     method: "PUT",
@@ -288,7 +547,7 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
     assert.equal(result.status, 200, "both hotels should serve concurrent dashboard requests");
     assert.equal(result.body.conversations.length, 1);
     const payload = JSON.stringify(result.body);
-    assert.ok(payload.includes(result.isAlpha ? "Private Alpha guest message" : "Private Beta guest message"));
+    assert.ok(payload.includes(result.isAlpha ? "Breakfast is served at 7am." : "Private Beta guest message"));
     assert.ok(!payload.includes(result.isAlpha ? "Private Beta guest message" : "Private Alpha guest message"));
   }
 

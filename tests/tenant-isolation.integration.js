@@ -176,6 +176,45 @@ try {
 
   for (const tenant of tenants) await provision(tenant);
   const [cookieA, cookieB] = await Promise.all(tenants.map(login));
+  const unauthenticatedModules = await fetch(baseUrl + "/api/admin/modules");
+  assert.equal(unauthenticatedModules.status, 401, "module catalogue requires an authenticated session");
+  await pool.query("UPDATE organizations SET enabled_modules=$1::jsonb WHERE slug=$2", [JSON.stringify(["hospitality", "enterprise"]), tenants[1].slug]);
+  const modulesAResponse = await fetch(baseUrl + "/api/admin/modules", { headers: { cookie: cookieA } });
+  const modulesA = await modulesAResponse.json();
+  assert.equal(modulesAResponse.status, 200);
+  assert.equal(modulesA.modules.find(module => module.id === "hospitality").enabled, true);
+  assert.equal(modulesA.modules.find(module => module.id === "enterprise").entitled, false, "tenant A cannot see tenant B module entitlements");
+  const modulesBResponse = await fetch(baseUrl + "/api/admin/modules", { headers: { cookie: cookieB } });
+  const modulesB = await modulesBResponse.json();
+  assert.equal(modulesBResponse.status, 200);
+  const enterpriseModule = modulesB.modules.find(module => module.id === "enterprise");
+  assert.equal(enterpriseModule.entitled, true, "tenant B sees only its own stored entitlement");
+  assert.equal(enterpriseModule.enabled, false, "planned modules cannot be activated before their capabilities are implemented");
+  assert.equal(enterpriseModule.availability, "planned");
+
+  // Exercise the shared role guard through a real authenticated session.
+  // Change only tenant A's test owner to viewer, then restore it even if an
+  // assertion fails so later integration checks keep their intended setup.
+  await pool.query(
+    "UPDATE users SET role='viewer' WHERE organization_id=(SELECT id FROM organizations WHERE slug=$1) AND email=$2",
+    [tenants[0].slug, tenants[0].email],
+  );
+  try {
+    const viewerRead = await fetch(baseUrl + "/api/admin/settings", { headers: { cookie: cookieA } });
+    assert.equal(viewerRead.status, 200, "viewer may read workspace settings");
+    const viewerWrite = await fetch(baseUrl + "/api/admin/settings", {
+      method: "PUT",
+      headers: { cookie: cookieA, "content-type": "application/json", "X-CSRF-Token": tenants[0].csrfToken },
+      body: JSON.stringify({ support_email: "viewer-change@example.test" }),
+    });
+    assert.equal(viewerWrite.status, 403, "viewer cannot change workspace settings");
+  } finally {
+    await pool.query(
+      "UPDATE users SET role='owner' WHERE organization_id=(SELECT id FROM organizations WHERE slug=$1) AND email=$2",
+      [tenants[0].slug, tenants[0].email],
+    );
+  }
+
   const pmsTestResponse = await fetch(baseUrl + "/api/admin/integrations/pms/sandbox/test", {
     method: "POST",
     headers: { cookie: cookieA, "content-type": "application/json", "X-CSRF-Token": tenants[0].csrfToken },

@@ -26,6 +26,9 @@ test("approved knowledge is scoped to one hotel and excludes documents past revi
   assert.match(receivedSql, /organization_id=\$1/);
   assert.match(receivedSql, /approved=true/);
   assert.match(receivedSql, /review_due_at IS NULL OR review_due_at >= \$2::date/);
+  assert.match(receivedSql, /effective_from IS NULL OR effective_from <= \$2::date/);
+  assert.match(receivedSql, /effective_until IS NULL OR effective_until >= \$2::date/);
+  assert.match(receivedSql, /source_verified_at/);
   assert.match(receivedSql, /ORDER BY updated_at DESC LIMIT 40/);
   assert.deepEqual(receivedParams, ["hotel-aster", "2026-11-23"]);
 });

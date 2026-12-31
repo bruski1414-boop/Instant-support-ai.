@@ -191,10 +191,22 @@ function createStorageRouter({ db, auth, role, audit }) {
         if (!response.ok) throw new Error("Microsoft storage could not list files.");
         files = (body.value || []).filter(f => f.file && f.file.mimeType === "text/plain").map(f => ({ id: f.id, name: f.name, mimeType: f.file.mimeType, modifiedTime: f.lastModifiedDateTime, webUrl: f.webUrl || "", siteId }));
       }
-      await db.query("UPDATE storage_connections SET last_sync_at=now(),last_error=NULL WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider]);
+      const targetProvider = provider === "google" ? "google_drive" : "microsoft_sharepoint";
+      await Promise.all([
+        db.query("UPDATE storage_connections SET last_sync_at=now(),last_error=NULL WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, provider]),
+        db.query("UPDATE organization_storage_connections SET last_sync_at=now(),last_sync_status='success',last_sync_error='',updated_at=now() WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, targetProvider]),
+      ]);
+      await db.query("INSERT INTO integration_health_events(organization_id,provider,event_type,status) VALUES($1,$2,'file_list','success')", [req.actor.organization_id, provider]).catch(() => {});
+      await db.query("DELETE FROM integration_health_events WHERE organization_id=$1 AND created_at<now()-interval '90 days'", [req.actor.organization_id]).catch(() => {});
       res.json({ provider, files });
     } catch (e) {
-      await db.query("UPDATE storage_connections SET last_error=$1 WHERE organization_id=$2 AND provider=$3", [String(e.message).slice(0,300), req.actor.organization_id, provider]).catch(() => {});
+      const targetProvider = provider === "google" ? "google_drive" : "microsoft_sharepoint";
+      await Promise.all([
+        db.query("UPDATE storage_connections SET last_error=$1 WHERE organization_id=$2 AND provider=$3", [String(e.message).slice(0,300), req.actor.organization_id, provider]).catch(() => {}),
+        db.query("UPDATE organization_storage_connections SET last_sync_status='failed',last_sync_error='provider_request_failed',updated_at=now() WHERE organization_id=$1 AND provider=$2", [req.actor.organization_id, targetProvider]).catch(() => {}),
+        db.query("INSERT INTO integration_health_events(organization_id,provider,event_type,status,error_code) VALUES($1,$2,'file_list','failure','provider_request_failed')", [req.actor.organization_id, provider]).catch(() => {}),
+        db.query("DELETE FROM integration_health_events WHERE organization_id=$1 AND created_at<now()-interval '90 days'", [req.actor.organization_id]).catch(() => {}),
+      ]);
       res.status(502).json({ error: e.message || "Could not list storage files." });
     }
   });

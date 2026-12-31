@@ -66,9 +66,63 @@ test("registry advertises sandbox mode without claiming production readiness", a
     provider: "sandbox", providerName: "Veyra PMS adapter sandbox", mode: "sandbox", ok: true, productionReady: false,
   });
   assert.deepEqual(await registry.getAvailability("sandbox", { checkIn: "2027-01-10", checkOut: "2027-01-11" }), []);
+  assert.equal((await registry.testConnection("sandbox")).productionReady, false);
   await assert.rejects(() => registry.createBooking("sandbox", {
     checkIn: "2027-01-10", checkOut: "2027-01-11", roomTypeId: "deluxe", guestCount: 2, idempotencyKey: "booking_req_12345",
   }), error => error.code === "CAPABILITY_UNAVAILABLE");
+});
+
+test("sandbox can return validated synthetic availability without enabling booking writes", async () => {
+  const registry = createPmsRegistry([createSandboxAdapter({
+    availability: [{
+      roomTypeId: "synthetic-suite",
+      roomTypeName: "Synthetic Suite",
+      currency: "EUR",
+      amountMinor: 24500,
+      availableUnits: 2,
+    }],
+  })]);
+  const rows = await registry.getAvailability("sandbox", {
+    checkIn: "2027-02-10", checkOut: "2027-02-12",
+  });
+  assert.deepEqual(rows, [{
+    roomTypeId: "synthetic-suite",
+    roomTypeName: "Synthetic Suite",
+    currency: "EUR",
+    amountMinor: 24500,
+    availableUnits: 2,
+  }]);
+  // A caller must not be able to mutate the fixture held by the adapter.
+  rows[0].availableUnits = 999;
+  rows.push({ roomTypeId: "injected", roomTypeName: "Injected", currency: "EUR", amountMinor: 1, availableUnits: 1 });
+  assert.deepEqual(await registry.getAvailability("sandbox", {
+    checkIn: "2027-02-10", checkOut: "2027-02-12",
+  }), [{
+    roomTypeId: "synthetic-suite",
+    roomTypeName: "Synthetic Suite",
+    currency: "EUR",
+    amountMinor: 24500,
+    availableUnits: 2,
+  }]);
+  assert.equal(registry.list()[0].mode, "sandbox");
+  assert.equal(registry.list()[0].capabilities.booking, false);
+  await assert.rejects(() => registry.createBooking("sandbox", {
+    checkIn: "2027-02-10", checkOut: "2027-02-12",
+    roomTypeId: "synthetic-suite", guestCount: 2, idempotencyKey: "booking_req_12345",
+  }), error => error.code === "CAPABILITY_UNAVAILABLE");
+});
+
+test("sandbox rejects malformed or oversized synthetic availability fixtures", () => {
+  assert.throws(() => createSandboxAdapter({ availability: "not-an-array" }),
+    error => error.code === "INVALID_SANDBOX_CONFIG");
+  assert.throws(() => createSandboxAdapter({ availability: [{
+    roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR",
+    amountMinor: -1, availableUnits: 1,
+  }] }), error => error.code === "INVALID_PROVIDER_RESPONSE");
+  assert.throws(() => createSandboxAdapter({ availability: Array(201).fill({
+    roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR",
+    amountMinor: 1000, availableUnits: 1,
+  }) }), error => error.code === "INVALID_SANDBOX_CONFIG");
 });
 
 test("registry rejects duplicate or incomplete adapters and unknown providers", async () => {
@@ -275,4 +329,41 @@ test("production provider operations require validated server-side hotel credent
   assert.equal((await registry.createBooking("securedprovider", booking, context)).bookingId, "booking-1");
   assert.equal(calls.length, 3);
   assert.ok(calls.every(([, credentials]) => credentials.accessToken === "server-only-token"));
+});
+
+test("production PMS operations enforce least-privilege scopes independently", async () => {
+  const calls = [];
+  const adapter = {
+    id: "readonlyscope",
+    name: "Read-only scope provider",
+    mode: "production",
+    capabilities: { availability: true, booking: true },
+    async validateCredentials(input) {
+      if (!input || input.token !== "read-only-token") throw new Error("invalid credentials");
+      return { credentials: { token: input.token }, scopes: ["availability:read"] };
+    },
+    async testConnection() { return { ok: true }; },
+    async getAvailability() {
+      calls.push("availability");
+      return [{ roomTypeId: "suite", roomTypeName: "Suite", currency: "EUR", amountMinor: 10000, availableUnits: 1 }];
+    },
+    async createBooking() {
+      calls.push("booking");
+      return { bookingId: "must-not-be-created", status: "confirmed" };
+    },
+  };
+  const registry = createPmsRegistry([adapter]);
+  const credentials = (await registry.validateCredentials("readonlyscope", { token: "read-only-token" })).credentials;
+  const context = { credentials };
+  const dates = { checkIn: "2027-03-10", checkOut: "2027-03-11" };
+  const booking = {
+    ...dates, roomTypeId: "suite", guestCount: 1, idempotencyKey: "booking_req_12345",
+  };
+
+  assert.equal((await registry.getAvailability("readonlyscope", dates, context)).length, 1);
+  await assert.rejects(
+    () => registry.createBooking("readonlyscope", booking, context),
+    error => error.code === "PROVIDER_SCOPE_MISSING" && error.status === 403,
+  );
+  assert.deepEqual(calls, ["availability"]);
 });

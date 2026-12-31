@@ -202,6 +202,119 @@ test("two hotel workspaces remain isolated across live API resources", { skip: !
 
   const alphaSession = await login("hotel-alpha", "owner@alpha.test");
   const betaSession = await login("hotel-beta", "owner@beta.test");
+
+  // Revenue Intelligence offer health must be isolated by currency and hotel.
+  const offerExpiry = "2027-12-31T00:00:00.000Z";
+  const offerSeed = async (organizationId, name, currency, availabilityStatus, verifiedAt) => pool.query(
+    "INSERT INTO hotel_offers(organization_id,name,description,category,amount_minor,currency,status,availability_status,availability_verified_at,expires_at) VALUES($1,$2,'Integration test offer','experience',10000,$3,'active',$4,$5,$6) RETURNING id",
+    [organizationId,name,currency,availabilityStatus,verifiedAt,offerExpiry]
+  );
+  await offerSeed(alphaId,"Alpha EUR stale","EUR","unknown",null);
+  await offerSeed(alphaId,"Alpha EUR fresh","EUR","available",new Date());
+  await offerSeed(alphaId,"Alpha GBP fresh","GBP","available",new Date());
+  await offerSeed(betaId,"Beta EUR stale","EUR","unknown",null);
+  await pool.query(
+    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status,amount_minor,currency) SELECT $1,o.id,$2,'converted',7500,'EUR' FROM hotel_offers o WHERE o.organization_id=$1 AND o.name='Alpha EUR fresh'",
+    [alphaId,alphaConversation.rows[0].id]
+  );
+  await pool.query(
+    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status,created_at) SELECT $1,o.id,$2,'enquiry',now()-interval '25 hours' FROM hotel_offers o WHERE o.organization_id=$1 AND o.name='Beta EUR stale'",
+    [betaId,betaConversation.rows[0].id]
+  );
+  const saveRevenueTarget = (session,currency) => request("/api/admin/revenue-intelligence", {
+    method:"PUT",
+    body:JSON.stringify({period:"2026-12",currency,actualRevenue:"65000",achievableRevenue:"100000",actualSource:"Integration test finance report",estimateBasis:"Integration test capacity estimate"})
+  },session);
+  for (const [session,currency] of [[alphaSession,"EUR"],[alphaSession,"GBP"],[betaSession,"EUR"]]) {
+    const saved=await saveRevenueTarget(session,currency);
+    assert.equal(saved.status,200,"valid currency-specific revenue targets should save");
+  }
+  const savePrecisionTarget=(currency,actualRevenue,achievableRevenue)=>request("/api/admin/revenue-intelligence",{
+    method:"PUT",body:JSON.stringify({period:"2026-12",currency,actualRevenue,achievableRevenue,actualSource:"Integration test finance report",estimateBasis:"Integration test currency precision check"})
+  },alphaSession);
+  const jpyTargetResponse=await savePrecisionTarget("JPY","1200","2000");
+  assert.equal(jpyTargetResponse.status,200,"zero-decimal currencies should accept whole-unit revenue");
+  const jpyTarget=(await jpyTargetResponse.json()).record;
+  assert.equal(jpyTarget.actual_revenue_minor,"1200","JPY should store zero-decimal minor units");
+  const jpyFractionRejected=await savePrecisionTarget("JPY","1200.50","2000");
+  assert.equal(jpyFractionRejected.status,400,"JPY should reject fractional minor units");
+  const kwdTargetResponse=await savePrecisionTarget("KWD","1.234","2.000");
+  assert.equal(kwdTargetResponse.status,200,"three-decimal currencies should preserve thousandths");
+  const kwdTarget=(await kwdTargetResponse.json()).record;
+  assert.equal(kwdTarget.actual_revenue_minor,"1234","KWD should store three-decimal minor units");
+  const kwdExcessPrecision=await savePrecisionTarget("KWD","1.2345","2.000");
+  assert.equal(kwdExcessPrecision.status,400,"KWD should reject more than three fractional digits");
+  const alphaRevenueResponse=await request("/api/admin/revenue-intelligence",{},alphaSession);
+  assert.equal(alphaRevenueResponse.status,200);
+  const alphaRevenue=await alphaRevenueResponse.json();
+  const alphaEuro=alphaRevenue.reports.find(report=>report.currency==="EUR");
+  const alphaPound=alphaRevenue.reports.find(report=>report.currency==="GBP");
+  assert.ok(alphaEuro&&alphaPound,"Alpha should receive separate EUR and GBP reports");
+  assert.equal(alphaEuro.activeOffers,2,"EUR report must count only Alpha's active EUR offers");
+  assert.equal(alphaEuro.staleOffers,1,"EUR report must count only Alpha's stale EUR offers");
+  assert.equal(alphaPound.activeOffers,1,"GBP report must not inherit EUR offer counts");
+  assert.equal(alphaPound.staleOffers,0,"GBP report must not inherit EUR stale offers");
+  const betaRevenueResponse=await request("/api/admin/revenue-intelligence",{},betaSession);
+  assert.equal(betaRevenueResponse.status,200);
+  const betaRevenue=await betaRevenueResponse.json();
+  assert.equal(betaRevenue.reports.length,1,"Beta must not see Alpha's revenue currencies");
+  assert.equal(betaRevenue.reports[0].currency,"EUR");
+  assert.equal(betaRevenue.reports[0].activeOffers,1,"Beta's offer health must remain tenant-scoped");
+  assert.equal(betaRevenue.reports[0].staleOffers,1,"Beta's stale offers must not be combined with Alpha's");
+
+  const recoveryPayload={
+    period:"2026-12",currency:"EUR",recommendationId:"review-offer-conversion",
+    title:"Review Alpha offer conversion",detail:"Review the guest offer journey and staff follow-up.",
+    evidence:"Three conversions from twenty enquiries in this reporting period.",evidenceStrength:"Recorded enquiry and conversion counts",priority:"high",dueAt:"2027-01-15",assignedTo:alphaUser.rows[0].id
+  };
+  const createdActionResponse=await request("/api/admin/revenue-recovery/actions",{
+    method:"POST",body:JSON.stringify(recoveryPayload)
+  },alphaSession);
+  assert.equal(createdActionResponse.status,201,"Alpha owner should be able to create a tracked recovery action");
+  const createdAction=(await createdActionResponse.json()).action;
+  assert.equal(createdAction.status,"pending");
+  assert.equal(createdAction.currency,"EUR");
+  assert.equal(createdAction.assigned_to,alphaUser.rows[0].id,"action owner must be a user from the same hotel");
+  assert.equal(createdAction.evidence_strength,"Recorded enquiry and conversion counts","evidence strength must be stored with the action snapshot");
+  const crossTenantAssignee=await request("/api/admin/revenue-recovery/actions",{
+    method:"POST",body:JSON.stringify({...recoveryPayload,assignedTo:alphaUser.rows[0].id,title:"Invalid cross-tenant assignment"})
+  },betaSession);
+  assert.equal(crossTenantAssignee.status,400,"a hotel cannot assign an action to another hotel's user");
+  const incompleteCompletion=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
+    method:"PATCH",body:JSON.stringify({status:"completed",outcomeNote:"",dueAt:"2027-01-15"})
+  },alphaSession);
+  assert.equal(incompleteCompletion.status,400,"completion must require an outcome note");
+  const completedActionResponse=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
+    method:"PATCH",body:JSON.stringify({status:"completed",outcomeNote:"Reviewed the offer journey; staff follow-up is now documented.",dueAt:"2027-01-15"})
+  },alphaSession);
+  assert.equal(completedActionResponse.status,200,"Alpha owner should be able to record an action outcome");
+  const completedAction=(await completedActionResponse.json()).action;
+  assert.equal(completedAction.status,"completed");
+  assert.ok(completedAction.completed_at,"completed action should record completion time");
+  const betaCannotReadRecoveryActions=await request("/api/admin/revenue-recovery",{},betaSession);
+  assert.equal(betaCannotReadRecoveryActions.status,200);
+  const betaRecovery=(await betaCannotReadRecoveryActions.json());
+  assert.equal(betaRecovery.actions.length,0,"Beta must not see Alpha recovery actions");
+  assert.equal(betaRecovery.outcomes.length,1,"Beta should see only its own currency outcome summary");
+  assert.equal(betaRecovery.categoryOutcomes.length,1,"Beta category outcomes must remain tenant-scoped");
+  assert.equal(betaRecovery.outcomes[0].awaiting_over_24h,1,"aged unresolved enquiry should be flagged without being called lost revenue");
+  const betaCannotUpdateAlphaAction=await request("/api/admin/revenue-recovery/actions/"+createdAction.id,{
+    method:"PATCH",body:JSON.stringify({status:"dismissed",outcomeNote:"Not applicable",dueAt:null})
+  },betaSession);
+  assert.equal(betaCannotUpdateAlphaAction.status,404,"another tenant cannot update Alpha's recovery action");
+  const alphaRecoveryResponse=await request("/api/admin/revenue-recovery",{},alphaSession);
+  assert.equal(alphaRecoveryResponse.status,200);
+  const alphaRecovery=(await alphaRecoveryResponse.json());
+  assert.equal(alphaRecovery.actions.length,1);
+  assert.equal(alphaRecovery.actions[0].status,"completed");
+  assert.equal(alphaRecovery.actions[0].assigned_to,alphaUser.rows[0].id,"action owner must remain visible to the owning hotel");
+  assert.equal(alphaRecovery.categoryOutcomes.length,1,"Alpha should receive its own category-level offer outcomes");
+  assert.equal(alphaRecovery.categoryOutcomes[0].category,"experience");
+  assert.equal(alphaRecovery.categoryOutcomes[0].count,1);
+  assert.equal(alphaRecovery.definitions.not_converted.includes("not a verified lost-revenue amount"),true);
+  assert.ok(alphaRecovery.staffResponse,"staff handoff response metrics should be returned with explicit scope");
+
+
   const alphaTranscriptResponse = await request("/api/admin/conversations/" + alphaConversation.rows[0].id, {}, alphaSession);
   assert.equal(alphaTranscriptResponse.status, 200);
   const alphaEvidenceTranscript = await alphaTranscriptResponse.json();

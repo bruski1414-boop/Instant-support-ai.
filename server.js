@@ -113,6 +113,11 @@ const schema=[
 "CREATE TABLE IF NOT EXISTS pms_webhook_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,provider TEXT NOT NULL,external_event_id TEXT NOT NULL,event_type TEXT NOT NULL,payload_sha256 CHAR(64) NOT NULL,received_at TIMESTAMPTZ NOT NULL DEFAULT now(),status TEXT NOT NULL DEFAULT 'received' CHECK(status IN ('received','processed','ignored','failed')),processed_at TIMESTAMPTZ,UNIQUE(organization_id,provider,external_event_id))",
 "CREATE INDEX IF NOT EXISTS pms_webhook_events_org_time_idx ON pms_webhook_events(organization_id,received_at DESC)",
 "CREATE TABLE IF NOT EXISTS hotel_offer_attributions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,offer_id UUID NOT NULL REFERENCES hotel_offers(id) ON DELETE CASCADE,conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,status TEXT NOT NULL DEFAULT 'enquiry',amount_minor BIGINT,currency CHAR(3),notes TEXT NOT NULL DEFAULT '',marked_by UUID REFERENCES users(id) ON DELETE SET NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(organization_id,offer_id,conversation_id))",
+"CREATE TABLE IF NOT EXISTS organization_revenue_targets(organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,period_start DATE NOT NULL,currency CHAR(3) NOT NULL CHECK(currency ~ '^[A-Z]{3}$'),actual_revenue_minor BIGINT NOT NULL CHECK(actual_revenue_minor>=0),achievable_revenue_minor BIGINT NOT NULL CHECK(achievable_revenue_minor>0),actual_source TEXT NOT NULL CHECK(char_length(actual_source) BETWEEN 5 AND 300),estimate_basis TEXT NOT NULL CHECK(char_length(estimate_basis) BETWEEN 5 AND 500),updated_by UUID REFERENCES users(id) ON DELETE SET NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(organization_id,period_start,currency))",
+"CREATE TABLE IF NOT EXISTS revenue_recovery_actions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,period_start DATE NOT NULL,currency CHAR(3) NOT NULL CHECK(currency ~ '^[A-Z]{3}$'),recommendation_id TEXT NOT NULL CHECK(char_length(recommendation_id) BETWEEN 3 AND 80),title TEXT NOT NULL CHECK(char_length(title) BETWEEN 3 AND 120),detail TEXT NOT NULL CHECK(char_length(detail) BETWEEN 5 AND 1000),evidence TEXT NOT NULL CHECK(char_length(evidence) BETWEEN 5 AND 1000),evidence_strength TEXT NOT NULL DEFAULT 'Operational review' CHECK(char_length(evidence_strength) BETWEEN 3 AND 80),priority TEXT NOT NULL CHECK(priority IN ('high','medium','low')),status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','completed','dismissed')),due_at DATE,assigned_to UUID REFERENCES users(id) ON DELETE SET NULL,outcome_note TEXT NOT NULL DEFAULT '' CHECK(char_length(outcome_note)<=1000),created_by UUID REFERENCES users(id) ON DELETE SET NULL,updated_by UUID REFERENCES users(id) ON DELETE SET NULL,completed_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+"CREATE INDEX IF NOT EXISTS revenue_recovery_actions_org_status_idx ON revenue_recovery_actions(organization_id,status,created_at DESC)",
+"ALTER TABLE revenue_recovery_actions ADD COLUMN IF NOT EXISTS assigned_to UUID REFERENCES users(id) ON DELETE SET NULL",
+"ALTER TABLE revenue_recovery_actions ADD COLUMN IF NOT EXISTS evidence_strength TEXT NOT NULL DEFAULT 'Operational review'",
 ].join(";\n")+";";
 function hash(v){return crypto.createHash("sha256").update(v).digest("hex");}
 function equal(a,b){const x=Buffer.from(String(a||"")),y=Buffer.from(String(b||""));return x.length===y.length&&crypto.timingSafeEqual(x,y);}
@@ -368,6 +373,108 @@ const knowledgeCoverage=intents.rows.map(row=>{
 });
 r.json({periodDays:30,metrics:metrics.rows[0],topics:intents.rows,handoffTopics:handoffs.rows,daily:daily.rows,knowledgeCoverage,responseLatency:responseLatency.rows[0],staffResponseLatency:staffResponseLatency.rows[0],staffWorkload:staffWorkload.rows});}catch(e){n(e);}});
 
+function currencyMinorDigits(currency) {
+ try {
+  const code=typeof currency==="string"?currency.trim().toUpperCase():"";
+  if(!/^[A-Z]{3}$/.test(code))return null;
+  return new Intl.NumberFormat("en-US",{style:"currency",currency:code}).resolvedOptions().maximumFractionDigits;
+ } catch { return null; }
+}
+function parseRevenueMajorToMinor(value,currency) {
+ if (typeof value !== "string" && typeof value !== "number") return null;
+ const digits=currencyMinorDigits(currency);
+ if(digits===null)return null;
+ const raw=String(value).trim();
+ const pattern=digits===0?/^\d{1,12}$/:new RegExp("^\\d{1,12}(?:\\.\\d{1,"+digits+"})?$");
+ if(!pattern.test(raw))return null;
+ const parts=raw.split(".");
+ const whole=Number(parts[0]);
+ const fraction=Number((parts[1]||"").padEnd(digits,"0"));
+ const minor=whole*(10**digits)+fraction;
+ return Number.isSafeInteger(minor)?minor:null;
+}
+function validRevenuePeriod(value) {
+ if(typeof value!=="string"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))return null;
+ return value+"-01";
+}
+app.get("/api/admin/revenue-intelligence",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try {
+  const records=await db.query("SELECT to_char(t.period_start,'YYYY-MM') AS period,t.currency,t.actual_revenue_minor::text,t.achievable_revenue_minor::text,t.actual_source,t.estimate_basis,t.updated_at,(SELECT count(*)::int FROM hotel_offer_attributions a JOIN hotel_offers o ON o.id=a.offer_id AND o.organization_id=a.organization_id WHERE a.organization_id=t.organization_id AND COALESCE(a.currency,o.currency)=t.currency AND a.created_at>=t.period_start AND a.created_at<t.period_start+interval '1 month') AS enquiry_count,(SELECT count(*)::int FROM hotel_offer_attributions a JOIN hotel_offers o ON o.id=a.offer_id AND o.organization_id=a.organization_id WHERE a.organization_id=t.organization_id AND a.status='converted' AND COALESCE(a.currency,o.currency)=t.currency AND a.created_at>=t.period_start AND a.created_at<t.period_start+interval '1 month') AS conversions FROM organization_revenue_targets t WHERE t.organization_id=$1 ORDER BY t.period_start DESC,t.currency ASC LIMIT 12",[q.actor.organization_id]);
+  const [offers,pms]=await Promise.all([
+   db.query("SELECT currency,count(*) FILTER(WHERE status='active' AND expires_at>now())::int AS active_offers,count(*) FILTER(WHERE status='active' AND expires_at>now() AND (availability_status<>'available' OR availability_verified_at IS NULL OR availability_verified_at<now()-interval '15 minutes'))::int AS stale_offers FROM hotel_offers WHERE organization_id=$1 GROUP BY currency",[q.actor.organization_id]),
+   db.query("SELECT EXISTS(SELECT 1 FROM pms_connections WHERE organization_id=$1 AND mode='production' AND status='connected') AS connected",[q.actor.organization_id])
+  ]);
+  const {buildRevenueIntelligence}=require("./revenue-intelligence");
+  const offerMetricsByCurrency=new Map(offers.rows.map(row=>[String(row.currency).trim().toUpperCase(),{
+   activeOffers:Number(row.active_offers),staleOffers:Number(row.stale_offers)
+  }]));
+  const reports=records.rows.map(row=>{
+   const currencyOffers=offerMetricsByCurrency.get(String(row.currency).trim().toUpperCase())||{activeOffers:0,staleOffers:0};
+   return buildRevenueIntelligence({
+    period:row.period,currency:row.currency,actualRevenueMinor:Number(row.actual_revenue_minor),achievableRevenueMinor:Number(row.achievable_revenue_minor),
+    actualSource:row.actual_source,estimateBasis:row.estimate_basis,activeOffers:currencyOffers.activeOffers,staleOffers:currencyOffers.staleOffers,
+    offerMetrics:{enquiries:row.enquiry_count,conversions:row.conversions},productionPmsConnected:pms.rows[0].connected
+   });
+  });
+  r.json({reports,notice:"Actual revenue and achievable revenue are hotel-entered figures. Reconcile them with the hotel's finance or PMS records; recommendations do not predict financial uplift."});
+ } catch(e) { n(e); }
+});
+
+app.get("/api/admin/revenue-recovery",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const [actions,outcomes,staffResponse,teamMembers,categoryOutcomes]=await Promise.all([
+   db.query("SELECT a.id,to_char(a.period_start,'YYYY-MM') AS period,a.currency,a.recommendation_id,a.title,a.detail,a.evidence,a.evidence_strength,a.priority,a.status,a.due_at,a.assigned_to,u.email AS assignee_email,a.outcome_note,a.completed_at,a.created_at,a.updated_at FROM revenue_recovery_actions a LEFT JOIN users u ON u.id=a.assigned_to AND u.organization_id=a.organization_id WHERE a.organization_id=$1 ORDER BY CASE a.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END,a.created_at DESC LIMIT 200",[q.actor.organization_id]),
+   db.query("SELECT a.status,COALESCE(a.currency,o.currency) AS currency,count(*)::int AS count,count(*) FILTER(WHERE a.status='enquiry' AND a.created_at<now()-interval '24 hours')::int AS awaiting_over_24h,COALESCE(sum(a.amount_minor),0)::text AS confirmed_amount_minor FROM hotel_offer_attributions a JOIN hotel_offers o ON o.id=a.offer_id AND o.organization_id=a.organization_id WHERE a.organization_id=$1 GROUP BY a.status,COALESCE(a.currency,o.currency) ORDER BY currency,a.status",[q.actor.organization_id]),
+   db.query("SELECT count(*) FILTER(WHERE first_staff_response_at IS NOT NULL)::int AS measured_handoffs,round((percentile_cont(0.5) WITHIN GROUP(ORDER BY EXTRACT(EPOCH FROM(first_staff_response_at-created_at))*1000) FILTER(WHERE first_staff_response_at IS NOT NULL))::numeric,0) AS median_first_staff_response_ms,round((percentile_cont(0.95) WITHIN GROUP(ORDER BY EXTRACT(EPOCH FROM(first_staff_response_at-created_at))*1000) FILTER(WHERE first_staff_response_at IS NOT NULL))::numeric,0) AS p95_first_staff_response_ms FROM escalations WHERE organization_id=$1 AND created_at>=now()-interval '30 days'",[q.actor.organization_id]),
+   db.query("SELECT id,email,role FROM users WHERE organization_id=$1 AND active=true AND role IN ('owner','admin','staff') ORDER BY role,email",[q.actor.organization_id]),
+   db.query("SELECT o.category,a.status,COALESCE(a.currency,o.currency) AS currency,count(*)::int AS count,COALESCE(sum(a.amount_minor),0)::text AS amount_minor FROM hotel_offer_attributions a JOIN hotel_offers o ON o.id=a.offer_id AND o.organization_id=a.organization_id WHERE a.organization_id=$1 GROUP BY o.category,a.status,COALESCE(a.currency,o.currency) ORDER BY o.category,currency,a.status",[q.actor.organization_id])
+  ]);
+  r.json({actions:actions.rows,outcomes:outcomes.rows,categoryOutcomes:categoryOutcomes.rows,staffResponse:staffResponse.rows[0],teamMembers:teamMembers.rows,definitions:{enquiry:"A guest enquiry awaiting a staff outcome.",not_converted:"Staff marked the enquiry as no sale; this is not a verified lost-revenue amount.",converted:"Staff-confirmed completed sale with recorded amount and currency.",staffResponse:"Measured time from staff handoff creation to first recorded staff response; it is not guest enquiry response time."}});
+ }catch(e){n(e);}
+});
+app.post("/api/admin/revenue-recovery/actions",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const b=q.body||{},periodStart=validRevenuePeriod(b.period),currency=typeof b.currency==="string"?b.currency.trim().toUpperCase():"",recommendationId=typeof b.recommendationId==="string"?b.recommendationId.trim():"",title=typeof b.title==="string"?b.title.trim():"",detail=typeof b.detail==="string"?b.detail.trim():"",evidence=typeof b.evidence==="string"?b.evidence.trim():"",evidenceStrength=typeof b.evidenceStrength==="string"?b.evidenceStrength.trim():"Operational review",priority=b.priority;
+  const dueAt=b.dueAt==null||b.dueAt===""?null:(typeof b.dueAt==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.dueAt)&&!Number.isNaN(Date.parse(b.dueAt))?b.dueAt:null);
+  const assignedTo=b.assignedTo==null||b.assignedTo===""?null:String(b.assignedTo);
+  if(assignedTo&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assignedTo))return r.status(400).json({error:"Choose an active team member from this hotel."});
+  if(assignedTo){const member=await db.query("SELECT 1 FROM users WHERE id=$1 AND organization_id=$2 AND active=true AND role IN ('owner','admin','staff')",[assignedTo,q.actor.organization_id]);if(!member.rowCount)return r.status(400).json({error:"Choose an active team member from this hotel."});}
+  if(!periodStart||!/^[A-Z]{3}$/.test(currency)||recommendationId.length<3||recommendationId.length>80||title.length<3||title.length>120||detail.length<5||detail.length>1000||evidence.length<5||evidence.length>1000||evidenceStrength.length<3||evidenceStrength.length>80||!["high","medium","low"].includes(priority)||(b.dueAt!=null&&b.dueAt!==""&&!dueAt))return r.status(400).json({error:"Check the reporting period, currency, recommendation details, priority and optional due date."});
+  const saved=await db.query("INSERT INTO revenue_recovery_actions(organization_id,period_start,currency,recommendation_id,title,detail,evidence,priority,evidence_strength,due_at,assigned_to,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12) RETURNING id,to_char(period_start,'YYYY-MM') AS period,currency,recommendation_id,title,detail,evidence,evidence_strength,priority,status,due_at,assigned_to,outcome_note,completed_at,created_at,updated_at",[q.actor.organization_id,periodStart,currency,recommendationId,title,detail,evidence,priority,evidenceStrength,dueAt,assignedTo,q.actor.user_id]);
+  await audit(q.actor,"revenue_recovery_action.created","revenue_recovery_action",saved.rows[0].id);
+  r.status(201).json({action:saved.rows[0]});
+ }catch(e){n(e);}
+});
+app.patch("/api/admin/revenue-recovery/actions/:id",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try{
+  const status=q.body?.status,outcomeNote=typeof q.body?.outcomeNote==="string"?q.body.outcomeNote.trim():"",rawDue=q.body?.dueAt,dueAt=rawDue==null||rawDue===""?null:(typeof rawDue==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(rawDue)&&!Number.isNaN(Date.parse(rawDue))?rawDue:null);
+  const hasAssignedTo=Object.prototype.hasOwnProperty.call(q.body||{},"assignedTo");
+  const assignedTo=!hasAssignedTo||q.body.assignedTo===""||q.body.assignedTo==null?null:String(q.body.assignedTo);
+  if(assignedTo&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assignedTo))return r.status(400).json({error:"Choose an active team member from this hotel."});
+  if(assignedTo){const member=await db.query("SELECT 1 FROM users WHERE id=$1 AND organization_id=$2 AND active=true AND role IN ('owner','admin','staff')",[assignedTo,q.actor.organization_id]);if(!member.rowCount)return r.status(400).json({error:"Choose an active team member from this hotel."});}
+  if(!["pending","in_progress","completed","dismissed"].includes(status)||outcomeNote.length>1000||(status==="completed"&&outcomeNote.length<5)||(rawDue!=null&&rawDue!==""&&!dueAt))return r.status(400).json({error:"Choose a valid status, optional due date and outcome note. Completed actions require an outcome note."});
+  const saved=await db.query("UPDATE revenue_recovery_actions SET status=$1,due_at=$2,outcome_note=$3,assigned_to=CASE WHEN $4::boolean THEN $5::uuid ELSE assigned_to END,completed_at=CASE WHEN $1='completed' THEN COALESCE(completed_at,now()) ELSE NULL END,updated_by=$6,updated_at=now() WHERE id=$7 AND organization_id=$8 RETURNING id,to_char(period_start,'YYYY-MM') AS period,currency,recommendation_id,title,detail,evidence,priority,status,due_at,assigned_to,outcome_note,completed_at,created_at,updated_at",[status,dueAt,outcomeNote,hasAssignedTo,assignedTo,q.actor.user_id,q.params.id,q.actor.organization_id]);
+  if(!saved.rowCount)return r.status(404).json({error:"Recovery action not found."});
+  await audit(q.actor,"revenue_recovery_action."+status,"revenue_recovery_action",q.params.id);
+  r.json({action:saved.rows[0]});
+ }catch(e){n(e);}
+});
+
+app.put("/api/admin/revenue-intelligence",requireDb,auth,role("owner","admin"),async(q,r,n)=>{
+ try {
+  const b=q.body||{},periodStart=validRevenuePeriod(b.period),currency=typeof b.currency==="string"?b.currency.trim().toUpperCase():"";
+  const actualRevenueMinor=parseRevenueMajorToMinor(b.actualRevenue,currency);
+  const achievableRevenueMinor=parseRevenueMajorToMinor(b.achievableRevenue,currency);
+  const actualSource=typeof b.actualSource==="string"?b.actualSource.trim():"";
+  const estimateBasis=typeof b.estimateBasis==="string"?b.estimateBasis.trim():"";
+  if(!periodStart||!/^[A-Z]{3}$/.test(currency)||actualRevenueMinor===null||achievableRevenueMinor===null||achievableRevenueMinor<=0||actualSource.length<5||actualSource.length>300||estimateBasis.length<5||estimateBasis.length>500) {
+   return r.status(400).json({error:"Enter a valid month, three-letter currency, non-negative actual revenue, positive achievable estimate, and source/basis notes."});
+  }
+  const saved=await db.query("INSERT INTO organization_revenue_targets(organization_id,period_start,currency,actual_revenue_minor,achievable_revenue_minor,actual_source,estimate_basis,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()) ON CONFLICT(organization_id,period_start,currency) DO UPDATE SET actual_revenue_minor=EXCLUDED.actual_revenue_minor,achievable_revenue_minor=EXCLUDED.achievable_revenue_minor,actual_source=EXCLUDED.actual_source,estimate_basis=EXCLUDED.estimate_basis,updated_by=EXCLUDED.updated_by,updated_at=now() RETURNING to_char(period_start,'YYYY-MM') AS period,currency,actual_revenue_minor::text,achievable_revenue_minor::text,actual_source,estimate_basis,updated_at",[q.actor.organization_id,periodStart,currency,actualRevenueMinor,achievableRevenueMinor,actualSource,estimateBasis,q.actor.user_id]);
+  await audit(q.actor,"revenue_intelligence.updated","revenue_target",periodStart+":"+currency);
+  r.json({saved:true,record:saved.rows[0]});
+ } catch(e) { n(e); }
+});
 app.get("/api/admin/offers",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const x=await db.query("SELECT id,name,description,category,amount_minor,currency,status,availability_status,availability_verified_at,expires_at,updated_at FROM hotel_offers WHERE organization_id=$1 ORDER BY updated_at DESC",[q.actor.organization_id]);r.json({offers:x.rows});}catch(e){n(e);}});
 function validateOfferInput(b){const categories=["dining","spa","transport","room_upgrade","experience"];const name=typeof b.name==="string"?b.name.trim():"",description=typeof b.description==="string"?b.description.trim():"",category=b.category,currency=typeof b.currency==="string"?b.currency.trim().toUpperCase():"",amount=Number(b.amount_minor),expires=typeof b.expires_at==="string"?Date.parse(b.expires_at):NaN,status=b.status||"paused",verify=b.verify_availability===true;if(name.length<2||name.length>120||description.length<5||description.length>400||!categories.includes(category)||!Number.isSafeInteger(amount)||amount<0||!/^[A-Z]{3}$/.test(currency)||!Number.isFinite(expires)||expires<=Date.now()||!["active","paused"].includes(status))return null;return{name,description,category,amount,currency,status,availability:verify?"available":"unknown",verifiedAt:verify?new Date().toISOString():null,expiresAt:new Date(expires).toISOString()};}
 app.post("/api/admin/offers",requireDb,auth,role("owner","admin"),async(q,r,n)=>{try{const data=validateOfferInput(q.body||{});if(!data)return r.status(400).json({error:"Check the offer details, price, currency, category and future expiry date."});const x=await db.query("INSERT INTO hotel_offers(organization_id,name,description,category,amount_minor,currency,status,availability_status,availability_verified_at,expires_at,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,name,description,category,amount_minor,currency,status,availability_status,availability_verified_at,expires_at,updated_at",[q.actor.organization_id,data.name,data.description,data.category,data.amount,data.currency,data.status,data.availability,data.verifiedAt,data.expiresAt,q.actor.user_id]);await audit(q.actor,"offer.created","hotel_offer",x.rows[0].id);r.status(201).json({offer:x.rows[0]});}catch(e){n(e);}});

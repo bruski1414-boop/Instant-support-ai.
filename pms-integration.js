@@ -279,14 +279,23 @@ function createPmsRegistry(adapters = []) {
   });
 }
 
-function createSandboxAdapter() {
+function createSandboxAdapter(options = {}) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw new PmsIntegrationError("INVALID_SANDBOX_CONFIG", "Sandbox configuration must be an object.");
+  }
+  const fixtures = options.availability === undefined ? [] : options.availability;
+  if (!Array.isArray(fixtures) || fixtures.length > 200) {
+    throw new PmsIntegrationError("INVALID_SANDBOX_CONFIG", "Sandbox availability fixtures must be an array of at most 200 records.");
+  }
+  // Fixtures are explicitly synthetic and pass through the same normalizer as provider responses.
+  const safeFixtures = fixtures.map(normalizeAvailability);
   return {
     id: "sandbox",
     name: "Veyra PMS adapter sandbox",
     mode: "sandbox",
     capabilities: { availability: true, booking: false, webhooks: false },
-    async testConnection() { return { ok: true, mode: "sandbox" }; },
-    async getAvailability() { return []; },
+    async testConnection() { return { ok: true, mode: "sandbox", dataSource: "synthetic_fixture" }; },
+    async getAvailability() { return safeFixtures.map(row => ({ ...row })); },
   };
 }
 

@@ -308,6 +308,66 @@ try {
   const attributionBBody = await attributionBAfter.json();
   assert.equal(attributionBBody.attributions[0].status, "enquiry", "tenant A's confirmation must not affect tenant B");
 
+  // Revenue Intelligence must use authenticated tenant scope and owner/admin roles.
+  const revenueOrgA = await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[0].slug]);
+  const revenueOrgB = await pool.query("SELECT id FROM organizations WHERE slug=$1", [tenants[1].slug]);
+  const anonymousRevenue = await fetch(baseUrl + "/api/admin/revenue-intelligence");
+  assert.equal(anonymousRevenue.status, 401, "revenue intelligence requires authentication");
+  const usdOffer = await pool.query(
+    "INSERT INTO hotel_offers(organization_id,name,description,category,amount_minor,currency,status,availability_status,availability_verified_at,expires_at) VALUES($1,'USD test offer','Currency isolation test','spa',10000,'USD','active','available',now(),now()+interval '1 day') RETURNING id",
+    [revenueOrgA.rows[0].id]
+  );
+  await pool.query(
+    "INSERT INTO hotel_offer_attributions(organization_id,offer_id,conversation_id,status) VALUES($1,$2,$3,'enquiry')",
+    [revenueOrgA.rows[0].id, usdOffer.rows[0].id, tenants[0].conversationId]
+  );
+  const revenuePeriod = new Date().toISOString().slice(0, 7);
+  const revenueSave = await fetch(baseUrl + "/api/admin/revenue-intelligence", {
+    method: "PUT",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({
+      organizationId: revenueOrgB.rows[0].id,
+      period: revenuePeriod,
+      currency: "THB",
+      actualRevenue: "650000.00",
+      achievableRevenue: "1000000.00",
+      actualSource: "Reconciled hotel finance report",
+      estimateBasis: "Room capacity, seasonality and approved extras estimate"
+    })
+  });
+  assert.equal(revenueSave.status, 200, "tenant A owner can save its own revenue benchmark");
+  const revenueAResponse = await fetch(baseUrl + "/api/admin/revenue-intelligence", { headers: { cookie: cookieA } });
+  assert.equal(revenueAResponse.status, 200);
+  const revenueABody = await revenueAResponse.json();
+  assert.equal(revenueABody.reports.length, 1);
+  assert.equal(revenueABody.reports[0].progressPercent, 65);
+  assert.equal(revenueABody.reports[0].gapMinor, 35000000);
+  assert.equal(revenueABody.reports[0].currency, "THB");
+  assert.ok(revenueABody.reports[0].recommendations.some(item => item.evidence.includes("1 confirmed conversion(s) from 1 recorded enquiries")), "offer funnel metrics must exclude enquiries in other currencies");
+  assert.ok(revenueABody.reports[0].recommendations.some(item => item.id === "inspect-offer-enquiries"));
+  const revenueBEmpty = await fetch(baseUrl + "/api/admin/revenue-intelligence", { headers: { cookie: cookieB } });
+  assert.equal(revenueBEmpty.status, 200);
+  assert.equal((await revenueBEmpty.json()).reports.length, 0, "tenant B must not see tenant A revenue records");
+  const invalidRevenueSave = await fetch(baseUrl + "/api/admin/revenue-intelligence", {
+    method: "PUT",
+    headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },
+    body: JSON.stringify({
+      period: revenuePeriod, currency: "THB", actualRevenue: "650000.001",
+      achievableRevenue: "0", actualSource: "Finance report",
+      estimateBasis: "Capacity estimate"
+    })
+  });
+  assert.equal(invalidRevenueSave.status, 400, "invalid precision and zero achievable revenue must be rejected");
+  await pool.query("UPDATE users SET role='staff' WHERE id=(SELECT id FROM users WHERE organization_id=$1 AND email=$2)", [revenueOrgB.rows[0].id, tenants[1].email]);
+  try {
+    const staffRevenueRead = await fetch(baseUrl + "/api/admin/revenue-intelligence", { headers: { cookie: cookieB } });
+    assert.equal(staffRevenueRead.status, 403, "staff must not access hotel financial benchmarks");
+  } finally {
+    await pool.query("UPDATE users SET role='owner' WHERE organization_id=$1 AND email=$2", [revenueOrgB.rows[0].id, tenants[1].email]);
+  }
+  const storedRevenue = await pool.query("SELECT actual_revenue_minor,achievable_revenue_minor FROM organization_revenue_targets WHERE organization_id=$1", [revenueOrgB.rows[0].id]);
+  assert.equal(storedRevenue.rowCount, 0, "client-supplied organization ID must not redirect revenue writes to another tenant");
+
   const crossOfferVerify = await fetch(baseUrl + "/api/admin/offers/" + tenants[1].offerId + "/verify", {
     method: "POST",
     headers: { cookie: cookieA, "X-CSRF-Token": tenants[0].csrfToken, "content-type": "application/json" },

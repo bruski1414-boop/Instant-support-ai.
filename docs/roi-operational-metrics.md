@@ -31,3 +31,7 @@ All aggregation is scoped to the supplied organization. Output contains aggregat
 ## Integration blockers
 
 Before production use, the model needs reviewed PostgreSQL persistence with organization-scoped constraints, transactional audit writes, authenticated operator identity, a documented measurement protocol, and tenant-isolation/concurrency integration tests. A hotel must define how baseline and observed staff effort are collected consistently. No live integration or real hotel data is included in this change.
+
+## Automated coverage
+
+The focused Node test file checks paired effort arithmetic, null semantics for absent evidence, tenant scoping, half-open reporting windows, duplicate handling, conflicting evidence rejection, and required attestation/source metadata. CI must pass on the exact PR head before these additions are treated as verified.

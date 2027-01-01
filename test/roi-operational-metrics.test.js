@@ -53,6 +53,17 @@ test("keeps hotel-attested influenced conversations separate from staff-effort o
   assert.equal(report.staffTimeSavedMinutes, null);
 });
 
+test("keeps absent operational evidence null instead of displaying zero", () => {
+  const report = aggregateOperationalEvidence({
+    ...base, staffEffortObservations: [], conversationEvidence: []
+  });
+  assert.equal(report.measuredBaselineStaffMinutes, null);
+  assert.equal(report.observedStaffMinutes, null);
+  assert.equal(report.measuredStaffEffortDifferenceMinutes, null);
+  assert.equal(report.hotelAttestedConversationCount, null);
+  assert.equal(report.hotelAttestedInfluencedConversationCount, null);
+});
+
 test("does not count another hotel's operational evidence", () => {
   const report = aggregateOperationalEvidence({
     ...base,

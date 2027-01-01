@@ -26,7 +26,7 @@ These counts are not booking counts, conversion rates, revenue, or causal lift. 
 
 ## Privacy, tenancy, and reporting
 
-All aggregation is scoped to the supplied organization. Output contains aggregate counts and minutes only, not guest names, contact details, message text, or conversation references. Timestamps require an explicit timezone and the reporting interval is half-open. Missing evidence is not converted to zero.
+All aggregation is scoped to the supplied organization. Output contains aggregate counts and minutes only, not guest names, contact details, message text, or conversation references. Timestamps require an explicit timezone and the reporting interval is half-open. Missing evidence is returned as null, not zero. A zero is shown only when records were supplied and the measured total or influenced count is genuinely zero.
 
 ## Integration blockers
 

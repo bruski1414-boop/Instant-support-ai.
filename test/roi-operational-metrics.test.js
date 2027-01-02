@@ -71,7 +71,9 @@ test("does not count another hotel's operational evidence", () => {
     conversationEvidence: [{ ...conversation, organizationId: "hotel-other-demo" }]
   });
   assert.equal(report.staffEffortObservationCount, 0);
-  assert.equal(report.hotelAttestedConversationCount, 0);
+  // Foreign-tenant evidence is not evidence of zero activity for this hotel.
+  assert.equal(report.hotelAttestedConversationCount, null);
+  assert.equal(report.hotelAttestedInfluencedConversationCount, null);
 });
 
 test("deduplicates identical observation and conversation references", () => {

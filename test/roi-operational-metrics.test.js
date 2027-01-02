@@ -76,6 +76,16 @@ test("does not count another hotel's operational evidence", () => {
   assert.equal(report.hotelAttestedInfluencedConversationCount, null);
 });
 
+test("reports zero influence only when valid conversations were attested as not influenced", () => {
+  const report = aggregateOperationalEvidence({
+    ...base,
+    staffEffortObservations: [],
+    conversationEvidence: [{ ...conversation, influenceStatus: "not_influenced" }]
+  });
+  assert.equal(report.hotelAttestedConversationCount, 1);
+  assert.equal(report.hotelAttestedInfluencedConversationCount, 0);
+});
+
 test("deduplicates identical observation and conversation references", () => {
   const report = aggregateOperationalEvidence({
     ...base,
